@@ -19,7 +19,7 @@ namespace FudgeCore {
    * A joint typically consists of a motor that limits movement/rotation or is activly trying to move to a limit. And a spring which defines the rigidity.
    * @author Marko Fehrenbach, HFU 2020 | Jonas Plotzky, HFU, 2025
    */
-  @orderFlat
+  @editable()
   export abstract class Joint extends Component {
     /** refers back to this class from any subclass e.g. in order to find compatible other resources*/
     public static readonly baseClass: typeof Joint = Joint;

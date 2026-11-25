@@ -2,7 +2,7 @@ namespace FudgeCore {
   /**
    * A {@link Coat} providing a color and parameters for the phong shading model.
    */
-  @orderFlat
+  @editable()
   export class CoatRemissive extends CoatColored {
     @order(2)
     @edit(Number)

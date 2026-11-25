@@ -18,7 +18,7 @@ namespace FudgeCore {
    * Or rotations need to happen before scaling.
    * @author Marko Fehrenbach, HFU, 2020 | Jirka Dell'Oro-Friedl, HFU, 2021 | Jonas Plotzky, HFU, 2025
    */
-  @orderFlat
+  @editable()
   export class ComponentRigidbody extends Component {
     public static readonly iSubclass: number = Component.registerSubclass(ComponentRigidbody);
     private static mapBodyType: { [type: number]: number } = (typeof OIMO == "undefined") ?

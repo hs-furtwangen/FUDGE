@@ -479,6 +479,10 @@ declare namespace FudgeCore {
          * Use the {@link edit} or {@link serialize} decorator to add keys to this list.
          */
         serializableKeys?: string[];
+        /**
+         * Whether instances of this class can be created from inside the editors property views.
+         */
+        creatable?: boolean;
     }
     namespace Metadata {
         /**
@@ -554,11 +558,11 @@ declare namespace FudgeCore {
      * Holds information needed to recreate an object identical to the one it originated from.
      * A serialization is used to create copies of existing objects at runtime or to store objects as strings or recreate them.
      *
-     * The optional `@type` property specifies the fully qualified {@link Serializer.getFunctionPath type path} used by {@link Serializer.deserializeFlat} to restore the correct constructor.
+     * The optional `@type` property specifies the fully qualified {@link Serializer.serializeFunction type path} used by {@link Serializer.deserializeFlat} to restore the correct constructor.
      */
     interface Serialization {
         [type: string]: General;
-        /** The fully qualified type path used to reconstruct the serialized object. The type constructor can be restored from the path using {@link Serializer.getFunction} */
+        /** The fully qualified type path used to reconstruct the serialized object. The type constructor can be restored from the path using {@link Serializer.deserializeFunction} */
         ["@type"]?: string;
     }
     /**
@@ -677,11 +681,16 @@ declare namespace FudgeCore {
          */
         static deserializeResources<T extends SerializableResource = SerializableResource>(_resourceIds: string[]): Promise<T[]>;
         /**
-         * Returns an array of paths to the given functions (constructors), if found in the {@link Serializer.registerNamespace registered namespaces}.
+         * Returns the fully qualified paths of the given functions (constructors) within the {@link Serializer.registerNamespace registered namespaces}.
+         *
+         * @returns An array of fully qualified paths corresponding to the given functions.
          */
         static serializeFunctions(_functions: Function[]): string[];
         /**
-         * Returns an array of functions (constructors) from the given paths to functions, if found in the {@link Serializer.registerNamespace registered namespaces}.
+         * Returns the globally registered functions (constructors) at the given fully qualified paths.
+         * The paths must reference functions within a {@link registerNamespace registered namespace}.
+         *
+         * @returns An array of functions corresponding to the given paths.
          */
         static deserializeFunctions<T extends Function = Function>(_paths: string[]): T[];
         /**
@@ -705,14 +714,18 @@ declare namespace FudgeCore {
          */
         static reconstruct<T extends Serializable = Serializable>(_path: string): T;
         /**
-         * Returns the function (constructor) from the given path to a function, if found in the {@link registerNamespace registered namespaces}.
+         * Returns the fully qualified path to the given function/constructor within the {@link registerNamespace registered namespaces}.
+         *
+         * @returns The fully qualified path, e.g. `"FudgeCore.Material"`.
          */
-        static getFunction<T extends Function>(_path: string): T;
+        static serializeFunction(_to: Function): string;
         /**
-         * Returns the full path to a function (constructor), if found in the {@link registerNamespace registered namespaces}.
-         * e.g. "FudgeCore.ComponentScript" or "MyNameSpace.MyScript"
+         * Returns the globally registered function/constructor at the given fully qualified path.
+         * The path must reference an function within a {@link registerNamespace registered namespace}.
+         *
+         * @param _path Fully qualified path to the function, e.g. `"FudgeCore.Material"`.
          */
-        static getFunctionPath(_to: Serializable | Function): string;
+        static deserializeFunction<T extends Function>(_path: string): T;
         /**
          * Returns the namespace-object defined within the full path, if registered
          * @param _path
@@ -974,7 +987,7 @@ declare namespace FudgeCore {
      * - Display the appropriate input element, even if the property has not been set (is `undefined`).
      * - Enable appropriate property actions (e.g. assign existing/create new instances) based on the type.
      *
-     * To mutate using a function type (typeof `_type`), use the {@link mutateFunction} decorator.
+     * To mutate a global reference to a function/constructor (e.g. typeof `_type`), use the {@link serializeFunction} decorator.
      *
      * To establish a property order (in the editor), use the {@link order} decorator.
      *
@@ -1079,11 +1092,9 @@ declare namespace FudgeCore {
         defaults?: boolean;
     }): (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext) => void;
     /**
-     * Decorator to sort properties in the {@link Mutator} of a class according to their specified order (via the {@link order} decorator). Use on the class to order its properties.
-     *
-     * @author Jonas Plotzky, HFU, 2025
+     * Class decorator to enable editor instance creation for this class.
      */
-    function orderFlat(_class: unknown, _context: ClassDecoratorContext): void;
+    function creatable(): (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext) => void;
 }
 declare namespace FudgeCore {
     /**
@@ -1094,7 +1105,7 @@ declare namespace FudgeCore {
      * - {@link SerializableResource}s will be serialized as references to their resource ID in the {@link Project}, if registered, otherwise nested (as {@link Serializable}).
      * - {@link Node}s will be serialized as paths relative to the {@link Component} they are a property of.
      *
-     * To serialize a function type (typeof `_type`), use the {@link serializeFunction} decorator.
+     * To serialize a global reference to a function/constructor (e.g. typeof `_type`), use the {@link serializeFunction} decorator.
      *
      * Decorated properties are serialized by calling {@link serializeDecorations} / {@link deserializeDecorations} on an instance.
      * For builtin classes like {@link Component}, this is done automatically when the {@link Serializable.serialize} / {@link Serializable.deserialize} method is called.
@@ -1260,6 +1271,14 @@ declare namespace FudgeCore {
      */
     function editFunction<T extends Function>(_type: T): (_value: unknown, _context: ClassPropertyDecoratorContext<object, T>) => void;
     function editFunction<T extends Function>(_collectionType: typeof Array, _valueType: T): (_value: unknown, _context: ClassPropertyDecoratorContext<object, T[]>) => void;
+    /**
+     * See {@link mutable} decorator for more information.
+     * @author Jonas Plotzky, HFU, 2026
+     */
+    function editable(_options?: {
+        order?: boolean;
+        defaults?: boolean;
+    }): (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext) => void;
 }
 declare namespace FudgeCore {
     /**
@@ -1376,7 +1395,6 @@ declare namespace FudgeCore {
          * Collect applicable attributes of the instance and copies of their values in a Mutator-object.
          * By default, a mutator cannot be extended, since extensions are not available in the object the mutator belongs to.
          * A mutator may be reduced by the descendants of {@link Mutable} to contain only the properties needed.
-         * Uses {@link Mutator.fromDecorations}.
          */
         getMutator(_extendable?: boolean): Mutator;
         /**
@@ -2635,6 +2653,7 @@ declare namespace FudgeCore {
          * @returns A reference to this matrix.
          */
         reset(): Matrix4x4;
+        equals(_compare: Matrix4x4, _tolerance?: number): boolean;
         /**
          * Transpose this matrix.
          * @returns A reference to this matrix.
@@ -4207,28 +4226,38 @@ declare namespace FudgeCore {
         timestampUpdate: number;
         name: string;
         idResource: string;
-        private shader;
         constructor(_name?: string, _shader?: typeof Shader, _coat?: Coat);
         /**
-         * Returns the currently referenced {@link Coat} instance
+         * - get: Returns the {@link Shader} referenced by this material.
+         */
+        get shader(): typeof Shader;
+        /**
+         * - set: Changes the materials reference to the given {@link Shader}, creates and references a new compatible {@link Coat} instance
+         * and mutates the new coat to preserve matching properties.
+         */
+        set shader(_shader: typeof Shader);
+        /**
+         * - get: Returns the currently referenced {@link Coat} instance.
          */
         get coat(): Coat;
         /**
-         * Makes this material reference the given {@link Coat} if it is compatible with the referenced {@link Shader}
+         * - set: Makes this material reference the given {@link Coat} if it is compatible with the referenced {@link Shader}.
          */
         set coat(_coat: Coat);
         get isResource(): true;
         /**
-         * Creates a new {@link Coat} instance that is valid for the {@link Shader} referenced by this material
+         * Creates a new {@link Coat} instance that is valid for the {@link Shader} referenced by this material.
          */
         createCoatMatchingShader(): Coat;
         /**
          * Changes the materials reference to the given {@link Shader}, creates and references a new {@link Coat} instance
          * and mutates the new coat to preserve matching properties.
+         * @deprecated use {@link shader} setter
          */
         setShader(_shader: typeof Shader): void;
         /**
          * Returns the {@link Shader} referenced by this material
+         * @deprecated use {@link shader} getter
          */
         getShader(): typeof Shader;
         serialize(): Serialization;

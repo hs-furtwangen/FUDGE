@@ -95,4 +95,13 @@ namespace FudgeCore {
       mutateFactory(_typePrimary, _typeSecondary, _function)(_value, _context);
     };
   }
+
+
+  /**
+   * See {@link mutable} decorator for more information.
+   * @author Jonas Plotzky, HFU, 2026
+   */
+  export function editable(_options?: { order?: boolean; defaults?: boolean }): (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext) => void {
+    return mutable(_options);
+  }
 }

@@ -4,7 +4,7 @@ namespace FudgeCore {
   /**
    * A {@link Coat} providing a texture and additional data for texturing
    */
-  @orderFlat
+  @editable()
   export class CoatRemissiveTextured extends CoatTextured {
     @order(2)
     @edit(Number)

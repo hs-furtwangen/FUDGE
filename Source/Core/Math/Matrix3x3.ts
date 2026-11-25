@@ -3,6 +3,8 @@ namespace FudgeCore {
    * Simple class for 3x3 matrix operations
    * @authors Jascha Karagöl, HFU, 2019 | Jirka Dell'Oro-Friedl, HFU, 2020 | Jonas Plotzky, HFU, 2025
    */
+  @creatable()
+  @editable()
   export class Matrix3x3 extends Mutable implements Serializable, Recycable, ArrayConvertible {
     private data: Float32Array = new Float32Array(9); // The data of the matrix.
     private mutator: Mutator = null; // prepared for optimization, keep mutator to reduce redundant calculation and for comparison. Set to null when data changes!
@@ -156,6 +158,7 @@ namespace FudgeCore {
      * **Caution!** Use immediately and readonly, since the vector is going to be reused internally. Create a clone to keep longer and manipulate. 
      * - set: effect the matrix ignoring its rotation and scaling
      */
+    @clearable
     @edit(Vector2)
     public get translation(): Vector2 {
       if (this.#translationDirty) {

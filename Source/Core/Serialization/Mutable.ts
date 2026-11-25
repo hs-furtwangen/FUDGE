@@ -246,8 +246,10 @@ namespace FudgeCore {
      */
     public static createDefaultInstance(): Mutable {
       const instance: General = new (<General>this)();
-      if (isSerializableResource(instance))
+      if (isSerializableResource(instance)) {
         Project.deregister(instance);
+        instance.idResource = null;
+      }
 
       return instance;
     }
@@ -279,7 +281,6 @@ namespace FudgeCore {
      * Collect applicable attributes of the instance and copies of their values in a Mutator-object.
      * By default, a mutator cannot be extended, since extensions are not available in the object the mutator belongs to.
      * A mutator may be reduced by the descendants of {@link Mutable} to contain only the properties needed.
-     * Uses {@link Mutator.fromDecorations}.
      */
     public getMutator(_extendable: boolean = false): Mutator {
       const mutator: Mutator = Mutable.getMutatorBase(this);

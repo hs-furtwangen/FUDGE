@@ -8,6 +8,7 @@ namespace FudgeCore {
    * Attaches a transform-{@link Matrix4x4} to the node, moving, scaling and rotating it in space relative to its parent.
    * @authors Jirka Dell'Oro-Friedl, HFU, 2019
    */
+  @editable()
   export class ComponentTransform extends Component {
     public static readonly iSubclass: number = Component.registerSubclass(ComponentTransform);
 

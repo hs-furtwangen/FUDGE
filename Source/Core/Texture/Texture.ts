@@ -23,7 +23,7 @@ namespace FudgeCore {
    * @authors Jirka Dell'Oro-Friedl, HFU, 2019
    */
   @RenderInjectorTexture.decorate
-  @orderFlat
+  @editable()
   export abstract class Texture extends Mutable implements SerializableResource {
     @order(0)
     @edit(String)
@@ -111,7 +111,7 @@ namespace FudgeCore {
   /**
    * Texture created from an existing image
    */
-  @orderFlat
+  @editable()
   export class TextureImage extends Texture {
     public image: HTMLImageElement = null;
 
@@ -222,7 +222,7 @@ namespace FudgeCore {
    * Texture created from a text. Texture upates when the text or font changes. The texture is resized to fit the text.
    * @authors Jonas Plotzky, HFU, 2024
    */
-  @orderFlat
+  @editable()
   export class TextureText extends Texture {
     protected crc2: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
     #text: string;

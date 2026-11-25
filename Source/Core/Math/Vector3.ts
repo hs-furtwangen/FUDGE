@@ -15,6 +15,8 @@ namespace FudgeCore {
    * ```
    * @authors Jascha Karagöl, HFU, 2019 | Jirka Dell'Oro-Friedl, HFU, 2019-2022 | Jonas Plotzky, HFU, 2023-2025
    */
+  @creatable()
+  @editable()
   export class Vector3 extends Mutable implements Serializable, Recycable, ArrayConvertible {
     /** 
      * Array of the keys of a vector. Allows to translate an index (0, 1, 2) to a key ("x", "y", "z") or to iterate over a vector.
@@ -434,8 +436,6 @@ namespace FudgeCore {
       this.z = _z;
       return this;
     }
-
-
 
     public recycle(): void {
       this.set(0, 0, 0);

@@ -81,6 +81,11 @@ namespace FudgeCore {
      * Use the {@link edit} or {@link serialize} decorator to add keys to this list.
      */
     serializableKeys?: string[];
+
+    /**
+     * Whether instances of this class can be created from inside the editors property views. 
+     */
+    creatable?: boolean;
   }
 
   export namespace Metadata {

@@ -6,12 +6,12 @@ namespace FudgeCore {
    * Holds information needed to recreate an object identical to the one it originated from. 
    * A serialization is used to create copies of existing objects at runtime or to store objects as strings or recreate them.
    * 
-   * The optional `@type` property specifies the fully qualified {@link Serializer.getFunctionPath type path} used by {@link Serializer.deserializeFlat} to restore the correct constructor.
+   * The optional `@type` property specifies the fully qualified {@link Serializer.serializeFunction type path} used by {@link Serializer.deserializeFlat} to restore the correct constructor.
    */
   export interface Serialization {
     [type: string]: General;
 
-    /** The fully qualified type path used to reconstruct the serialized object. The type constructor can be restored from the path using {@link Serializer.getFunction} */
+    /** The fully qualified type path used to reconstruct the serialized object. The type constructor can be restored from the path using {@link Serializer.deserializeFunction} */
     ["@type"]?: string;
   }
 
@@ -107,7 +107,7 @@ namespace FudgeCore {
      * including components, children, and inherited data.
      */
     public static serialize(_object: Serializable): Serialization {
-      const path: string = this.getFunctionPath(_object);
+      const path: string = this.serializeFunction(_object.constructor);
       return { [path]: _object.serialize() };
     }
 
@@ -121,7 +121,7 @@ namespace FudgeCore {
      * The object can later be reconstructed using {@link Serializer.deserializeFlat}.
      */
     public static serializeFlat(_object: Serializable): Serialization {
-      return { "@type": this.getFunctionPath(_object), ..._object.serialize() };
+      return { "@type": this.serializeFunction(_object.constructor), ..._object.serialize() };
     }
 
     /**
@@ -242,7 +242,7 @@ namespace FudgeCore {
       try {
         // loop constructed solely to access type-property. Only one expected!
         for (let path in _serialization) {
-          construct = Serializer.getFunction(path);
+          construct = Serializer.deserializeFunction(path);
           serializations = _serialization[path];
           break;
         }
@@ -282,23 +282,28 @@ namespace FudgeCore {
     }
 
     /**
-     * Returns an array of paths to the given functions (constructors), if found in the {@link Serializer.registerNamespace registered namespaces}.
+     * Returns the fully qualified paths of the given functions (constructors) within the {@link Serializer.registerNamespace registered namespaces}.
+     *
+     * @returns An array of fully qualified paths corresponding to the given functions.
      */
     public static serializeFunctions(_functions: Function[]): string[] {
       const paths: string[] = new Array(_functions.length);
       for (let i: number = 0; i < _functions.length; i++)
-        paths[i] = Serializer.getFunctionPath(_functions[i]);
+        paths[i] = Serializer.serializeFunction(_functions[i]);
       return paths;
     }
 
     /**
-     * Returns an array of functions (constructors) from the given paths to functions, if found in the {@link Serializer.registerNamespace registered namespaces}.
+     * Returns the globally registered functions (constructors) at the given fully qualified paths.
+     * The paths must reference functions within a {@link registerNamespace registered namespace}.
+     *
+     * @returns An array of functions corresponding to the given paths.
      */
     public static deserializeFunctions<T extends Function = Function>(_paths: string[]): T[] {
-      const constructors: Function[] = new Array(_paths.length);
+      const functions: Function[] = new Array(_paths.length);
       for (let i: number = 0; i < _paths.length; i++)
-        constructors[i] = Serializer.getFunction(_paths[i]);
-      return <T[]>constructors;
+        functions[i] = Serializer.deserializeFunction(_paths[i]);
+      return <T[]>functions;
     }
 
     //TODO: implement prettifier to make JSON-Stringification of serializations more readable, e.g. placing x, y and z in one line
@@ -307,7 +312,7 @@ namespace FudgeCore {
      * not implemented yet
      */
     public static prettify(_json: string): string {
-      const compactTypes = [Serializer.getFunctionPath(Vector2), Serializer.getFunctionPath(Vector3)];
+      const compactTypes = [Serializer.serializeFunction(Vector2), Serializer.serializeFunction(Vector3)];
       for (const type of compactTypes) {
         const pattern: RegExp = new RegExp(`{[^{}]*"@type"\\s*:\\s*"${type}"[^{}]*}`, "g");
         _json = _json.replace(pattern, (_m) => _m.replace(/\s+/g, ' '));
@@ -341,39 +346,40 @@ namespace FudgeCore {
      * @param _path 
      */
     public static reconstruct<T extends Serializable = Serializable>(_path: string): T {
-      let constructor: new () => Serializable = Serializer.getFunction(_path);
+      let constructor: new () => Serializable = Serializer.deserializeFunction(_path);
       let reconstruction: T = <T>new constructor();
       return reconstruction;
     }
 
     /**
-     * Returns the function (constructor) from the given path to a function, if found in the {@link registerNamespace registered namespaces}.
+     * Returns the fully qualified path to the given function/constructor within the {@link registerNamespace registered namespaces}.
+     *
+     * @returns The fully qualified path, e.g. `"FudgeCore.Material"`.
      */
-    public static getFunction<T extends Function>(_path: string): T {
+    public static serializeFunction(_to: Function): string {
+      const functionName: string = _to.name;
+      const namespaces: NamespaceRegister = Serializer.namespaces;
+      for (let namespaceName in namespaces) {
+        let found: Function = namespaces[namespaceName][functionName];
+        if (found && _to == found)
+          return namespaceName + "." + functionName;
+      }
+
+      throw new Error(`Namespace of serializable object of type ${_to.name} not found. Maybe the namespace hasn't been registered or the class not exported?`);
+    }
+
+    /**
+     * Returns the globally registered function/constructor at the given fully qualified path.
+     * The path must reference an function within a {@link registerNamespace registered namespace}.
+     *
+     * @param _path Fully qualified path to the function, e.g. `"FudgeCore.Material"`.
+     */
+    public static deserializeFunction<T extends Function>(_path: string): T {
       const typeName: string = _path.substring(_path.lastIndexOf(".") + 1);
       const namespace: Object = Serializer.getNamespace(_path);
       if (!namespace)
         throw new Error(`Constructor of serializable object of type ${_path} not found. Maybe the namespace hasn't been registered?`);
       return (<General>namespace)[typeName];
-    }
-
-    /**
-     * Returns the full path to a function (constructor), if found in the {@link registerNamespace registered namespaces}.
-     * e.g. "FudgeCore.ComponentScript" or "MyNameSpace.MyScript"
-     */
-    public static getFunctionPath(_to: Serializable | Function): string {
-      if (!((typeof _to == "function")))
-        _to = _to.constructor;
-
-      const typeName: string = _to.name;
-      const namespaces: NamespaceRegister = Serializer.namespaces;
-      for (let namespaceName in namespaces) {
-        let found: Function = namespaces[namespaceName][typeName];
-        if (found && _to == found)
-          return namespaceName + "." + typeName;
-      }
-
-      throw new Error(`Namespace of serializable object of type ${_to.name} not found. Maybe the namespace hasn't been registered or the class not exported?`);
     }
 
     /**

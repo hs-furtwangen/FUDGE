@@ -4,6 +4,8 @@ namespace FudgeCore {
    * Baseclass for different kinds of lights. 
    * @authors Jirka Dell'Oro-Friedl, HFU, 2019
    */
+  @creatable()
+  @editable()
   export abstract class Light extends Mutable implements Serializable {
 
     /** List of all the subclasses derived from this class, if they registered properly. */

@@ -13,7 +13,7 @@ namespace FudgeCore {
    * ```  
    * @author Marko Fehrenbach, HFU, 2020 | Jirka Dell'Oro-Friedl, HFU, 2021 | Jonas Plotzky, HFU, 2025
    */
-  @orderFlat
+  @editable()
   export class JointCylindrical extends JointAxial {
     public static readonly iSubclass: number = Joint.registerSubclass(JointCylindrical);
 

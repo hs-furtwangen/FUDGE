@@ -4,6 +4,7 @@ namespace FudgeCore {
   /**
    * A {@link Coat} providing a texture and additional data for texturing
    */
+  @editable()
   export class CoatRemissiveTexturedNormals extends CoatRemissiveTextured {
 
     @edit(Texture)

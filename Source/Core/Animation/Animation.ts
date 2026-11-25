@@ -73,7 +73,7 @@ namespace FudgeCore {
    * Applied to a {@link Node} directly via script or {@link ComponentAnimation}.
    * @author Lukas Scheuerle, HFU, 2019 | Jirka Dell'Oro-Friedl, HFU, 2021-2023 | Jonas Plotzky, HFU, 2025
    */
-  @orderFlat
+  @editable()
   export class Animation extends Mutable implements SerializableResource {
     // /** refers back to this class from any subclass e.g. in order to find compatible other resources*/
     // public static readonly baseClass: typeof Animation = Animation;

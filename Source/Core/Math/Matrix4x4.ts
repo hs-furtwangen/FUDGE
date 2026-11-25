@@ -10,6 +10,8 @@ namespace FudgeCore {
    * ```
    * @authors Jascha Karagöl, HFU, 2019 | Jirka Dell'Oro-Friedl, HFU, 2019 | Jonas Plotzky, HFU, 2023-2025
    */
+  @creatable()
+  @editable()
   export class Matrix4x4 extends Mutable implements Serializable, Recycable, ArrayConvertible {
     /** @internal Indicates whether this matrix was modified since the last call to {@link Render.prepare}. */
     public modified: boolean;
@@ -804,6 +806,16 @@ namespace FudgeCore {
     public reset(): Matrix4x4 {
       this.recycle();
       return this;
+    }
+
+    public equals(_compare: Matrix4x4, _tolerance: number = Number.EPSILON): boolean {
+      const m: Float32Array = this.data;
+      const c: Float32Array = _compare.data;
+      for (let i: number = 0; i < m.length; i++) 
+        if (Math.abs(m[i] - c[i]) > _tolerance) 
+          return false;
+
+      return true;
     }
 
     /**

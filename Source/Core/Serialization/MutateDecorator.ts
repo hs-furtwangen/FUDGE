@@ -20,7 +20,7 @@ namespace FudgeCore {
    * - Display the appropriate input element, even if the property has not been set (is `undefined`).
    * - Enable appropriate property actions (e.g. assign existing/create new instances) based on the type.
    * 
-   * To mutate using a function type (typeof `_type`), use the {@link mutateFunction} decorator.
+   * To mutate a global reference to a function/constructor (e.g. typeof `_type`), use the {@link serializeFunction} decorator.
    * 
    * To establish a property order (in the editor), use the {@link order} decorator.
    * 
@@ -231,10 +231,7 @@ namespace FudgeCore {
           return;
 
         const keys: string[] = getOwnProperty(metadata, "mutableKeys");
-        if (!keys)
-          throw new Error("No mutable keys specified. Use the @mutate decorator to specify mutator keys.");
-
-        keys.sort((_a, _b) => {
+        keys?.sort((_a, _b) => {
           const orderA: number = descriptors[_a].order ?? Number.POSITIVE_INFINITY;
           const orderB: number = descriptors[_b].order ?? Number.POSITIVE_INFINITY;
           return orderA - orderB;
@@ -250,28 +247,18 @@ namespace FudgeCore {
     };
   }
 
-
-  /**
-   * Decorator to sort properties in the {@link Mutator} of a class according to their specified order (via the {@link order} decorator). Use on the class to order its properties.
-   *
-   * @author Jonas Plotzky, HFU, 2025
-   */
-  export function orderFlat(_class: unknown, _context: ClassDecoratorContext): void {
-    const metadata: Metadata = _context.metadata;
-    const descriptors: MetaPropertyDescriptors = metadata.propertyDescriptors;
-    if (!descriptors)
-      return;
-
-    const keys: string[] = getOwnProperty(metadata, "mutableKeys");
-    if (!keys)
-      throw new Error("No mutable keys specified. Use the @mutate decorator to specify mutator keys.");
-
-    keys.sort((_a, _b) => {
-      const orderA: number = descriptors[_a].order ?? Number.POSITIVE_INFINITY;
-      const orderB: number = descriptors[_b].order ?? Number.POSITIVE_INFINITY;
-      return orderA - orderB;
-    });
-  }
   //#endregion
 
+  //#region @creatable
+  /**
+   * Class decorator to enable editor instance creation for this class.
+   */
+  export function creatable(): (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext) => void {
+    return (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext): void => {
+      const metadata: Metadata = _context.metadata;
+
+      metadata.creatable = true;
+    };
+  }
+  //#endregion
 }

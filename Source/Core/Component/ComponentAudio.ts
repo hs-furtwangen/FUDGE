@@ -28,7 +28,7 @@ namespace FudgeCore {
    * ```
    * @authors Thomas Dorner, HFU, 2019 | Jirka Dell'Oro-Friedl, HFU, 2019 | Jonas Plotzky, HFU, 2025
    */
-  @orderFlat
+  @editable()
   export class ComponentAudio extends Component {
     public static readonly iSubclass: number = Component.registerSubclass(ComponentAudio);
     /** places and directs the panner relative to the world transform of the {@link Node}  */

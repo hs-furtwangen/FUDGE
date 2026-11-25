@@ -91,7 +91,7 @@ namespace FudgeCore {
    * Additionally a {@link ComponentFaceCamera} can be attached to make the particles face the camera.
    * @authors Jonas Plotzky, HFU, 2022
    */
-  @orderFlat
+  @editable()
   export class ParticleSystem extends Mutable implements SerializableResource {
     @order(0)
     @edit(String)

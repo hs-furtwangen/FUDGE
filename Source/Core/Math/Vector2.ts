@@ -7,6 +7,8 @@ namespace FudgeCore {
    * ```
    * @authors Lukas Scheuerle, Jirka Dell'Oro-Friedl, HFU, 2019 | Jonas Plotzky, HFU, 2025
    */
+  @creatable()
+  @editable()
   export class Vector2 extends Mutable implements Serializable, Recycable, ArrayConvertible {
     @edit(Number)
     public x: number;
@@ -156,8 +158,8 @@ namespace FudgeCore {
     //#endregion
 
     //#region Accessors
-    public get isArrayConvertible(): true { 
-      return true; 
+    public get isArrayConvertible(): true {
+      return true;
     }
 
     /**

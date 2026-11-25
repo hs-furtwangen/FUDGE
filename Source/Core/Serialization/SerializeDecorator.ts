@@ -9,7 +9,7 @@ namespace FudgeCore {
    * - {@link SerializableResource}s will be serialized as references to their resource ID in the {@link Project}, if registered, otherwise nested (as {@link Serializable}).
    * - {@link Node}s will be serialized as paths relative to the {@link Component} they are a property of.
    * 
-   * To serialize a function type (typeof `_type`), use the {@link serializeFunction} decorator.
+   * To serialize a global reference to a function/constructor (e.g. typeof `_type`), use the {@link serializeFunction} decorator.
    * 
    * Decorated properties are serialized by calling {@link serializeDecorations} / {@link deserializeDecorations} on an instance. 
    * For builtin classes like {@link Component}, this is done automatically when the {@link Serializable.serialize} / {@link Serializable.deserialize} method is called.
@@ -168,7 +168,7 @@ namespace FudgeCore {
           _serialization[key] = Node.PATH_FROM_TO(<Component>_instance, <Node>value);
           break;
         case "function":
-          _serialization[key] = Serializer.getFunctionPath(<Function>value);
+          _serialization[key] = Serializer.serializeFunction(<Function>value);
           break;
         case "primitiveArray":
           _serialization[key] = Array.from(<unknown[]>value);
@@ -235,7 +235,7 @@ namespace FudgeCore {
           (nodePaths ??= {})[key] = value;
           break;
         case "function":
-          Reflect.set(_instance, key, Serializer.getFunction(value));
+          Reflect.set(_instance, key, Serializer.deserializeFunction(value));
           break;
         case "primitiveArray":
           Reflect.set(_instance, key, Array.from(value));

@@ -3,7 +3,7 @@ namespace FudgeCore {
    * Attaches a {@link Mesh} to the node
    * @authors Jirka Dell'Oro-Friedl, HFU, 2019 | Jonas Plotzky, HFU, 2025
    */
-  @orderFlat
+  @editable()
   export class ComponentMesh extends Component {
     public static readonly iSubclass: number = Component.registerSubclass(ComponentMesh);
 
