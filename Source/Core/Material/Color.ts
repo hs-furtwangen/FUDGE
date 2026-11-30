@@ -202,6 +202,11 @@ namespace FudgeCore {
       let a: number = _saturation * Math.min(_light, 1 - _light);
       return _light - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
     }
+
+    static #toHex(_value: number): string {
+      const clamped: number = Calc.clamp(Math.round(_value * 255), 0, 255); 
+      return clamped.toString(16).padStart(2, "0");
+    }
     //#endregion
 
     //#region Accessors
@@ -223,9 +228,9 @@ namespace FudgeCore {
      */
     public clamp(): Color {
       return this.set(
-        Calc.clamp(this.r, 0, 1), 
-        Calc.clamp(this.g, 0, 1), 
-        Calc.clamp(this.b, 0, 1), 
+        Calc.clamp(this.r, 0, 1),
+        Calc.clamp(this.g, 0, 1),
+        Calc.clamp(this.b, 0, 1),
         Calc.clamp(this.a, 0, 1)
       );
     }
@@ -279,9 +284,9 @@ namespace FudgeCore {
      */
     public setClamped(_r: number, _g: number, _b: number, _a: number): Color {
       return this.set(
-        Calc.clamp(_r, 0, 1), 
-        Calc.clamp(_g, 0, 1), 
-        Calc.clamp(_b, 0, 1), 
+        Calc.clamp(_r, 0, 1),
+        Calc.clamp(_g, 0, 1),
+        Calc.clamp(_b, 0, 1),
         Calc.clamp(_a, 0, 1)
       );
     }
@@ -348,7 +353,7 @@ namespace FudgeCore {
         this.b + _color.b,
         this.a + _color.a
       );
-      
+
       return this;
     }
 
@@ -445,7 +450,7 @@ namespace FudgeCore {
      * Returns the hex string representation of this color. // TODO: maybe this should return a number instead of a string?
      */
     public toHex(): string {
-      return `${(this.r * 255).toString(16).padStart(2, "0")}${(this.g * 255).toString(16).padStart(2, "0")}${(this.b * 255).toString(16).padStart(2, "0")}${(this.a * 255).toString(16).padStart(2, "0")}`;
+      return `${Color.#toHex(this.r)}${Color.#toHex(this.g)}${Color.#toHex(this.b)}${Color.#toHex(this.a)}`;
     }
 
     /**
