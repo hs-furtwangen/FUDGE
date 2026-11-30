@@ -3,6 +3,8 @@ namespace FudgeCore {
    * Holds data to feed into a {@link Shader} to describe the surface of {@link Mesh}.  
    * {@link Material}s reference {@link Coat} and {@link Shader}.
    */
+  @creatable()
+  @editable()
   export class Coat extends Mutable implements Serializable { // TODO: refactor into composition based structure
 
     /**

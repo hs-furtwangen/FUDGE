@@ -253,7 +253,7 @@ namespace FudgeCore {
   /**
    * Class decorator to enable editor instance creation for this class.
    */
-  export function creatable(): (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext) => void {
+  export function creatable(): (_class: new (...args: General) => General, _context: ClassDecoratorContext) => void {
     return (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext): void => {
       const metadata: Metadata = _context.metadata;
 

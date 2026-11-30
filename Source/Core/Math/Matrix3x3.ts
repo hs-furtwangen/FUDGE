@@ -158,7 +158,6 @@ namespace FudgeCore {
      * **Caution!** Use immediately and readonly, since the vector is going to be reused internally. Create a clone to keep longer and manipulate. 
      * - set: effect the matrix ignoring its rotation and scaling
      */
-    @clearable
     @edit(Vector2)
     public get translation(): Vector2 {
       if (this.#translationDirty) {

@@ -1094,7 +1094,7 @@ declare namespace FudgeCore {
     /**
      * Class decorator to enable editor instance creation for this class.
      */
-    function creatable(): (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext) => void;
+    function creatable(): (_class: new (...args: General) => General, _context: ClassDecoratorContext) => void;
 }
 declare namespace FudgeCore {
     /**
@@ -5460,7 +5460,7 @@ declare namespace FudgeCore {
         serialize(): Serialization;
         deserialize(_serialization: Serialization): Promise<Serializable>;
     }
-    class LightShadowCasting extends Light {
+    abstract class LightShadowCasting extends Light {
         /**
          * Enable real-time shadows for the {@link Light}.
          */

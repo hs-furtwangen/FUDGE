@@ -4,7 +4,6 @@ namespace FudgeCore {
    * Baseclass for different kinds of lights. 
    * @authors Jirka Dell'Oro-Friedl, HFU, 2019
    */
-  @creatable()
   @editable()
   export abstract class Light extends Mutable implements Serializable {
 
@@ -46,7 +45,8 @@ namespace FudgeCore {
     }
   }
 
-  export class LightShadowCasting extends Light {
+  @editable()
+  export abstract class LightShadowCasting extends Light {
 
     /** 
      * Enable real-time shadows for the {@link Light}. 
@@ -92,6 +92,7 @@ namespace FudgeCore {
    *  ~ ~ ~  
    * ```
    */
+  @creatable()
   export class LightAmbient extends Light {
     public static readonly iSubclass: number = this.registerSubclass(this);
   }
@@ -105,6 +106,8 @@ namespace FudgeCore {
    * --->  
    * ```
    */
+  @creatable()
+  @editable()
   export class LightDirectional extends LightShadowCasting {
     public static readonly iSubclass: number = this.registerSubclass(this);
 
@@ -156,6 +159,7 @@ namespace FudgeCore {
    *         ´/|\`
    * ```
    */
+  @creatable()
   export class LightPoint extends LightShadowCasting {
     public static readonly iSubclass: number = this.registerSubclass(this);
   }
@@ -170,6 +174,7 @@ namespace FudgeCore {
    *        / | \ 
    * ```   
    */
+  @creatable()
   export class LightSpot extends LightShadowCasting {
     public static readonly iSubclass: number = this.registerSubclass(this);
   }

@@ -1,5 +1,10 @@
 namespace FudgeCore {
 
+  function getCoatCreateOptions(this: Material): Record<string, new () => Coat> {
+    const coatType: new () => Coat = this.shader.getCoat();
+    return { [coatType.name]: coatType };
+  }
+
   /**
    * Baseclass for materials. Combines a {@link Shader} with a compatible {@link Coat}
    * @author Jirka Dell'Oro-Friedl, HFU, 2019 | Jonas Plotzky, HFU, 2025
@@ -61,6 +66,7 @@ namespace FudgeCore {
      * - get: Returns the currently referenced {@link Coat} instance.
      */
     @order(3)
+    @create(getCoatCreateOptions)
     @edit(Coat)
     public get coat(): Coat {
       return this.#coat;
