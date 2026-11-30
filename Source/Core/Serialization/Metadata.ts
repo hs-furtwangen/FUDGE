@@ -310,7 +310,7 @@ namespace FudgeCore {
 
       if (!_function) {
         let getCreateOptions: PropertyCreateOptionsGetter;
-        if ((<General>_typePrimary).subclasses)
+        if (getOwnProperty(<General>_typePrimary, "subclasses"))
           getCreateOptions = getSubclassOptions;
 
         if (getCreateOptions)
@@ -318,7 +318,7 @@ namespace FudgeCore {
       }
 
       let getAssignOptions: PropertyAssignOptionsGetter | undefined;
-      if (_function && (<General>_typePrimary).subclasses)
+      if (_function && getOwnProperty(<General>_typePrimary, "subclasses"))
         getAssignOptions = getSubclassOptions;
       else if (_typePrimary === Node)
         getAssignOptions = getNodeOptions;
@@ -363,7 +363,7 @@ namespace FudgeCore {
 
   function getSubclassOptions(this: object, _key: string): Record<string, () => General> {
     const descriptor: MetaPropertyDescriptor = Metadata.getPropertyDescriptor(this, _key);
-    const subclasses: Iterable<() => General> = (<{ readonly subclasses: Iterable<() => General> }>(descriptor.valueDescriptor?.type ?? descriptor.type)).subclasses;
+    const subclasses: Iterable<() => General> = getOwnProperty(<General>(descriptor.valueDescriptor?.type ?? descriptor.type), "subclasses");
     const options: Record<string, () => General> = {};
     for (const subclass of subclasses)
       options[subclass.name] = subclass;
