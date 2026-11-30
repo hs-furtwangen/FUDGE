@@ -357,7 +357,7 @@ fudge-filterselect-picker input {
 }
 
 fudge-filterselect>.fudge-control>button {
-  display: flex;
+  display: inline-flex;
 }
 
 fudge-filterselect:not(.fudge-menu-list fudge-filterselect)>.fudge-control>button::after,

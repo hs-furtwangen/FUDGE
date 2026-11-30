@@ -324,13 +324,15 @@ dialog>footer>p {
 /* Select */
 
 select {
-  display: block;
+  display: inline-flex;
   appearance: base-select;
   border: none;
   border-radius: 0;
   background-color: #00000000;
   color: var(--color-text);
-  align-content: center;
+  align-items: center;
+  min-inline-size: unset;
+  min-block-size: unset;
 }
 
 ::picker(select) {
