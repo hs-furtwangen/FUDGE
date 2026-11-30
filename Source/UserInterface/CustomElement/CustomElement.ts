@@ -7,9 +7,11 @@ namespace FudgeUserInterface {
    * label is recommended for labelled elements, key is used if not given.
    */
   export interface CustomElementAttributes {
-    [name: string]: string;
-    key: string;
+    [name: string]: string | boolean;
+    key?: string;
     label?: string;
+    value?: string;
+    name?: string;
   }
 
   /**
@@ -22,8 +24,6 @@ namespace FudgeUserInterface {
 
     private static idCounter: number = 0;
 
-    public content: HTMLSpanElement;
-
     #initialized: boolean = false;
 
     public constructor(_attributes: CustomElementAttributes, ..._args: unknown[]) {
@@ -31,7 +31,7 @@ namespace FudgeUserInterface {
       if (_attributes)
         for (let name in _attributes) {
           if (_attributes[name] != undefined)
-            this.setAttribute(name, _attributes[name]);
+            this.setAttribute(name, _attributes[name].toString());
         }
       this.classList.add("fudge-element");
     }
@@ -42,8 +42,6 @@ namespace FudgeUserInterface {
     protected static get nextId(): string {
       return "ƒ" + CustomElement.idCounter++;
     }
-
-
 
     /**
      * Register map the given element type to the given tag and the given type of data
@@ -78,6 +76,14 @@ namespace FudgeUserInterface {
       return this.getAttribute("key");
     }
 
+    public get label(): HTMLSpanElement {
+      return this.querySelector(".fudge-label");
+    }
+
+    public get control(): HTMLSpanElement {
+      return this.querySelector(".fudge-control");
+    }
+
     public get initialized(): boolean {
       return this.#initialized;
     }
@@ -94,18 +100,23 @@ namespace FudgeUserInterface {
       if (!text)
         return null;
 
-      let label: HTMLLabelElement = document.createElement("label");
-      label.textContent = text;
-      this.appendChild(label);
+      const labelSpan: HTMLSpanElement = document.createElement("span");
+      labelSpan.classList.add("fudge-label");
+      this.append(labelSpan);
 
-      return label;
+      const labelElement: HTMLLabelElement = document.createElement("label");
+      labelElement.textContent = text;
+
+      labelSpan.appendChild(labelElement);
+
+      return labelElement;
     }
 
     public setLabel(_label: string): void {
       let label: HTMLLabelElement = this.querySelector("label");
       if (label)
         label.textContent = _label;
-      
+
       if (this.hasAttribute("label"))
         this.setAttribute("label", _label);
     }
@@ -113,12 +124,12 @@ namespace FudgeUserInterface {
     /**
      * Add a span-element as child to this element
      */
-    public appendContent(): HTMLSpanElement {
-      this.content = document.createElement("span");
-      this.content.classList.add("content");
-      this.appendChild(this.content);
+    public appendControl(): HTMLSpanElement {
+      const control: HTMLSpanElement = document.createElement("span");
+      control.classList.add("fudge-control");
+      this.appendChild(control);
 
-      return this.content;
+      return control;
     }
 
     /**

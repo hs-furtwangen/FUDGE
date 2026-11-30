@@ -45,7 +45,7 @@ namespace FudgeUserInterface {
 
       this.appendLabel();
 
-      let content: HTMLSpanElement = this.appendContent();
+      let content: HTMLSpanElement = this.appendControl();
 
       this.input = document.createElement("input");
       this.input.type = "text"; // use text to enforce decimal point notation

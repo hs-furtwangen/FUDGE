@@ -24,7 +24,7 @@ namespace FudgeUserInterface {
 
       this.appendLabel();
 
-      let content: HTMLSpanElement = this.appendContent();
+      let content: HTMLSpanElement = this.appendControl();
 
       let select: HTMLSelectElement = document.createElement("select");
       for (let key in this.options) {
@@ -49,7 +49,7 @@ namespace FudgeUserInterface {
      * Retrieves the status of the checkbox as boolean value
      */
     public getMutatorValue(): string | number {
-      let select: HTMLSelectElement = this.content.querySelector("select");
+      let select: HTMLSelectElement = this.control.querySelector("select");
       let type: string = select.options[select.selectedIndex]?.getAttribute("type") || "string";
       return type == "number" ? parseFloat(select.value) : select.value;
     }
@@ -57,7 +57,7 @@ namespace FudgeUserInterface {
      * Sets the status of the checkbox
      */
     public setMutatorValue(_value: string): void {
-      this.content.querySelector("select").value = _value;
+      this.control.querySelector("select").value = _value;
       // this.value = _value;
     }
   }

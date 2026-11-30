@@ -67,7 +67,7 @@ declare namespace Fudge {
         PROPERTIES = "ViewProperties",
         PREVIEW = "ViewPreview",
         SCRIPT = "ViewScript",
-        SETTINGS = "ViewSettings",
+        PROJECT_SETTINGS = "ViewProjectSettings",
         PARTICLE_SYSTEM = "ViewParticleSystem"
     }
     enum TRANSFORM {

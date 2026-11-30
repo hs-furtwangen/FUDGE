@@ -1,10 +1,21 @@
 namespace FudgeUserInterface {
   /**
-   * A standard text input field with a label to it.
+   * A standard text output field with a label to it.
    */
   export class CustomElementOutput extends CustomElement {
-    // @ts-ignore
-    private static customElement: void = CustomElement.register("fudge-output", CustomElementOutput);
+    public output: HTMLOutputElement;
+
+    public get value(): string {
+      return this.output?.value ?? "";
+    }
+
+    public set value(_value: string) {
+      if (!this.output)
+        return;
+
+      this.setAttribute("value", _value);
+      this.output.value = _value;
+    }
 
     /**
      * Creates the content of the element when connected the first time
@@ -16,29 +27,32 @@ namespace FudgeUserInterface {
 
       this.appendLabel();
 
-      let content: HTMLSpanElement = this.appendContent();
+      let control: HTMLSpanElement = this.appendControl();
 
-      let output: HTMLOutputElement = document.createElement("output");
-      output.id = CustomElement.nextId;
-      content.appendChild(output);
+      if (!this.hasAttribute("value"))
+        return;
+
+      this.output = document.createElement("output");
+      this.output.id = CustomElement.nextId;
+      this.output.value = this.getAttribute("value");
+
+      control.appendChild(this.output);
     }
 
     /**
      * Retrieves the content of the input element
      */
-    public getMutatorValue(): string {
+    public getMutatorValue(): null {
       return null;
     }
 
     /**
      * Sets the content of the input element
      */
-    public setMutatorValue(_value: Object): void {
-      let output: HTMLOutputElement = this.content.querySelector("output");
-      if ("name" in _value && typeof _value.name == "string")
-        output.value = _value.name;
-      else
-        output.value = _value.toString();
+    public setMutatorValue(_value: unknown): void {
+      this.value = String(_value);
     }
   }
+
+  CustomElement.register("fudge-output", CustomElementOutput);
 }

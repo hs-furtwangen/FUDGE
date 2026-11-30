@@ -23,7 +23,7 @@ namespace FudgeUserInterface {
       // TODO: delete tabindex from checkbox and get space-key on this
       // this.tabIndex = 0;
       let label: HTMLLabelElement = this.appendLabel();
-      let content: HTMLSpanElement = this.appendContent();
+      let content: HTMLSpanElement = this.appendControl();
 
       let input: HTMLInputElement = document.createElement("input");
       input.type = "checkbox";
@@ -38,13 +38,13 @@ namespace FudgeUserInterface {
      * Retrieves the status of the checkbox as boolean value
      */
     public getMutatorValue(): boolean {
-      return this.content.querySelector("input").checked;
+      return this.control.querySelector("input").checked;
     }
     /**
      * Sets the status of the checkbox
      */
     public setMutatorValue(_value: boolean): void {
-      this.content.querySelector("input").checked = _value;
+      this.control.querySelector("input").checked = _value;
     }
   }
 }

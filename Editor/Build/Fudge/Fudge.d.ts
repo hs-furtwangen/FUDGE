@@ -326,12 +326,11 @@ declare namespace Fudge {
     }
 }
 declare namespace Fudge {
-    import ƒ = FudgeCore;
     /**
      * The view's state. During reconstruction, views receive a merged state object that combines the states of both their panel and the view itself.
      * Ensure unique property names to avoid conflicts.
      */
-    type ViewState = ƒ.Serialization;
+    type ViewState = JsonValue;
     /**
      * Base class for all [[View]]s to support generic functionality
      * @authors Monika Galkewitsch, HFU, 2019 | Lukas Scheuerle, HFU, 2019 | Jirka Dell'Oro-Friedl, HFU, 2020-24

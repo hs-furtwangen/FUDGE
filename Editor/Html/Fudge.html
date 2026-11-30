@@ -10,7 +10,6 @@
   <link type="text/css" rel="stylesheet" href="../GoldenLayout/goldenlayout-base.css" />
   <link type="text/css" rel="stylesheet" href="Base.css" />
   <link type="text/css" rel="stylesheet" href="Icons.css" />
-  <link type="text/css" rel="stylesheet" href="IconsUnicode.css" />
   <link type="text/css" rel="stylesheet" href="Animation.css" />
   <link type="text/css" rel="stylesheet" href="ParticleSystem.css" />
   <!-- Themes -->
@@ -30,6 +29,9 @@
   <script src="../GoldenLayout/golden-layout.js"></script>
 
   <!-- Fudge -->
+  <script>
+    globalThis["@isFudge"] = true;
+  </script>
   <script type="text/javascript" src="../../Distribution/OimoPhysics.js"></script>
   <script type="text/javascript" src="../../Distribution/FudgeCore.js"></script>
   <script type="text/javascript" src="../../Distribution/FudgeAid.js"></script>
@@ -45,8 +47,10 @@
 <body>
   <template>
     <custom-vector2>
-      <label>label</label>
-      <span class="content">
+      <span class="fudge-label">
+        <label>label</label>
+      </span>
+      <span class="fudge-control">
         <fudge-stepper key="x" label="x"></fudge-stepper>
         <fudge-stepper key="y" label="y"></fudge-stepper>
       </span>
@@ -59,8 +63,10 @@
 
   <template>
     <custom-vector3>
-      <label>label</label>
-      <span class="content">
+      <span class="fudge-label">
+        <label>label</label>
+      </span>
+      <span class="fudge-control">
         <fudge-stepper key="x" label="x"></fudge-stepper>
         <fudge-stepper key="y" label="y"></fudge-stepper>
         <fudge-stepper key="z" label="z"></fudge-stepper>

@@ -1,7 +1,7 @@
 /* common */
 tr[icon]>td:first-child::before,
 div.lm_tab::before,
-details>summary::after,
+details>summary label::after,
 .lm_controls .lm_close::before,
 .lm_controls .lm_maximise::before,
 .lm_controls .lm_tabdropdown::before,
@@ -20,7 +20,6 @@ fudge-boolean input[type="checkbox"]::before {
   mask-repeat: no-repeat;
   mask-position: center;
   mask-size: contain;
-
 }
 
 /* Checkbox */
@@ -186,7 +185,7 @@ div.lm_tab[title^="Curves"]::before {
 }
 
 /* Properties */
-details>summary::after {
+details>summary label::after {
   margin-right: 0px;
   margin-left: 5px;
   /* default icon for scripts */
@@ -194,73 +193,73 @@ details>summary::after {
   vertical-align: bottom;
 }
 
-details[type=Details]>summary::after {
+details[type=Details]>summary label::after {
   width: 0px;
 }
 
-details[key^=coat]>summary::after {
+details[key^=coat]>summary label::after {
   /* show no icon for coat */
   width: 0px;
   margin: 0px;
 }
 
-details[type*=Texture]>summary::after {
+details[type*=Texture]>summary label::after {
   mask-image: url(../Html/Icon/Texture.svg);
 }
 
-details[type*=Material]>summary::after {
+details[type*=Material]>summary label::after {
   mask-image: url(../Html/Icon/Material.svg);
 }
 
-details[type*=Mesh]>summary::after {
+details[type*=Mesh]>summary label::after {
   mask-image: url(../Html/Icon/Mesh.svg);
 }
 
-details[type*=Light]>summary::after {
+details[type*=Light]>summary label::after {
   mask-image: url(../Html/Icon/Light.svg);
 }
 
-details[type*=Animation]>summary::after,
-details[type^=ComponentAnimation]>summary::after {
+details[type*=Animation]>summary label::after,
+details[type^=ComponentAnimation]>summary label::after {
   mask-image: url(../Html/Icon/Animation.svg);
 }
 
-details[type*=ParticleSystem]>summary::after {
+details[type*=ParticleSystem]>summary label::after {
   mask-image: url(../Html/Icon/Particles.svg);
 }
 
-details[type*=Audio]>summary::after {
+details[type*=Audio]>summary label::after {
   mask-image: url(../Html/Icon/Audio.svg);
 }
 
-details[key^=script]>summary::after,
-details[key^=ComponentScript]>summary::after {
+details[key^=script]>summary label::after,
+details[key^=ComponentScript]>summary label::after {
   mask-image: url(../Html/Icon/Script.svg);
 }
 
-details[type^=ComponentAudioListener]>summary::after {
+details[type^=ComponentAudioListener]>summary label::after {
   mask-image: url(../Html/Icon/Listener.svg);
 }
 
-details[type^=ComponentTransform]>summary::after,
-details[key^=mtxTransforms]>summary::after {
+details[type^=ComponentTransform]>summary label::after,
+details[key^=mtxTransforms]>summary label::after {
   mask-image: url(../Html/Icon/Transform.svg);
 }
 
-details[type^=ComponentRigidbody]>summary::after {
+details[type^=ComponentRigidbody]>summary label::after {
   mask-image: url(../Html/Icon/Rigidbody.svg);
 }
 
-details[key^=Joint]>summary::after {
+details[key^=Joint]>summary label::after {
   mask-image: url(../Html/Icon/Joint.svg);
 }
 
-details[type^=ComponentCamera]>summary::after,
-details[type^=ComponentVRDevice]>summary::after {
+details[type^=ComponentCamera]>summary label::after,
+details[type^=ComponentVRDevice]>summary label::after {
   mask-image: url(../Html/Icon/CameraVintage.svg);
 }
 
-details[key^=shape]>summary::after {
+details[key^=shape]>summary label::after {
   mask-image: url(../Html/Icon/Shape.svg);
 }
 
@@ -292,6 +291,88 @@ details[key^=shape]>summary::after {
 
 .buttonIcon[id="next"]::before {
   mask-image: url(../Html/Icon/Next.svg);
+}
+
+.fudge-icon-before::before,
+.fudge-icon-after::after {
+  display: inline-block;
+  width: 1lh;
+  height: 1lh;
+
+  /* zero width space as empty string causes problems */
+  content: "\200b";
+  background: var(--color-text);
+
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+}
+
+.fudge-button-transparent.fudge-icon-before:hover::before,
+.fudge-button-transparent.fudge-icon-after:hover::after {
+  background: var(--color-signal);
+}
+
+.fudge-button-revert::after {
+  mask-image: url(../Html/Icon/Revert.svg);
+}
+
+.fudge-button-more::after {
+  mask-image: url(../Html/Icon/More.svg);
+}
+
+.fudge-button-create::before {
+  mask-image: url(../Html/Icon/Plus.svg);
+}
+
+.fudge-button-assign::before {
+  mask-image: url(../Html/Icon/Assign.svg);
+}
+
+.fudge-button-clear::before {
+  mask-image: url(../Html/Icon/Multiply.svg);
+}
+
+.fudge-button-delete::before {
+  mask-image: url(../Html/Icon/Minus.svg);
+}
+
+.menu-list .fudge-icon-before::before {
+  margin-right: 0.25em;
+}
+
+fudge-filterselect-picker input {
+  padding-left: 1lh;
+  box-sizing: border-box;
+
+  background: linear-gradient(var(--color-medium) 0 0), linear-gradient(var(--color-background-content) 0 0);
+  background-repeat: no-repeat;
+  background-position: left center, 1lh center;
+  background-size: 1lh, contain;
+
+  mask-image: url(../Html/Icon/Search.svg), linear-gradient(var(--color-background-content) 0 0);
+  mask-repeat: no-repeat;
+  mask-position: left center, 1lh center;
+  mask-size: 1lh, contain;
+}
+
+fudge-filterselect>.fudge-control>button {
+  display: flex;
+}
+
+fudge-filterselect:not(.fudge-menu-list fudge-filterselect)>.fudge-control>button::after,
+select::picker-icon {
+  display: block;
+  margin-left: auto;
+  mask-image: url(../Html/Icon/ChevronDown.svg);
+  width: 1lh;
+  height: 1lh;
+  /* zero width space as empty string causes problems */
+  content: "\200b";
+  background: var(--color-text);
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
 }
 
 /* Animation */

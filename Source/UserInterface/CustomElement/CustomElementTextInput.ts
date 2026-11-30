@@ -16,7 +16,7 @@ namespace FudgeUserInterface {
 
       this.appendLabel();
 
-      let content: HTMLSpanElement = this.appendContent();
+      let content: HTMLSpanElement = this.appendControl();
       
       let input: HTMLInputElement = document.createElement("input");
       input.id = CustomElement.nextId;
@@ -30,13 +30,13 @@ namespace FudgeUserInterface {
      * Retrieves the content of the input element
      */
     public getMutatorValue(): string {
-      return this.content.querySelector("input").value;
+      return this.control.querySelector("input").value;
     }
     /**
      * Sets the content of the input element
      */
     public setMutatorValue(_value: string): void {
-      this.content.querySelector("input").value = _value;
+      this.control.querySelector("input").value = _value;
     }
   }
 }

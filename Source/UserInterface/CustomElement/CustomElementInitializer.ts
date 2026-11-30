@@ -6,46 +6,30 @@ namespace FudgeUserInterface {
     // @ts-ignore
     private static customElement: void = CustomElement.register("fudge-initializer", CustomElementInitializer);
 
-    #descriptor: FudgeCore.MetaPropertyDescriptor;
+    public button: HTMLButtonElement;
 
-    public constructor(_attributes: CustomElementAttributes, _descriptor: FudgeCore.MetaPropertyDescriptor) {
+    public constructor(_attributes: CustomElementAttributes) {
       super(_attributes);
-      if (!_attributes.label)
-        this.setAttribute("label", _attributes.key);
-      this.#descriptor = _descriptor;
-    }
-
-    /**
-     * Creates the content of the element when connected the first time
-     */
-    public connectedCallback(): void {
-      if (this.initialized)
-        return;
-
-      this.initialized = true;
 
       this.appendLabel();
 
-      let content: HTMLSpanElement = this.appendContent();
+      const control: HTMLSpanElement = this.appendControl();
 
-      const createOptions: boolean = !!this.#descriptor.getCreateOptions;
-      const assignOptions: boolean = !!this.#descriptor.getAssignOptions;
-      const creatable: boolean = this.#descriptor.kind != "function";
-
-      if (createOptions || assignOptions) {
-        let menu: Menu = Generator.createInterfaceElementMenu(this.getAttribute("type"), createOptions, assignOptions, false, false, false);
-        content.appendChild(menu);
-      } else if (creatable) {
-        const btnCreate: HTMLButtonElement = document.createElement("button");
-        btnCreate.classList.add("btn-subtle", "icon", "actions", "before");
-        btnCreate.title = `Create a new ${this.getAttribute("type")}`;
-
-        btnCreate.addEventListener(EVENT.CLICK, _event => {
-          btnCreate.dispatchEvent(new Event(EVENT.CREATE, { bubbles: true }));
-        });
-
-        content.appendChild(btnCreate);
+      this.button = document.createElement("button");
+      this.button.textContent = this.getAttribute("value");
+      this.button.title = `Create a new ${this.getAttribute("type")}`;
+      this.button.classList.add("fudge-button-transparent");
+      if (this.hasAttribute("name")) {
+        const name: string = this.getAttribute("name");
+        this.button.name = name;
+        this.button.textContent = name;
       }
+
+      this.button.addEventListener(EVENT.CLICK, _event => {
+        this.button.dispatchEvent(new Event(EVENT.CREATE, { bubbles: true }));
+      });
+
+      control.appendChild(this.button);
     }
 
     /**
@@ -55,11 +39,9 @@ namespace FudgeUserInterface {
       return null;
     }
 
-    /**
-     * Sets the status of the checkbox
-     */
-    public setMutatorValue(_value: null): void {
-      //
+    public setMutatorValue(_value: null | undefined): void {
+      this.button.innerText = String(_value);
+      this.setAttribute("value", String(_value));
     }
   }
 }

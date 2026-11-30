@@ -25,7 +25,7 @@ namespace FudgeUserInterface {
 
       this.appendLabel(); 
 
-      let content: HTMLSpanElement = this.appendContent();
+      let content: HTMLSpanElement = this.appendControl();
       content.tabIndex = 0;
 
       let input: HTMLInputElement = document.createElement("input");
@@ -75,10 +75,10 @@ namespace FudgeUserInterface {
     public activateInnerTabs(_on: boolean): void {
       let index: number = _on ? 0 : -1;
 
-      let spans: NodeListOf<HTMLSpanElement> = this.content.querySelectorAll("span");
+      let spans: NodeListOf<HTMLSpanElement> = this.control.querySelectorAll("span");
       spans[1].tabIndex = index;
 
-      let digits: NodeListOf<CustomElementDigit> = this.content.querySelectorAll("fudge-digit");
+      let digits: NodeListOf<CustomElementDigit> = this.control.querySelectorAll("fudge-digit");
       for (let digit of digits)
         digit.tabIndex = index;
     }
@@ -87,7 +87,7 @@ namespace FudgeUserInterface {
      * Opens/Closes a standard number input for typing the value at once
      */
     public openInput(_open: boolean): void {
-      let input: HTMLInputElement = <HTMLInputElement>this.content.querySelector("input");
+      let input: HTMLInputElement = <HTMLInputElement>this.control.querySelector("input");
       if (_open) {
         input.style.display = "inline";
         input.value = this.value.toString();
@@ -140,8 +140,8 @@ namespace FudgeUserInterface {
      * Displays this value by setting the contents of the digits and the exponent
      */
     private display(): void {
-      let digits: NodeListOf<CustomElementDigit> = this.content.querySelectorAll("fudge-digit");
-      let spans: NodeListOf<HTMLSpanElement> = this.content.querySelectorAll("span");
+      let digits: NodeListOf<CustomElementDigit> = this.control.querySelectorAll("fudge-digit");
+      let spans: NodeListOf<HTMLSpanElement> = this.control.querySelectorAll("span");
 
       if (!isFinite(this.value)) {
         for (let pos: number = 0; pos < digits.length; pos++) {
@@ -178,7 +178,7 @@ namespace FudgeUserInterface {
       _event.stopPropagation();
 
       // if focus is on stepper, enter it and focus digit
-      if (active == this.content) {
+      if (active == this.control) {
         switch (_event.code) {
           case ƒ.KEYBOARD_CODE.ENTER:
           case ƒ.KEYBOARD_CODE.NUMPAD_ENTER:
@@ -186,7 +186,7 @@ namespace FudgeUserInterface {
           case ƒ.KEYBOARD_CODE.ARROW_UP:
           case ƒ.KEYBOARD_CODE.ARROW_DOWN:
             this.activateInnerTabs(true);
-            (<HTMLElement>this.content.querySelectorAll("fudge-digit")[2]).focus();
+            (<HTMLElement>this.control.querySelectorAll("fudge-digit")[2]).focus();
             break;
           case ƒ.KEYBOARD_CODE.F2:
             this.openInput(true);
@@ -194,7 +194,7 @@ namespace FudgeUserInterface {
         }
         if ((numEntered >= 0 && numEntered <= 9) || _event.key == "-" || _event.key == "+") {
           this.openInput(true);
-          this.content.querySelector("input").value = "";
+          this.control.querySelector("input").value = "";
           // _event.stopImmediatePropagation();
         }
         return;
@@ -297,7 +297,7 @@ namespace FudgeUserInterface {
       if (_amount == 0)
         return;
 
-      if (digit == this.content.querySelector("[name=exp]")) {
+      if (digit == this.control.querySelector("[name=exp]")) {
         // console.log(this.value);
         let value: number = this.value * Math.pow(10, _amount);
         ƒ.Debug.log(value, this.value);

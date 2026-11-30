@@ -56,8 +56,8 @@ declare namespace FudgeUserInterface {
         static updateUserInterface(_mutable: object, _domElement: HTMLElement, _mutator?: ƒ.Mutator, _parentMutable?: object, _parentKey?: string): void;
         /**
          * Ensures that a {@link Details} element matches the structure of the given {@link FudgeCore.Mutator}.
-         * Performs a shallow **structural integrity check** by comparing the element’s cached {@link Controller.createSignature signature} with the mutator’s signature.
-         * If they differ, the element’s content is rebuilt to reflect the new structure.
+         * Performs a shallow **structural integrity check** by comparing the element’s cached {@link Controller.createSignature signature} with the mutators signature.
+         * If they differ, the elements content is rebuilt to reflect the new structure.
          * @param _mutable - The original mutable object represented in the UI.
          * @param _details - The {@link Details} element displaying the data.
          * @param _mutator - The mutator object describing the current structure and values.
@@ -109,7 +109,8 @@ declare namespace FudgeUserInterface {
         protected hndCreate: (_event: Event) => Promise<void>;
         protected hndAssign: (_event: Event) => Promise<void>;
         protected hndDelete: (_event: Event) => Promise<void>;
-        protected refreshOptions: (_event: Event) => void;
+        protected hndToggle: (_event: ToggleEvent) => void;
+        protected hndChange: (_event: Event) => Promise<void>;
         protected hndExpand: (_event: Event) => void;
         protected hndReopen: (_event: Event) => void;
         protected refresh: (_event: Event) => void;
@@ -149,6 +150,8 @@ declare namespace FudgeUserInterface {
          * Create a specific CustomElement for the given data. Returns undefined if no element is {@link CustomElement.register registered} for the given type.
          */
         static createMutatorElement(_key: string, _type: Function | object, _value: unknown): CustomElement | undefined;
+        static createOptionGroupElement(_label: string, _options?: Iterable<string>): HTMLOptGroupElement;
+        static createOptionElement(_label: string, _value: string): HTMLOptionElement;
     }
 }
 declare namespace FudgeUserInterface {
@@ -158,9 +161,11 @@ declare namespace FudgeUserInterface {
      * label is recommended for labelled elements, key is used if not given.
      */
     interface CustomElementAttributes {
-        [name: string]: string;
-        key: string;
+        [name: string]: string | boolean;
+        key?: string;
         label?: string;
+        value?: string;
+        name?: string;
     }
     /**
      * Handles the mapping of CustomElements to their HTML-Tags via customElement.define
@@ -171,7 +176,6 @@ declare namespace FudgeUserInterface {
         static tag: string;
         private static mapTypeToCustomElement;
         private static idCounter;
-        content: HTMLSpanElement;
         constructor(_attributes: CustomElementAttributes, ..._args: unknown[]);
         /**
          * Retrieve an id to use for children of this element, needed e.g. for standard interaction with the label
@@ -190,6 +194,8 @@ declare namespace FudgeUserInterface {
          * Return the key (name) of the attribute this element represents
          */
         get key(): string;
+        get label(): HTMLSpanElement;
+        get control(): HTMLSpanElement;
         get initialized(): boolean;
         protected set initialized(_value: boolean);
         /**
@@ -200,7 +206,7 @@ declare namespace FudgeUserInterface {
         /**
          * Add a span-element as child to this element
          */
-        appendContent(): HTMLSpanElement;
+        appendControl(): HTMLSpanElement;
         /**
          * Set the value of this element using a format compatible with [[FudgeCore.Mutator]]
          */
@@ -260,37 +266,6 @@ declare namespace FudgeUserInterface {
     }
 }
 declare namespace FudgeUserInterface {
-    class CustomElementComboSelect extends CustomElement {
-        private static customElement;
-        options: Record<string, unknown>;
-        input: HTMLInputElement;
-        datalist: HTMLDataListElement;
-        button: HTMLButtonElement;
-        value: unknown;
-        constructor(_attributes: CustomElementAttributes & {
-            action: "create" | "assign";
-            placeholder?: string;
-        }, _value?: unknown, _options?: Record<string, unknown>);
-        /**
-         * Creates the content of the element when connected the first time
-         */
-        connectedCallback(): void;
-        getMutatorValue(): unknown;
-        setMutatorValue(_value: {
-            name?: string;
-        }): void;
-        setValue(_value: {
-            name?: string;
-        } | string): void;
-        private hndClick;
-        private hndFocus;
-        private hndInput;
-        private hndKey;
-        private hndChange;
-        private getOptions;
-    }
-}
-declare namespace FudgeUserInterface {
     /**
      * Represents a single digit number to be used in groups to represent a multidigit value.
      * Is tabbable and in-/decreases previous sibling when flowing over/under.
@@ -305,25 +280,39 @@ declare namespace FudgeUserInterface {
     }
 }
 declare namespace FudgeUserInterface {
+    class CustomElementFilterSelect extends CustomElement {
+        button: HTMLButtonElement;
+        buttonText: HTMLSpanElement;
+        picker: FilterSelectPicker;
+        constructor(_attributes: CustomElementAttributes);
+        get value(): string;
+        set value(_value: string);
+        get name(): string;
+        set name(_name: string);
+        get options(): HTMLMenuElement;
+        get selectedOptions(): readonly HTMLOptionElement[];
+        getMutatorValue(): string;
+        setMutatorValue(_value: {
+            name?: string;
+        }): void;
+        clear(): void;
+        protected hndToggle: (_event: ToggleEvent) => void;
+        protected hndChange: (_event: Event) => Promise<void>;
+    }
+}
+declare namespace FudgeUserInterface {
     /**
      * A standard checkbox with a label to it
      */
     class CustomElementInitializer extends CustomElement {
-        #private;
         private static customElement;
-        constructor(_attributes: CustomElementAttributes, _descriptor: FudgeCore.MetaPropertyDescriptor);
-        /**
-         * Creates the content of the element when connected the first time
-         */
-        connectedCallback(): void;
+        button: HTMLButtonElement;
+        constructor(_attributes: CustomElementAttributes);
         /**
          * Retrieves the status of the checkbox as boolean value
          */
         getMutatorValue(): boolean;
-        /**
-         * Sets the status of the checkbox
-         */
-        setMutatorValue(_value: null): void;
+        setMutatorValue(_value: null | undefined): void;
     }
 }
 declare namespace FudgeUserInterface {
@@ -403,10 +392,12 @@ declare namespace FudgeUserInterface {
 }
 declare namespace FudgeUserInterface {
     /**
-     * A standard text input field with a label to it.
+     * A standard text output field with a label to it.
      */
     class CustomElementOutput extends CustomElement {
-        private static customElement;
+        output: HTMLOutputElement;
+        get value(): string;
+        set value(_value: string);
         /**
          * Creates the content of the element when connected the first time
          */
@@ -414,11 +405,11 @@ declare namespace FudgeUserInterface {
         /**
          * Retrieves the content of the input element
          */
-        getMutatorValue(): string;
+        getMutatorValue(): null;
         /**
          * Sets the content of the input element
          */
-        setMutatorValue(_value: Object): void;
+        setMutatorValue(_value: unknown): void;
     }
 }
 declare namespace FudgeUserInterface {
@@ -573,7 +564,10 @@ declare namespace FudgeUserInterface {
     class Details extends HTMLDetailsElement {
         summary: HTMLElement;
         content: HTMLDivElement;
-        constructor(_legend: string, _type: string);
+        constructor(_key: string, _type: string);
+        get label(): HTMLSpanElement;
+        get control(): HTMLSpanElement;
+        setSummary(_summary: HTMLElement): void;
         setContent(_content: HTMLDivElement): void;
         setLabel(_label: string): void;
         expand(_expand: boolean): void;
@@ -614,6 +608,25 @@ declare namespace FudgeUserInterface {
          * Use `await` on call, to continue after the user has pressed one of the buttons.
          */
         static prompt(_data: ƒ.Mutable | ƒ.Mutator | Object, _modal?: boolean, _head?: string, _callToAction?: string, _ok?: string, _cancel?: string): Promise<boolean>;
+    }
+}
+declare namespace FudgeUserInterface {
+    class FilterSelectPicker extends HTMLElement {
+        #private;
+        input: HTMLInputElement;
+        options: HTMLMenuElement;
+        constructor(_placeholder?: string);
+        get value(): string;
+        set value(_value: string);
+        get selectedOptions(): readonly HTMLOptionElement[];
+        update(): void;
+        clear(): void;
+        private hndFocus;
+        private hndInput;
+        private hndKey;
+        private stopEvent;
+        private hndClick;
+        private select;
     }
 }
 declare namespace FudgeUserInterface {
@@ -968,6 +981,7 @@ declare namespace FudgeUserInterface {
         DRAG_LEAVE = "dragleave",
         DROP = "drop",
         POINTER_UP = "pointerup",
+        POINTER_DOWN = "pointerdown",
         WHEEL = "wheel",
         FOCUS_NEXT = "focusNext",
         FOCUS_PREVIOUS = "focusPrevious",
@@ -996,7 +1010,6 @@ declare namespace FudgeUserInterface {
         POINTER_MOVE = "pointermove",
         SELECT_ALL = "selectAll",
         SAVE_HISTORY = "saveHistory",
-        REFRESH_OPTIONS = "refreshOptions",
         ASSIGN = "assign",
         CREATE = "create"
     }

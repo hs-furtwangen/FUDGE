@@ -106,8 +106,9 @@ namespace FudgeUserInterface {
           section = <HTMLElement>next.querySelector("div");
         }
 
-        if (element instanceof CustomElement || element instanceof Details) 
-          element.setLabel(path[path.length - 1]);
+        const name: string = path[path.length - 1];
+        if (element instanceof CustomElement || element instanceof Details)
+          element.setLabel(name);
 
         section.appendChild(element);
       }
@@ -121,7 +122,7 @@ namespace FudgeUserInterface {
       const type: Function | Record<string, unknown> = _descriptor?.type ?? _type;
       const typeName: string = typeof type == "function" ? type.name : "Enum";
 
-      let element: HTMLElement;
+      let element: CustomElement | Details;
 
       if (Array.isArray(mutant))
         element = Generator.createDetailsFromArray(mutant, _key, <ƒ.Mutator>value, _parentMutable ?? _mutable, _parentKey ?? _key);
@@ -129,34 +130,50 @@ namespace FudgeUserInterface {
       if (!element)
         element = Generator.createMutatorElement(_key, type, value);
 
-      if (!element)
-        element = Generator.createDetailsFromMutable(<ƒ.Mutable>mutant, _key, <ƒ.Mutator>value);
+      const creatable: boolean = _descriptor && ƒ.getMetadata(type)?.creatable || _descriptor.kind == "primitive" || _descriptor.kind == "enum" || _descriptor.kind == "collection";
 
-      if (!element && _descriptor && _descriptor.getAssignOptions && !_descriptor.getCreateOptions) {
-        element = new CustomElementComboSelect({ key: _key, label: _key, type: typeName, action: "assign", placeholder: `${typeName}...` }, value, _descriptor.getAssignOptions.call(_parentMutable ?? _mutable, _parentKey ?? _key));
+      if (!element) {
+        element = Generator.createDetailsFromMutable(<ƒ.Mutable>mutant, _key, <ƒ.Mutator>value);
+        if (element &&_descriptor && (_descriptor.getAssignOptions || creatable && _descriptor.getCreateOptions))
+          element.setSummary(new CustomElementFilterSelect({ label: _key, value: <string>_type.name, type: typeName }));
       }
 
-      if (!element &&_descriptor && mutant == null)
-        element = new CustomElementInitializer({ key: _key, label: _key, type: typeName }, _descriptor);
+      if (!element && _descriptor && (_descriptor.getAssignOptions || creatable && _descriptor.getCreateOptions)) {
+        element = new CustomElementFilterSelect({ key: _key, label: _key, type: typeName, value: String(value ?? typeName) });
+      }
+
+      if (!element && _descriptor && creatable)
+        element = new CustomElementInitializer({ key: _key, label: _key, type: typeName, value: String(value) });
 
       if (!element)
-        element = new CustomElementOutput({ key: _key, label: _key, type: typeName, value: value?.toString() });
+        element = new CustomElementOutput({ key: _key, label: _key, type: typeName, value: String(value) });
 
       if (element && _descriptor) {
-        element.classList.add("property");
+        element.classList.add("fudge-property");
 
-        const creatable: boolean = mutant == null && _descriptor.kind != "function";
         const clearable: boolean = mutant != null && _descriptor.clearable;
         const deletable: boolean = !!_parentMutable;
         const revertable: boolean = Reflect.has(_descriptor, "defaultValue");
         const defaultValue: ƒ.CloneableValue = _descriptor.defaultValue;
+        const hasCreateOptions: boolean = !!_descriptor.getCreateOptions;
+        const hasAssignOptions: boolean = !!_descriptor.getAssignOptions;
 
-        const menu: Menu = Generator.createInterfaceElementMenu(typeName, !!_descriptor.getCreateOptions, !!_descriptor.getAssignOptions, creatable, clearable, deletable, revertable, defaultValue);
-        if (menu.items.length > 0) {
-          if (element instanceof Details || element instanceof DetailsArray)
-            element.summary.appendChild(menu);
-          else
-            queueMicrotask(() => element.append(menu)); // append after possible connectedCallback
+        const menu: Menu = Generator.createInterfaceElementMenu(typeName, hasCreateOptions, hasAssignOptions, mutant == null && creatable, clearable, deletable, revertable, defaultValue);
+        if (menu.items.length > 0)
+          queueMicrotask(() => element.control.appendChild(menu)); // append after possible connectedCallback
+
+        if (revertable) {
+          const btnRevert: HTMLButtonElement = document.createElement("button");
+          btnRevert.classList.add("fudge-button-transparent", "fudge-button-revert", "fudge-icon-after");
+          btnRevert.title = `Revert to default value`;
+          btnRevert.name = "Revert";
+          btnRevert.hidden = ƒ.equals(mutant, _descriptor.defaultValue);;
+
+          queueMicrotask(() => element.label.appendChild(btnRevert)); // append after possible connectedCallback
+
+          btnRevert.addEventListener(EVENT.CLICK, _event => {
+            btnRevert.dispatchEvent(new CustomEvent(EVENT.ASSIGN, { bubbles: true, detail: { value: ƒ.clone(defaultValue) } }));
+          });
         }
       }
 
@@ -165,62 +182,33 @@ namespace FudgeUserInterface {
 
     public static createInterfaceElementMenu(_type: string, _createOptions: boolean, _assignOptions: boolean, _creatable: boolean, _clearable: boolean, _deletable: boolean, _revertable?: boolean, _defaultValue?: ƒ.CloneableValue): Menu {
       const menu: Menu = new Menu("");
-      menu.classList.add("property-menu");
-      menu.btnToggle.classList.add("btn-subtle", "icon", "actions", "before");
+      menu.classList.add("fudge-property-menu");
+      menu.btnToggle.classList.add("fudge-button-transparent", "fudge-button-more", "fudge-icon-after");
 
-      if (_createOptions) {
-        const menuCreate: Menu = new Menu("New...");
-        menuCreate.btnToggle.classList.add("menu-item", "icon", "create", "before");
-        menuCreate.btnToggle.title = `Create a new ${_type}`;
-        menuCreate.list.addEventListener(EVENT.TOGGLE, _event => {
-          if ((<ToggleEvent>_event).newState == "open")
-            selectCreate.input.focus();
-        });
-        menu.addItem(menuCreate);
-
-        const selectCreate: CustomElementComboSelect = new CustomElementComboSelect({ key: "", type: _type, action: "create", placeholder: `🔍︎ Select type...` });
-        selectCreate.removeAttribute("key");
-        selectCreate.addEventListener(EVENT.CHANGE, _event => {
-          selectCreate.setValue("");
+      if (!_createOptions && _creatable) {
+        const initializer: CustomElementInitializer = new CustomElementInitializer({ name: "Create" });
+        initializer.button.classList.add("fudge-menu-item", "fudge-button-create", "fudge-icon-before");
+        initializer.addEventListener(EVENT.CLICK, _event => {
           menu.close();
         });
-        menuCreate.addItem(selectCreate);
-      } else if (_creatable) {
-        const btnCreate: HTMLButtonElement = document.createElement("button");
-        btnCreate.classList.add("menu-item", "icon", "create", "before");
-        btnCreate.innerText = "New";
-        btnCreate.title = `Create a new ${_type}`;
-        menu.addItem(btnCreate);
 
-        btnCreate.addEventListener(EVENT.CLICK, _event => {
-          menu.close();
-          btnCreate.dispatchEvent(new Event(EVENT.CREATE, { bubbles: true }));
-        });
+        menu.addItem(initializer);
       }
 
-      if (_assignOptions) {
-        const menuAssign: Menu = new Menu("Assign...");
-        menuAssign.btnToggle.classList.add("menu-item", "icon", "assign", "before");
-        menuAssign.btnToggle.title = `Assign an existing ${_type}`;
-        menuAssign.list.addEventListener(EVENT.TOGGLE, _event => {
-          if ((<ToggleEvent>_event).newState == "open")
-            selectAssign.input.focus();
-        });
-        menu.addItem(menuAssign);
-
-        const selectAssign: CustomElementComboSelect = new CustomElementComboSelect({ key: "", type: _type, action: "assign", placeholder: `🔍︎ Select ${_type}...` });
-        selectAssign.removeAttribute("key");
-        selectAssign.addEventListener(EVENT.CHANGE, _event => {
+      if (_createOptions || _assignOptions) {
+        const assign: CustomElementFilterSelect = new CustomElementFilterSelect({ name: "Assign" });
+        assign.button.classList.add("fudge-menu-item", "fudge-button-assign", "fudge-icon-before");
+        assign.addEventListener(EVENT.CHANGE, () => {
           menu.close();
-          selectAssign.setValue("");
         });
-        menuAssign.addItem(selectAssign);
+        menu.addItem(assign);
       }
 
       if (_clearable) {
         const btnClear: HTMLButtonElement = document.createElement("button");
-        btnClear.classList.add("menu-item", "icon", "clear", "before");
+        btnClear.classList.add("fudge-menu-item", "fudge-button-clear", "fudge-icon-before");
         btnClear.innerText = "Clear";
+        btnClear.name = "Clear";
         btnClear.title = `Set to <undefined>`;
         menu.addItem(btnClear);
 
@@ -230,24 +218,11 @@ namespace FudgeUserInterface {
         });
       }
 
-      if (_revertable) {
-        const btnRevert: HTMLButtonElement = document.createElement("button");
-        btnRevert.classList.add("menu-item", "icon", "revert", "before");
-        btnRevert.innerText = "Revert";
-        btnRevert.title = `Revert to default value`;
-        btnRevert.name = "revert";
-        menu.addItem(btnRevert);
-
-        btnRevert.addEventListener(EVENT.CLICK, _event => {
-          btnRevert.dispatchEvent(new CustomEvent(EVENT.ASSIGN, { bubbles: true, detail: { value: ƒ.clone(_defaultValue) } }));
-          menu.close();
-        });
-      }
-
       if (_deletable) {
         const btnDelete: HTMLButtonElement = document.createElement("button");
-        btnDelete.classList.add("menu-item", "icon", "delete", "before");
+        btnDelete.classList.add("fudge-menu-item", "fudge-button-delete", "fudge-icon-before");
         btnDelete.innerText = "Delete";
+        btnDelete.name = "Delete";
         btnDelete.title = `Remove element`;
         menu.addItem(btnDelete);
 
@@ -308,6 +283,24 @@ namespace FudgeUserInterface {
       }
 
       return element;
+    }
+
+    public static createOptionGroupElement(_label: string, _options?: Iterable<string>): HTMLOptGroupElement {
+      const group: HTMLOptGroupElement = document.createElement("optgroup");
+      group.label = _label;
+
+      if (_options)
+        for (const key of _options)
+          group.appendChild(Generator.createOptionElement(key, key));
+
+      return group;
+    }
+
+    public static createOptionElement(_label: string, _value: string): HTMLOptionElement {
+      const option: HTMLOptionElement = document.createElement("option");
+      option.label = _label;
+      option.value = _value;
+      return option;
     }
   }
 }

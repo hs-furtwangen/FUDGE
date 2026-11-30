@@ -15,6 +15,7 @@ namespace FudgeUserInterface {
     DRAG_LEAVE = "dragleave",
     DROP = "drop",
     POINTER_UP = "pointerup",
+    POINTER_DOWN = "pointerdown",
     WHEEL = "wheel",
     FOCUS_NEXT = "focusNext",
     FOCUS_PREVIOUS = "focusPrevious",
@@ -43,7 +44,6 @@ namespace FudgeUserInterface {
     POINTER_MOVE = "pointermove",
     SELECT_ALL = "selectAll",
     SAVE_HISTORY = "saveHistory",
-    REFRESH_OPTIONS = "refreshOptions",
     ASSIGN = "assign",
     CREATE = "create"
   }

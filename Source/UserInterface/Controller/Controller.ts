@@ -34,11 +34,11 @@ namespace FudgeUserInterface {
       this.startRefresh();
       this.domElement.addEventListener(EVENT.INPUT, this.mutateOnInput);
       this.domElement.addEventListener(EVENT.REARRANGE_ARRAY, this.rearrangeArray);
-      this.domElement.addEventListener(EVENT.REFRESH_OPTIONS, this.refreshOptions);
       this.domElement.addEventListener(EVENT.CREATE, this.hndCreate);
       this.domElement.addEventListener(EVENT.ASSIGN, this.hndAssign);
       this.domElement.addEventListener(EVENT.DELETE, this.hndDelete);
-
+      this.domElement.addEventListener(EVENT.TOGGLE, this.hndToggle);
+      this.domElement.addEventListener(EVENT.CHANGE, this.hndChange);
       this.domElement.addEventListener(EVENT.EXPAND, this.hndExpand);
       this.domElement.addEventListener(EVENT.COLLAPSE, this.hndExpand);
       this.domElement.addEventListener("reopen", this.hndReopen);
@@ -97,11 +97,13 @@ namespace FudgeUserInterface {
       const mutator: ƒ.Mutator = _mutator ?? ƒ.Mutable.getMutator(_mutable);
       const propertyDescriptors: ƒ.MetaPropertyDescriptors = ƒ.Metadata.getPropertyDescriptors(_mutable);
 
-      if ((_domElement instanceof Details))
+      if ((_domElement instanceof Details)) {
         Controller.updateUserInterfaceStructure(_mutable, _domElement, mutator, _parentMutable, _parentKey);
+        _domElement.summary.querySelector<CustomElement>(`fudge-filterselect`)?.setMutatorValue(_mutable);
+      }
 
       for (const key in mutator) {
-        const element: CustomElement = <CustomElement>Controller.findChildElementByKey(_domElement, key);
+        const element: HTMLElement = <CustomElement>Controller.findChildElementByKey(_domElement, key);
         if (!element)
           continue;
 
@@ -115,19 +117,19 @@ namespace FudgeUserInterface {
 
         // check equality with default value
         const propertyDescriptor: ƒ.MetaPropertyDescriptor = propertyDescriptors?.[key];
-        if (!Reflect.has(propertyDescriptor, "defaultValue"))
+        if (!propertyDescriptor || !Reflect.has(propertyDescriptor, "defaultValue"))
           continue;
 
-        const btnRevert: HTMLButtonElement = element.querySelector(`button[name="revert"]`);
+        const btnRevert: HTMLButtonElement = element.querySelector(`button[name="Revert"]`);
         if (btnRevert)
-          btnRevert.disabled = ƒ.equals(mutant, propertyDescriptor.defaultValue);
+          btnRevert.hidden = ƒ.equals(mutant, propertyDescriptor.defaultValue);
       }
     }
 
     /**
      * Ensures that a {@link Details} element matches the structure of the given {@link FudgeCore.Mutator}.
-     * Performs a shallow **structural integrity check** by comparing the element’s cached {@link Controller.createSignature signature} with the mutator’s signature.
-     * If they differ, the element’s content is rebuilt to reflect the new structure.
+     * Performs a shallow **structural integrity check** by comparing the element’s cached {@link Controller.createSignature signature} with the mutators signature.
+     * If they differ, the elements content is rebuilt to reflect the new structure.
      * @param _mutable - The original mutable object represented in the UI.
      * @param _details - The {@link Details} element displaying the data.
      * @param _mutator - The mutator object describing the current structure and values.
@@ -405,30 +407,73 @@ namespace FudgeUserInterface {
       }
     };
 
-    protected refreshOptions = (_event: Event): void => {
-      const target: EventTarget = _event.target;
-      if (!(target instanceof CustomElementComboSelect))
-        return;
+    protected hndToggle = (_event: ToggleEvent): void => {
+      let target: EventTarget = _event.target;
+      if (target instanceof CustomElementFilterSelect && _event.newState == "open") {
+        const path: string[] = this.getMutatorPath(_event); // TODO: this is duplicate code with hndChange, unify
+        let mutable: unknown = ƒ.Mutable.getValue(this.mutable, path.slice(0, -1));
+        let key: string = path[path.length - 1];
+        let descriptor: ƒ.MetaPropertyDescriptor = ƒ.Metadata.getPropertyDescriptor(mutable, key);
+        if (!descriptor) { // must be a collection type, adjust to parent mutable
+          mutable = ƒ.Mutable.getValue(this.mutable, path.slice(0, -2));
+          key = path[path.length - 2];
+          descriptor = ƒ.Metadata.getPropertyDescriptor(mutable, key);
+          descriptor = descriptor.valueDescriptor;
+        }
 
-      const path: string[] = this.getMutatorPath(_event);
-      let mutable: unknown = ƒ.Mutable.getValue(this.mutable, path.slice(0, -1));
-      let key: string = path[path.length - 1];
-      let descriptor: ƒ.MetaPropertyDescriptor = ƒ.Metadata.getPropertyDescriptor(mutable, key);
-      if (!descriptor) { // must be a collection type, adjust to parent mutable
-        mutable = ƒ.Mutable.getValue(this.mutable, path.slice(0, -2));
-        key = path[path.length - 2];
-        descriptor = ƒ.Metadata.getPropertyDescriptor(mutable, key);
-        descriptor = descriptor.valueDescriptor;
+        target.clear();
+        const assignOptions: HTMLOptGroupElement = Generator.createOptionGroupElement("Assign", Object.keys(descriptor.getAssignOptions?.call(mutable, key) ?? {}));
+        if (assignOptions.children.length > 0)
+          target.options.append(assignOptions);
+
+        if (!ƒ.getMetadata(descriptor.type).creatable)
+          return;
+        
+        const createOptions: HTMLOptGroupElement = Generator.createOptionGroupElement("New", Object.keys(descriptor.getCreateOptions?.call(mutable, key) ?? {}));
+        if (createOptions.children.length > 0)
+          target.options.append(createOptions);
       }
+    };
 
-      const action: "create" | "assign" = (<CustomEvent>_event).detail?.action;
-      switch (action) {
-        case "assign":
-          target.options = descriptor.getAssignOptions?.call(mutable, key);
-          break;
-        case "create":
-          target.options = descriptor.getCreateOptions?.call(mutable, key);
-          break;
+    protected hndChange = async (_event: Event): Promise<void> => {
+      let target: EventTarget = _event.target;
+      if (target instanceof CustomElementFilterSelect) {
+        const path: string[] = this.getMutatorPath(_event);
+        let mutable: unknown = ƒ.Mutable.getValue(this.mutable, path.slice(0, -1));
+        let key: string = path[path.length - 1];
+        let descriptor: ƒ.MetaPropertyDescriptor = ƒ.Metadata.getPropertyDescriptor(mutable, key);
+        if (!descriptor) { // must be a collection type, adjust to parent mutable
+          mutable = ƒ.Mutable.getValue(this.mutable, path.slice(0, -2));
+          key = path[path.length - 2];
+          descriptor = ƒ.Metadata.getPropertyDescriptor(mutable, key);
+          descriptor = descriptor.valueDescriptor;
+        }
+
+        const optgroup: HTMLOptGroupElement = target.selectedOptions[0]?.closest("optgroup");
+        if (!optgroup)
+          return;
+
+        const current: unknown = ƒ.Mutable.getValue(this.mutable, path);
+        let incoming: unknown;
+        let register: boolean;
+
+        switch (optgroup.label) {
+          case "Assign":
+            incoming = descriptor.getAssignOptions?.call(mutable, key)[target.value];
+            target.dispatchEvent(new CustomEvent(EVENT.ASSIGN, { bubbles: true, detail: { value: incoming } }));
+            break;
+          case "New":
+            incoming = Controller.createValue(descriptor.getCreateOptions?.call(mutable, key)[target.value]);
+            register = ƒ.isSerializableResource(incoming) && ƒ.Project.hasResource((<ƒ.SerializableResource>incoming).idResource); // resource registration is a constructor side effect so check if was registered...
+            target.dispatchEvent(new CustomEvent(EVENT.CREATE, { bubbles: true, detail: { type: incoming } }));
+            break;
+          default:
+            return;
+        }
+
+        this.domElement.dispatchEvent(new CustomEvent(EVENT.SAVE_HISTORY, { bubbles: true, detail: { history: 3, mutable: this.mutable, mutator: <PropertyChangeRecord>{ path: path, from: await Controller.copyValue(current), to: await Controller.copyValue(incoming), register } } }));
+
+        ƒ.Mutable.setValue(this.mutable, path, incoming);
       }
     };
 

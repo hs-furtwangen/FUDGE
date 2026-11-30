@@ -5,19 +5,16 @@ namespace FudgeUserInterface {
     public summary: HTMLElement;
     public content: HTMLDivElement;
 
-    public constructor(_legend: string = "", _type: string) {
+    public constructor(_key: string, _type: string) {
       super();
       // TODO: check if this should be removed after changing animation structure to look more like a mutator
-      this.setAttribute("key", _legend);
-      this.setAttribute("label", _legend);
+      this.setAttribute("key", _key);
+      this.setAttribute("label", _key);
       this.setAttribute("type", _type);
       this.open = true;
 
       this.summary = document.createElement("summary");
-      const label: HTMLLabelElement = document.createElement("label");
-      label.textContent = _legend;
-      this.summary.appendChild(label);
-      this.summary.title = `Type: ${_type}`;
+      this.summary.appendChild(new CustomElementOutput({ label: _key, type: _key }));
       this.appendChild(this.summary);
 
       this.content = document.createElement("div");
@@ -31,18 +28,27 @@ namespace FudgeUserInterface {
       this.addEventListener(EVENT.TOGGLE, this.hndToggle);
     }
 
+    public get label(): HTMLSpanElement {
+      return this.summary.querySelector(".fudge-label");
+    }
+
+
+    public get control(): HTMLSpanElement {
+      return this.summary.querySelector(".fudge-control");
+    }
+
+    public setSummary(_summary: HTMLElement): void {
+      this.summary.replaceChildren(_summary);
+    }
+
     public setContent(_content: HTMLDivElement): void {
       this.replaceChild(_content, this.content);
-      this.content = _content;  
+      this.content = _content;
     }
 
     public setLabel(_label: string): void {
-      let label: HTMLLabelElement = this.querySelector("label");
-      if (label)
-        label.textContent = _label;
-
-      if (this.hasAttribute("label"))
-        this.setAttribute("label", _label);
+      this.label.textContent = _label;
+      this.setAttribute("label", _label);
     }
 
     public expand(_expand: boolean): void {
@@ -50,7 +56,8 @@ namespace FudgeUserInterface {
     }
 
     private hndToggle = (_event: Event): void => {
-      this.dispatchEvent(new Event(this.open ? EVENT.EXPAND : EVENT.COLLAPSE, { bubbles: true }));
+      if (_event.target == this)
+        this.dispatchEvent(new Event(this.open ? EVENT.EXPAND : EVENT.COLLAPSE, { bubbles: true }));
     };
 
     private hndFocus = (_event: Event): void => {
