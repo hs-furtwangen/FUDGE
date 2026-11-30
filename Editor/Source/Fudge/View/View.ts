@@ -6,7 +6,7 @@ namespace Fudge {
    * The view's state. During reconstruction, views receive a merged state object that combines the states of both their panel and the view itself.
    * Ensure unique property names to avoid conflicts.
    */
-  export type ViewState = ƒ.Serialization;
+  export type ViewState = JsonValue;
 
   type Views = { [id: string]: View };
   /**

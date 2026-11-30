@@ -2,6 +2,7 @@ namespace FudgeCore {
   /**
    * Defines a color as values in the range of 0 to 1 for the four channels red, green, blue and alpha (for opacity)
    */
+  @editable()
   export class Color extends Mutable implements Serializable, Recycable, ArrayConvertible {
     // crc2 only used for converting colors from strings predefined by CSS
     public static crc2: CanvasRenderingContext2D = (() => {
@@ -13,9 +14,13 @@ namespace FudgeCore {
       return crc2;
     })();
 
+    @edit(Number)
     public r: number;
+    @edit(Number)
     public g: number;
+    @edit(Number)
     public b: number;
+    @edit(Number)
     public a: number;
 
     public constructor(_r: number = 1, _g: number = 1, _b: number = 1, _a: number = 1) {
@@ -173,7 +178,7 @@ namespace FudgeCore {
      * @param _out Optional color to store the result in.
      */
     public static DIFFERENCE(_clrA: Color, _clrB: Color, _out: Color = Recycler.reuse(Color)): Color {
-      return _out.set(Math.max(0, _clrA.r - _clrB.r), Math.max(0, _clrA.g - _clrB.g), Math.max(0, _clrA.b - _clrB.b), Math.max(0, _clrA.a - _clrB.a));
+      return _out.set(_clrA.r - _clrB.r, _clrA.g - _clrB.g, _clrA.b - _clrB.b, _clrA.a - _clrB.a);
     }
 
     /**
@@ -193,7 +198,8 @@ namespace FudgeCore {
     }
 
     private static valueToHex(_value: number): string {
-      return Math.round(_value * 255).toString(16).padStart(2, "0");
+      const clamped: number = Calc.clamp(Math.round(_value * 255), 0, 255); 
+      return clamped.toString(16).padStart(2, "0");
     }
 
     static #f(_n: number, _hue: number, _saturation: number, _light: number): number {
@@ -201,6 +207,7 @@ namespace FudgeCore {
       let a: number = _saturation * Math.min(_light, 1 - _light);
       return _light - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
     }
+
     //#endregion
 
     //#region Accessors
@@ -217,6 +224,18 @@ namespace FudgeCore {
     //#endregion
 
     //#region Instance
+    /**
+     * Clamp the color channels of this color between 0 and 1.
+     */
+    public clamp(): Color {
+      return this.set(
+        Calc.clamp(this.r, 0, 1),
+        Calc.clamp(this.g, 0, 1),
+        Calc.clamp(this.b, 0, 1),
+        Calc.clamp(this.a, 0, 1)
+      );
+    }
+
     /**
      * Copies the color channels of the given color into this color and returns it.
      * @returns A reference to this color.
@@ -265,7 +284,12 @@ namespace FudgeCore {
      * @returns A reference to this color.
      */
     public setClamped(_r: number, _g: number, _b: number, _a: number): Color {
-      return this.set(Calc.clamp(_r, 0, 1), Calc.clamp(_g, 0, 1), Calc.clamp(_b, 0, 1), Calc.clamp(_a, 0, 1));;
+      return this.set(
+        Calc.clamp(_r, 0, 1),
+        Calc.clamp(_g, 0, 1),
+        Calc.clamp(_b, 0, 1),
+        Calc.clamp(_a, 0, 1)
+      );
     }
 
     /**
@@ -324,10 +348,13 @@ namespace FudgeCore {
      * Adds the given color to this.
      */
     public add(_color: Color): Color {
-      this.r += _color.r;
-      this.g += _color.g;
-      this.b += _color.b;
-      this.a += _color.a;
+      this.set(
+        this.r + _color.r,
+        this.g + _color.g,
+        this.b + _color.b,
+        this.a + _color.a
+      );
+
       return this;
     }
 
@@ -335,10 +362,13 @@ namespace FudgeCore {
      * Adds the given color to this.
      */
     public subtract(_color: Color): Color {
-      this.r = Math.max(0, this.r - _color.r);
-      this.g = Math.max(0, this.g - _color.g);
-      this.b = Math.max(0, this.b - _color.b);
-      this.a = Math.max(0, this.a - _color.a);
+      this.set(
+        this.r - _color.r,
+        this.g - _color.g,
+        this.b - _color.b,
+        this.a - _color.a
+      );
+
       return this;
     }
 
@@ -346,10 +376,13 @@ namespace FudgeCore {
      * Multiplies this with the given color.
      */
     public multiply(_color: Color): Color {
-      this.r *= _color.r;
-      this.g *= _color.g;
-      this.b *= _color.b;
-      this.a *= _color.a;
+      this.set(
+        this.r * _color.r,
+        this.g * _color.g,
+        this.b * _color.b,
+        this.a * _color.a
+      );
+
       return this;
     }
 
@@ -357,10 +390,13 @@ namespace FudgeCore {
      * Scales this color by the given factor.
      */
     public scale(_scaling: number): Color {
-      this.r *= _scaling;
-      this.g *= _scaling;
-      this.b *= _scaling;
-      this.a *= _scaling;
+      this.set(
+        this.r * _scaling,
+        this.g * _scaling,
+        this.b * _scaling,
+        this.a * _scaling
+      );
+
       return this;
     }
 
@@ -425,15 +461,13 @@ namespace FudgeCore {
       return `rgba(${Math.round(this.r * 255)}, ${Math.round(this.g * 255)}, ${Math.round(this.b * 255)}, ${this.a})`;
     }
 
-    //#region Transfer
     public serialize(): Serialization {
       let serialization: Serialization = this.getMutator(true);
-      // serialization.toJSON = () => { return `{ "r": ${this.r}, "g": ${this.g}, "b": ${this.b}, "a": ${this.a}}`; };
-      serialization.toJSON = () => { return `[${this.r}, ${this.g}, ${this.b}, ${this.a}]`; };
+      serialization.toJSON = () => `[${this.r}, ${this.g}, ${this.b}, ${this.a}]`;
       return serialization;
     }
 
-    public async deserialize(_serialization: Serialization): Promise<Serializable> {
+    public deserialize(_serialization: Serialization): Color {
       if (typeof (_serialization) == "string") {
         [this.r, this.g, this.b, this.a] = JSON.parse(<string><unknown>_serialization);
       } else
@@ -451,12 +485,5 @@ namespace FudgeCore {
       if (_mutator.a != undefined)
         this.a = _mutator.a;
     }
-
-    protected reduceMutator(_mutator: Mutator): void {/** */ }
-    //#endregion
-
-
   }
-
-
 }

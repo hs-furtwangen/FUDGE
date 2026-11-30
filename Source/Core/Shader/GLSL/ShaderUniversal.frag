@@ -6,11 +6,15 @@
 precision mediump float;
 precision highp int;
 
-layout(std140) uniform Node {
-  uniform mat4 u_mtxMeshToWorld; // u_mtxModel
-  uniform mat3 u_mtxPivot; // texture pivot matrix
-  uniform vec4 u_vctColorPrimary; // component material color
+layout(std140) uniform Object {
+  // transform data
+  uniform mat4 u_mtxModel;
 
+  // surface instance data
+  uniform mat3 u_mtxPivot; // texture pivot matrix
+  uniform vec4 u_vctObjectColor; // component material color
+
+  // particle system data
   uniform uint u_iBlendMode;
   uniform float u_fParticleSystemDuration;
   uniform float u_fParticleSystemSize;
@@ -20,15 +24,15 @@ layout(std140) uniform Node {
   uniform bool u_bFaceCameraRestrict;
 };
 
-layout(std140) uniform Camera {
-  mat4 u_mtxWorldToCamera; // u_mtxView
+layout(std140) uniform View {
+  mat4 u_mtxView;
   mat4 u_mtxProjection; 
-  mat4 u_mtxWorldToView; // u_mtxViewProjection
+  mat4 u_mtxViewProjection;
   vec3 u_vctCamera;
 };
 
 layout(std140) uniform Material {
-  uniform vec4 u_vctColor;
+  uniform vec4 u_vctMaterialColor;
 
   uniform float u_fDiffuse;
   uniform float u_fSpecular;
@@ -84,11 +88,13 @@ layout(location = 2) out vec4 vctFragNormal;
     vec4 vctColor;
     mat4 mtxShape;
     mat4 mtxShapeInverse;
+    float fShadowIndex; // -1 = no shadow, otherwise index in shadow array
   };
 
   #define MAX_LIGHTS_DIRECTIONAL 15u
   #define MAX_LIGHTS_POINT 100u
   #define MAX_LIGHTS_SPOT 100u
+  #define MAX_SHADOW_SLOTS 20u // dir/spot = 1 slot, point = 6 slots
 
   layout(std140) uniform Lights { // TODO: put ambient color in header
     uint u_nLightsDirectional;
@@ -101,16 +107,31 @@ layout(location = 2) out vec4 vctFragNormal;
     Light u_spot[MAX_LIGHTS_SPOT];
   };
 
+  struct ShadowParameters {
+    float fBias;
+    float fNormalBias;
+    float fFilterScale; // scales the shadow kernel for blurrier shadows
+    float fMaxDistance;
+    float fFadeDistance;
+  };
+
+  layout(std140) uniform Shadows {
+    float u_fShadowTexelSize; // used for biasing
+    uint u_iShadowSampleCount; // used for pcf sampling
+    vec4 u_fShadowKernel[32];
+
+    mat4 u_mtxShadows[MAX_SHADOW_SLOTS]; // light space view projection matrices
+    ShadowParameters u_shadowParameters[MAX_SHADOW_SLOTS];
+  };
+
   /**
    * _vctLight: direction from position to light
    * _vctView: direction from position to camera
    * _vctNormal: surface normal at position
    * _vctColor: color of the light
    */
-  void illuminateDirected(vec3 _vctLightDirection, vec3 _vctViewDirection, vec3 _vctNormal, vec3 _vctColor, inout vec3 _vctDiffuse, inout vec3 _vctSpecular) {
-    vec3 vctLightDirection = normalize(_vctLightDirection);
-
-    float fDiffuse = dot(_vctNormal, vctLightDirection);
+  void illuminateDirected(vec3 _vctLightDirection, vec3 _vctViewDirection, vec3 _vctNormal, vec3 _vctColor, float _fAttenuation, inout vec3 _vctDiffuse, inout vec3 _vctSpecular) {
+    float fDiffuse = dot(_vctNormal, _vctLightDirection);
 
     if(fDiffuse > 0.0) {
 
@@ -120,13 +141,13 @@ layout(location = 2) out vec4 vctFragNormal;
 
       #endif
 
-      _vctDiffuse += u_fDiffuse * fDiffuse * _vctColor;
+      _vctDiffuse += u_fDiffuse * fDiffuse * _vctColor * _fAttenuation;
 
       if(u_fSpecular <= 0.0 || u_fIntensity <= 0.0)
         return;
       
       //BLINN-Phong Shading
-      vec3 halfwayDir = normalize(vctLightDirection + _vctViewDirection);
+      vec3 halfwayDir = normalize(_vctLightDirection + _vctViewDirection);
       float factor = fDiffuse;                  // Factor for smoothing out transition from surface facing the lightsource to surface facing away from the lightsource
       factor = 1.0 - (pow(factor - 1.0, 8.0));  // The factor is altered in order to clearly see the specular highlight even at steep angles, while still preventing artifacts
 
@@ -138,7 +159,7 @@ layout(location = 2) out vec4 vctFragNormal;
 
       #endif
 
-      _vctSpecular += fSpecular * u_fIntensity * _vctColor;
+      _vctSpecular += fSpecular * u_fIntensity * _vctColor * _fAttenuation;
     }
   }
 
@@ -156,6 +177,59 @@ layout(location = 2) out vec4 vctFragNormal;
   uniform sampler2D u_texNormal;
   in vec3 v_vctTangent;
   in vec3 v_vctBitangent;
+
+#endif
+
+#if defined(SHADOW)
+
+  uniform mediump sampler2DArrayShadow u_texShadowMap;
+
+  int getCubeFace(vec3 _dirFromLight) {
+    vec3 a = abs(_dirFromLight);
+
+    if (a.x >= a.y && a.x >= a.z)
+      return _dirFromLight.x > 0.0 ? 0 : 1; // +X, -X
+
+    if (a.y >= a.z)
+      return _dirFromLight.y > 0.0 ? 2 : 3; // +Y, -Y
+
+    return _dirFromLight.z > 0.0 ? 4 : 5;   // +Z, -Z
+  }
+
+  float quickHash(vec2 _pos) {
+	  const vec3 magic = vec3(0.06711056f, 0.00583715f, 52.9829189f);
+	  return fract(magic.z * fract(dot(_pos, magic.xy)));
+  }
+
+  float sampleShadow(mediump sampler2DArrayShadow _sampler, int _iShadowIndex, mat4 _mtxShadow, ShadowParameters _shadowParameters, vec3 _vctPosition, vec3 _vctNormal, vec3 _vctLightDirection) { // TODO: the biasing in this function might only be applicable to directional lights, check point and spot shadows
+    // biasing from godot directional shadow
+
+    vec3 fBias = _vctNormal * _shadowParameters.fNormalBias; // calculate normal bias
+    fBias -= _vctLightDirection * dot(_vctLightDirection, fBias); // remove component of normal bias in the direction of the light
+    fBias += _vctLightDirection * _shadowParameters.fBias; // add constant bias in the direction to the light
+
+    vec4 vctPosition = _mtxShadow * vec4(_vctPosition + fBias, 1.0);
+    vec3 vctShadowCoord = vctPosition.xyz / vctPosition.w;
+
+    // filtering from godot shadow
+
+    if (u_iShadowSampleCount == 0u) 
+      return texture(_sampler, vec4(vctShadowCoord.xy, float(_iShadowIndex), vctShadowCoord.z));
+
+    mat2 mtxDiskRotation;
+    {
+      float r = quickHash(gl_FragCoord.xy) * 2.0 * 3.14159265; // random rotation based on screen position to reduce banding artifacts
+      float sr = sin(r);
+      float cr = cos(r);
+      mtxDiskRotation = mat2(vec2(cr, -sr), vec2(sr, cr));
+    }
+
+    float fAverage = 0.0;
+    for (uint i = 0u; i < u_iShadowSampleCount; i++) 
+      fAverage += texture(_sampler, vec4(vctShadowCoord.xy + u_fShadowTexelSize * _shadowParameters.fFilterScale * (mtxDiskRotation * u_fShadowKernel[i].xy), float(_iShadowIndex), vctShadowCoord.z));
+
+    return fAverage / float(u_iShadowSampleCount);
+  }
 
 #endif
 
@@ -201,45 +275,89 @@ void main() {
   
   #if defined(FLAT) || defined(PHONG)
 
-    vec3 vctDiffuse = u_fDiffuse * u_vctAmbientColor.rgb;
+    vec3 vctDiffuse = vec3(0, 0, 0);
     vec3 vctSpecular = vec3(0, 0, 0);
+
+    float fDistance = length(vctPosition - u_vctCamera); // TODO: euclidian depth is also used in getFog, try computing it only once.
 
     // directional lights
     for(uint i = 0u; i < u_nLightsDirectional; i++) {
-      vec3 vctLightDirection = vec3(u_directional[i].mtxShape * vec4(0.0, 0.0, -1.0, 1.0));
-      illuminateDirected(vctLightDirection, vctViewDirection, vctNormal, u_directional[i].vctColor.rgb, vctDiffuse, vctSpecular);
+      vec3 vctLightDirection = normalize(-u_directional[i].mtxShape[2].xyz); // directional light direction is the inverted forward vector of the light's transform
+
+      float fAttenuation = 1.0;
+
+      #if defined(SHADOW)
+
+        int iShadow = int(u_directional[i].fShadowIndex);
+        if (iShadow > -1) {
+          if (fDistance < u_shadowParameters[iShadow].fMaxDistance) {
+            fAttenuation *= sampleShadow(u_texShadowMap, iShadow, u_mtxShadows[iShadow], u_shadowParameters[iShadow], vctPosition, vctNormal, vctLightDirection);
+            fAttenuation = mix(fAttenuation, 1.0, smoothstep(u_shadowParameters[iShadow].fFadeDistance, u_shadowParameters[iShadow].fMaxDistance, fDistance));
+          }
+        }
+
+      #endif
+
+      illuminateDirected(vctLightDirection, vctViewDirection, vctNormal, u_directional[i].vctColor.rgb, fAttenuation, vctDiffuse, vctSpecular);
     }
 
     // point lights
     for(uint i = 0u; i < u_nLightsPoint; i++) {
-      vec3 vctLightPosition = vec3(u_point[i].mtxShape * vec4(0.0, 0.0, 0.0, 1.0));
-      vec3 vctLightDirection = vctLightPosition - vctPosition;
-      float fIntensity = 1.0 - length(mat3(u_point[i].mtxShapeInverse) * vctLightDirection);
-      if(fIntensity < 0.0)
+      vec3 vctLightPosition = u_point[i].mtxShape[3].xyz; // light position is the translation component of the light's transform
+      vec3 vctLight = vctLightPosition - vctPosition;
+      float fAttenuation = 1.0 - length(mat3(u_point[i].mtxShapeInverse) * vctLight);
+      if(fAttenuation < 0.0)
         continue;
 
-      illuminateDirected(vctLightDirection, vctViewDirection, vctNormal, u_point[i].vctColor.rgb * fIntensity, vctDiffuse, vctSpecular);
+      vec3 vctLightDirection = normalize(vctLight);
+
+      #if defined(SHADOW)
+
+        int iShadowBase = int(u_point[i].fShadowIndex);
+        if (iShadowBase > -1) {
+          int iShadow = iShadowBase + getCubeFace(-vctLight);
+          fAttenuation *= sampleShadow(u_texShadowMap, iShadow, u_mtxShadows[iShadow], u_shadowParameters[iShadowBase], vctPosition, vctNormal, vctLightDirection);
+        }
+        
+      #endif
+
+      illuminateDirected(vctLightDirection, vctViewDirection, vctNormal, u_point[i].vctColor.rgb, fAttenuation, vctDiffuse, vctSpecular);
     }
 
     // spot lights
     for(uint i = 0u; i < u_nLightsSpot; i++) {
-      vec3 vctLightPosition = vec3(u_spot[i].mtxShape * vec4(0.0, 0.0, 0.0, 1.0));
-      vec3 vctLightDirection = vctLightPosition - vctPosition;
-      vec3 vctLightDirectionInverted = mat3(u_spot[i].mtxShapeInverse) * -vctLightDirection;
-      if(vctLightDirectionInverted.z <= 0.0)
+      Light spotLight = u_spot[i];
+      vec3 vctLightPosition = spotLight.mtxShape[3].xyz; // position is the translation component of the light's transform
+      vec3 vctLight = vctLightPosition - vctPosition;
+      vec3 vctLightLocal = mat3(spotLight.mtxShapeInverse) * -vctLight;
+      if(vctLightLocal.z <= 0.0)
         continue;
 
-      float fIntensity = 1.0 - min(1.0, 2.0 * length(vctLightDirectionInverted.xy) / vctLightDirectionInverted.z);    // Coneshape that is brightest in the center. Possible TODO: "Variable Spotlightsoftness"
-      fIntensity *= 1.0 - pow(vctLightDirectionInverted.z, 2.0);                                                      // Prevents harsh lighting artifacts at boundary of the given spotlight
-      if(fIntensity < 0.0)
+      float fAttenuation = 1.0 - min(1.0, 2.0 * length(vctLightLocal.xy) / vctLightLocal.z);    // Coneshape that is brightest in the center. Possible TODO: "Variable Spotlightsoftness"
+      fAttenuation *= 1.0 - pow(vctLightLocal.z, 2.0);                                                   // Prevents harsh lighting artifacts at boundary of the given spotlight
+      
+      if(fAttenuation < 0.0)
         continue;
 
-      illuminateDirected(vctLightDirection, vctViewDirection, vctNormal, u_spot[i].vctColor.rgb * fIntensity, vctDiffuse, vctSpecular);
+      vec3 vctLightDirection = normalize(vctLight);
+
+      #if defined(SHADOW)
+
+        int iShadow = int(u_spot[i].fShadowIndex);
+        if (iShadow > -1) {
+          fAttenuation *= sampleShadow(u_texShadowMap, iShadow, u_mtxShadows[iShadow], u_shadowParameters[iShadow], vctPosition, vctNormal, vctLightDirection);
+        }
+
+      #endif
+
+      illuminateDirected(vctLightDirection, vctViewDirection, vctNormal, u_spot[i].vctColor.rgb, fAttenuation, vctDiffuse, vctSpecular);
     }
+
+    vctDiffuse = vctDiffuse + u_fDiffuse * u_vctAmbientColor.rgb;
 
   #endif
 
-  vec4 vctColor = u_vctColor * u_vctColorPrimary * v_vctColor;
+  vec4 vctColor = u_vctMaterialColor * u_vctObjectColor * v_vctColor;
 
   #if defined(GOURAUD)
 
@@ -288,8 +406,10 @@ void main() {
   #endif
 
   // discard pixel alltogether when transparent: don't show in Z-Buffer
-  if(vctFrag.a < u_fAlphaClip)
-    discard;
+  // ⚠️ NOTE: The presence of "discard" in shader code has adverse effects on the Early-Z culling rate, 
+  // because the GPU must defer depth writes until after the fragment shader has executed.
+  if(vctFrag.a < u_fAlphaClip) 
+    discard; 
 
   if (u_bFogActive) {
     float fFog = getFog(v_vctPosition);

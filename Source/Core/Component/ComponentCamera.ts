@@ -21,209 +21,293 @@ namespace FudgeCore {
    * The camera component holds the projection-matrix and other data needed to render a scene from the perspective of the node it is attached to.
    * @authors Jascha Karagöl, HFU, 2019 | Jirka Dell'Oro-Friedl, HFU, 2019 | Jonas Plotzky, HFU, 2025
    */
-  @enumerate
+  @editable()
   export class ComponentCamera extends Component {
     public static readonly iSubclass: number = Component.registerSubclass(ComponentCamera);
 
+    @order(9)
+    @edit(Matrix4x4)
     public mtxPivot: Matrix4x4 = Matrix4x4.IDENTITY();
+
     public readonly mtxWorld: Matrix4x4 = Matrix4x4.IDENTITY();
 
+    @order(2)
+    @edit(Color)
     public clrBackground: Color = new Color(0, 0, 0, 1); // The color of the background the camera will render.
-    //private orthographic: boolean = false; // Determines whether the image will be rendered with perspective or orthographic projection.
+
+    @order(1)
+    @edit(Boolean)
+    public backgroundEnabled: boolean = true; // Determines whether or not the background of this camera will be rendered. // TODO: seems to be unused, remove?
+    // TODO: examine, if background should be an attribute of Camera or Viewport
+
     #projection: PROJECTION = PROJECTION.CENTRAL;
+
     #fieldOfView: number = 45; // The camera's sensorangle.
     #aspectRatio: number = 1.0;
     #direction: FIELD_OF_VIEW = FIELD_OF_VIEW.DIAGONAL;
-    #near: number = 1;
-    #far: number = 2000;
-    #backgroundEnabled: boolean = true; // Determines whether or not the background of this camera will be rendered. // TODO: seems to be unused, remove?
-    // TODO: examine, if background should be an attribute of Camera or Viewport
+    #near: number = 0.01;
+    #far: number = 1000;
 
-    readonly #mtxWorldToView: Matrix4x4 = Matrix4x4.IDENTITY();
-    readonly #mtxCameraInverse: Matrix4x4 = Matrix4x4.IDENTITY();
+    #size: number = 10;
+    #left: number = -1;
+    #right: number = 1;
+    #bottom: number = -1;
+    #top: number = 1;
+
+    #projectionDirty: boolean = true;
+
+    readonly #mtxViewProjection: Matrix4x4 = Matrix4x4.IDENTITY();
+    readonly #mtxView: Matrix4x4 = Matrix4x4.IDENTITY();
     readonly #mtxProjection: Matrix4x4 = Matrix4x4.IDENTITY();
 
     /**
-     * Returns {@link mtxProjection} * {@link mtxCameraInverse}
-     * yielding the worldspace to viewspace matrix
+     * @deprecated use {@link mtxViewProjection}.
      */
     public get mtxWorldToView(): Matrix4x4 {
-      if (this.#mtxProjection.modified || this.mtxCameraInverse.modified) {
-        Matrix4x4.PRODUCT(this.#mtxProjection, this.mtxCameraInverse, this.#mtxWorldToView);
-        this.#mtxProjection.modified = false;
-        this.mtxCameraInverse.modified = false;
-      }
-
-      return this.#mtxWorldToView;
+      return this.mtxViewProjection;
     }
 
     /**
-     * Returns the inversion of this cameras worldtransformation
+     * @deprecated use {@link mtxView}.
      */
     public get mtxCameraInverse(): Matrix4x4 {
+      return this.mtxView;
+    }
+
+    /**
+     * Returns {@link mtxProjection} * {@link mtxView} yielding the world space to clip space matrix.
+     */
+    public get mtxViewProjection(): Matrix4x4 {
+      if (this.#mtxProjection.modified || this.mtxView.modified) {
+        Matrix4x4.PRODUCT(this.#mtxProjection, this.mtxView, this.#mtxViewProjection);
+        this.#mtxProjection.modified = false;
+        this.mtxView.modified = false;
+      }
+
+      return this.#mtxViewProjection;
+    }
+
+    /**
+     * Returns the inverse of this cameras world transformation.
+     */
+    public get mtxView(): Matrix4x4 {
       if (this.mtxWorld.modified) {
-        Matrix4x4.INVERSE(this.mtxWorld, this.#mtxCameraInverse);
+        Matrix4x4.INVERSE(this.mtxWorld, this.#mtxView);
         this.mtxWorld.modified = false;
       }
 
-      return this.#mtxCameraInverse;
+      return this.#mtxView;
     }
 
     /**
-     * Returns the projectionmatrix of this camera.
+     * Returns the projection matrix of this camera.
      */
     public get mtxProjection(): Matrix4x4 {
+      if (this.#projectionDirty) {
+        switch (this.#projection) {
+          case PROJECTION.ORTHOGRAPHIC:
+            this.projectOrthographic(); // TODO: serialize and deserialize parameters
+            break;
+          case PROJECTION.CENTRAL:
+            this.projectCentral();
+            break;
+        }
+        this.#projectionDirty = false;
+      }
+
       return this.#mtxProjection;
     }
 
-    /**
-     * Returns true if the background of the camera should be rendered, false if not.
-     */
-    @enumerate
-    public get backgroundEnabled(): boolean {
-      return this.#backgroundEnabled;
-    }
-
-    /**
-     * Returns the cameras {@link PROJECTION} mode.
-     */
-    @enumerate
-    @type(PROJECTION)
+    /** the projection mode */
+    @order(3)
+    @edit(PROJECTION)
     public get projection(): PROJECTION {
       return this.#projection;
     }
 
-    /**
-     * Returns the cameras aspect ratio.
-     */
-    @enumerate
+    public set projection(_value: PROJECTION) {
+      this.#projection = _value;
+      this.#projectionDirty = true;
+    }
+
+    /** the aspect ratio between width and height of projection space */
+    @order(4)
+    @edit(Number)
     public get aspectRatio(): number {
       return this.#aspectRatio;
     }
 
-    /**
-     * Returns the cameras field of view in degrees.
-     */
-    @enumerate
-    public get fieldOfView(): number {
-      return this.#fieldOfView;
+    public set aspectRatio(_value: number) {
+      this.#aspectRatio = _value;
+      this.#projectionDirty = true;
     }
 
-    /**
-     * Returns the cameras direction i.e. the plane on which the fieldOfView-Angle is given.
-     */
-    @enumerate
-    @type(FIELD_OF_VIEW)
+    /** the plane on which the field of view angle is applied */
+    @order(5)
+    @edit(FIELD_OF_VIEW)
     public get direction(): FIELD_OF_VIEW {
       return this.#direction;
     }
 
-    /**
-     * Returns the cameras near value i.e. the minimum distance to render objects at.
-     */
-    @enumerate
+    public set direction(_value: FIELD_OF_VIEW) {
+      this.#direction = _value;
+      this.#projectionDirty = true;
+    }
+
+    /** the field of view angle in degrees */
+    @order(6)
+    @edit(Number)
+    public get fieldOfView(): number {
+      return this.#fieldOfView;
+    }
+
+    public set fieldOfView(_value: number) {
+      this.#fieldOfView = _value;
+      this.#projectionDirty = true;
+    }
+
+    /** the minimum distance to render objects at */
+    @order(7)
+    @edit(Number)
     public get near(): number {
       return this.#near;
     }
 
-    /**
-     * Returns the cameras far value i.e. the maximum distance to render objects at.
-     */
-    @enumerate
+    public set near(_value: number) {
+      this.#near = _value;
+      this.#projectionDirty = true;
+    }
+
+    /** the maximum distance to render objects at */
+    @order(8)
+    @edit(Number)
     public get far(): number {
       return this.#far;
     }
 
-    /**
-     * Returns the cameras {@link PROJECTION} mode.
-     * @deprecated Use {@link projection} instead.
-     */
-    public getProjection(): PROJECTION {
-      return this.#projection;
+    public set far(_value: number) {
+      this.#far = _value;
+      this.#projectionDirty = true;
     }
 
-    /**
-     * Returns true if the background of the camera should be rendered, false if not.
-     * @deprecated Use {@link backgroundEnabled} instead.
-     */
-    public getBackgroundEnabled(): boolean {
-      return this.#backgroundEnabled;
+    @order(9)
+    @edit(Number)
+    public get left(): number {
+      return this.#left;
     }
 
-    /**
-     * Returns the cameras aspect ratio.
-     * @deprecated Use {@link aspectRatio} instead.
-     */
-    public getAspect(): number {
-      return this.#aspectRatio;
+    public set left(_value: number) {
+      this.#left = _value;
+      this.#projectionDirty = true;
     }
 
-    /**
-     * Returns the cameras field of view in degrees.
-     * @deprecated Use {@link fieldOfView} instead.
-     */
-    public getFieldOfView(): number {
-      return this.#fieldOfView;
+    @order(10)
+    @edit(Number)
+    public get right(): number {
+      return this.#right;
     }
 
-    /**
-     * Returns the cameras direction i.e. the plane on which the fieldOfView-Angle is given.
-     * @deprecated Use {@link direction} instead.
-     */
-    public getDirection(): FIELD_OF_VIEW {
-      return this.#direction;
+    public set right(_value: number) {
+      this.#right = _value;
+      this.#projectionDirty = true;
     }
 
-    /**
-     * Returns the cameras near value i.e. the minimum distance to render objects at.
-     * @deprecated Use {@link near} instead.
-     */
-    public getNear(): number {
-      return this.#near;
+    @order(11)
+    @edit(Number)
+    public get bottom(): number {
+      return this.#bottom;
     }
 
-    /**
-     * Returns the cameras far value i.e. the maximum distance to render objects at.
-     * @deprecated Use {@link far} instead.
-     */
-    public getFar(): number {
-      return this.#far;
+    public set bottom(_value: number) {
+      this.#bottom = _value;
+      this.#projectionDirty = true;
+    }
+
+    @order(12)
+    @edit(Number)
+    public get top(): number {
+      return this.#top;
+    }
+
+    public set top(_value: number) {
+      this.#top = _value;
+      this.#projectionDirty = true;
+    }
+
+    @order(13)
+    @edit(Number)
+    public get size(): number {
+      return this.#size;
+    }
+
+    public set size(_value: number) {
+      this.#size = _value;
+      this.#projectionDirty = true;
     }
 
     /**
      * Set the camera to perspective projection. The world origin is in the center of the canvaselement.
-     * @param _aspect The aspect ratio between width and height of projectionspace.(Default = canvas.clientWidth / canvas.ClientHeight)
-     * @param _fieldOfView The field of view in Degrees. (Default = 45)
-     * @param _direction The plane on which the fieldOfView-Angle is given 
+     * @param _aspect The aspect ratio between width and height of the projection space.
+     * @param _fieldOfView The field of view agnle in degrees.
+     * @param _direction The plane on which the field of view angle is applied.
+     * @param _near The minimum distance to render objects at.
+     * @param _far The maximum distance to render objects at.
      */
     public projectCentral(_aspect: number = this.#aspectRatio, _fieldOfView: number = this.#fieldOfView, _direction: FIELD_OF_VIEW = this.#direction, _near: number = this.#near, _far: number = this.#far): void {
+      this.#projection = PROJECTION.CENTRAL;
       this.#aspectRatio = _aspect;
       this.#fieldOfView = _fieldOfView;
       this.#direction = _direction;
-      this.#projection = PROJECTION.CENTRAL;
       this.#near = _near;
       this.#far = _far;
-      Matrix4x4.PROJECTION_CENTRAL(_aspect, this.#fieldOfView, _near, _far, this.#direction, this.#mtxProjection);
+      Matrix4x4.PROJECTION_CENTRAL(_aspect, _fieldOfView, _near, _far, _direction, this.#mtxProjection);
     }
 
     /**
-     * Set the camera to orthographic projection. Default values are derived the canvas client dimensions
-     * @param _left The positionvalue of the projectionspace's left border.    
-     * @param _right The positionvalue of the projectionspace's right border.  
-     * @param _bottom The positionvalue of the projectionspace's bottom border.
-     * @param _top The positionvalue of the projectionspace's top border.      
+     * Set the camera to orthographic projection.
      */
-    public projectOrthographic(_left?: number, _right?: number, _bottom?: number, _top?: number): void {
-      const rectCanvas: Rectangle = Render.getCanvasRectangle();
-      const width: number = rectCanvas.width;
-      const height: number = rectCanvas.height;
-      _left = -width / 2;
-      _right = width / 2;
-      _bottom = height / 2;
-      _top = -height / 2;
-
+    public projectOrthographic(_size: number = this.#size, _aspect: number = this.#aspectRatio, _direction: FIELD_OF_VIEW = this.#direction, _near: number = this.#near, _far: number = this.#far): void {
       this.#projection = PROJECTION.ORTHOGRAPHIC;
-      Matrix4x4.PROJECTION_ORTHOGRAPHIC(_left, _right, _bottom, _top, 400, -400, this.#mtxProjection); // TODO: examine magic numbers!
+      this.#size = _size;
+      this.#aspectRatio = _aspect;
+      this.#direction = _direction;
+
+      let width: number = _size;
+      let height: number = _size;
+      switch (_direction) {
+        case FIELD_OF_VIEW.DIAGONAL:
+          _aspect = Math.sqrt(_aspect);
+          width = _size * _aspect;
+          height = _size / _aspect;
+          break;
+        case FIELD_OF_VIEW.VERTICAL:
+          width = _size * _aspect;
+          break;
+        case FIELD_OF_VIEW.HORIZONTAL:
+          height = _size / _aspect;
+          break;
+      }
+
+      this.#left = -width / 2;
+      this.#right = width / 2;
+      this.#bottom = -height / 2;
+      this.#top = height / 2;
+      this.#near = _near;
+      this.#far = _far;
+
+      Matrix4x4.PROJECTION_ORTHOGRAPHIC(this.#left, this.#right, this.#bottom, this.#top, this.#near, this.#far, this.#mtxProjection);
+    }
+
+    public projectOrthographicBounds(_left: number = this.#left, _right: number = this.#right, _bottom: number = this.#bottom, _top: number = this.#top, _near: number = this.#near, _far: number = this.#far): void {
+      this.#projection = PROJECTION.ORTHOGRAPHIC;
+      this.#left = _left;
+      this.#right = _right;
+      this.#bottom = _bottom;
+      this.#top = _top;
+      this.#near = _near;
+      this.#far = _far;
+
+      Matrix4x4.PROJECTION_ORTHOGRAPHIC(this.#left, this.#right, this.#bottom, this.#top, this.#near, this.#far, this.#mtxProjection);
     }
 
     /**
@@ -235,16 +319,20 @@ namespace FudgeCore {
       let tanHorizontal: number = 0;
       let tanVertical: number = 0;
 
-      if (this.#direction == FIELD_OF_VIEW.DIAGONAL) {
-        let aspect: number = Math.sqrt(this.#aspectRatio);
-        tanHorizontal = tanFov * aspect;
-        tanVertical = tanFov / aspect;
-      } else if (this.#direction == FIELD_OF_VIEW.VERTICAL) {
-        tanVertical = tanFov;
-        tanHorizontal = tanVertical * this.#aspectRatio;
-      } else {//FOV_DIRECTION.HORIZONTAL
-        tanHorizontal = tanFov;
-        tanVertical = tanHorizontal / this.#aspectRatio;
+      switch (this.#direction) {
+        case FIELD_OF_VIEW.DIAGONAL:
+          let aspect: number = Math.sqrt(this.#aspectRatio);
+          tanHorizontal = tanFov * aspect;
+          tanVertical = tanFov / aspect;
+          break;
+        case FIELD_OF_VIEW.VERTICAL:
+          tanVertical = tanFov;
+          tanHorizontal = tanVertical * this.#aspectRatio;
+          break;
+        case FIELD_OF_VIEW.HORIZONTAL:
+          tanHorizontal = tanFov;
+          tanVertical = tanHorizontal / this.#aspectRatio;
+          break;
       }
 
       return _out.set(0, 0, tanHorizontal * 2, tanVertical * 2);
@@ -255,10 +343,10 @@ namespace FudgeCore {
      * @param _out Optional vector to store the result in.
      */
     public pointWorldToClip(_pointInWorldSpace: Vector3, _out: Vector3 = Recycler.reuse(Vector3)): Vector3 {
-      const m: ArrayLike<number> = this.mtxWorldToView.getArray();
+      const m: ArrayLike<number> = this.mtxViewProjection.getArray();
       const w: number = m[3] * _pointInWorldSpace.x + m[7] * _pointInWorldSpace.y + m[11] * _pointInWorldSpace.z + m[15];
 
-      return Vector3.TRANSFORMATION(_pointInWorldSpace, this.mtxWorldToView, true, _out).scale(1 / w);
+      return Vector3.TRANSFORMATION(_pointInWorldSpace, this.mtxViewProjection, true, _out).scale(1 / w);
     }
 
     /**
@@ -266,7 +354,7 @@ namespace FudgeCore {
      * @param _out Optional vector to store the result in.
      */
     public pointClipToWorld(_pointInClipSpace: Vector3, _out: Vector3 = Recycler.reuse(Vector3)): Vector3 {
-      const mtxViewToWorld: Matrix4x4 = Matrix4x4.INVERSE(this.mtxWorldToView);
+      const mtxViewToWorld: Matrix4x4 = Matrix4x4.INVERSE(this.mtxViewProjection);
       const m: ArrayLike<number> = mtxViewToWorld.getArray();
       const w: number = m[3] * _pointInClipSpace.x + m[7] * _pointInClipSpace.y + m[11] * _pointInClipSpace.z + m[15];
       Recycler.store(mtxViewToWorld);
@@ -275,75 +363,26 @@ namespace FudgeCore {
 
     /**
      * Returns a scaling factor that, given a position in world space, 
-     * scales an object at that position so that one unit equals one (logical) pixel on the screen 
+     * scales an object at that position so that one unit equals one (physical) pixel on the screen 
      * when seen through this camera.
-     * e.g., after setting the scaling, 1 unit in the world equals one (logical) pixel on the screen.
+     * e.g., after setting the scaling, 1 unit in the world equals one (physical) pixel on the screen.
      */
     public getWorldToPixelScale(_posWorld: Vector3): number {
-      let distance: number = this.mtxWorld.translation.getDistance(_posWorld);
-      let scale: number;
-      let rect: Rectangle = Render.getRenderRectangle();
-      switch (this.#direction) {
-        case FIELD_OF_VIEW.VERTICAL:
-          scale = 1 / rect.height * window.devicePixelRatio;
-          break;
-        case FIELD_OF_VIEW.HORIZONTAL:
-          scale = 1 / rect.width * window.devicePixelRatio;
-          break;
-        case FIELD_OF_VIEW.DIAGONAL:
-          scale = 1 / Math.sqrt((rect.width * rect.height) * window.devicePixelRatio);
-          break;
-      }
+      const rectViewport: Rectangle = Render.getViewportRectangle();
+      const width: number = rectViewport.width;
 
-      return scale * distance;
-    }
-
-    //#region Transfer
-    public serialize(): Serialization {
-      let serialization: Serialization = {
-        backgroundColor: this.clrBackground,
-        backgroundEnabled: this.#backgroundEnabled,
-        projection: this.#projection,
-        fieldOfView: this.#fieldOfView,
-        direction: this.#direction,
-        near: this.#near,
-        far: this.#far,
-        aspect: this.#aspectRatio,
-        pivot: this.mtxPivot.serialize(),
-        [super.constructor.name]: super.serialize()
-      };
-      return serialization;
-    }
-
-    public async deserialize(_serialization: Serialization): Promise<Serializable> {
-      await this.clrBackground.deserialize(_serialization.backgroundColor);
-      this.#backgroundEnabled = _serialization.backgroundEnabled;
-      this.#projection = _serialization.projection;
-      this.#fieldOfView = _serialization.fieldOfView;
-      this.#aspectRatio = _serialization.aspect;
-      this.#direction = _serialization.direction;
-      this.#near = _serialization.near ?? this.#near;
-      this.#far = _serialization.far ?? this.#far;
-      await this.mtxPivot.deserialize(_serialization.pivot);
-      await super.deserialize(_serialization[super.constructor.name]);
       switch (this.#projection) {
         case PROJECTION.ORTHOGRAPHIC:
-          this.projectOrthographic(); // TODO: serialize and deserialize parameters
-          break;
         case PROJECTION.CENTRAL:
-          this.projectCentral();
-          break;
-      }
-      return this;
-    }
+          const posCamera: Vector3 = Vector3.TRANSFORMATION(_posWorld, this.mtxView, true);
+          const depth: number = Math.abs(posCamera.z);
+          const pixelsPerUnit: number = Matrix4x4.PIXELS_PER_UNIT(this.mtxProjection, width, depth);
 
-    public async mutate(_mutator: Mutator, _selection: string[] = null, _dispatchMutate: boolean = true): Promise<void> {
-      await super.mutate(_mutator, _selection, _dispatchMutate);
+          Recycler.store(posCamera);
 
-      switch (this.#projection) {
-        case PROJECTION.CENTRAL:
-          this.projectCentral(this.#aspectRatio, this.#fieldOfView, this.#direction, this.#near, this.#far);
-          break;
+          return 1 / pixelsPerUnit;
+        default:
+          throw new Error(`World to pixel scale not implemented for projection type ${this.#projection}`);
       }
     }
 
@@ -357,13 +396,35 @@ namespace FudgeCore {
     }
 
     public drawGizmosSelected(): void {
-      Gizmos.drawWireFrustum(this.#aspectRatio, this.#fieldOfView, this.#near, this.#far, this.#direction, this.mtxWorld, Color.CSS("lightgrey"));
-    };
+      const color: Color = Color.CSS("lightgrey");
+      switch (this.#projection) {
+        case PROJECTION.CENTRAL:
+          Gizmos.drawWireFrustum(this.#aspectRatio, this.#fieldOfView, this.#near, this.#far, this.#direction, this.mtxWorld, color);
+          break;
+        case PROJECTION.ORTHOGRAPHIC:
+          const width: number = this.#right - this.#left;
+          const height: number = this.#top - this.#bottom;
+          const depth: number = this.#far - this.#near;
 
-    protected reduceMutator(_mutator: Mutator): void {
-      delete _mutator.transform;
-      super.reduceMutator(_mutator);
+          const center: Vector3 = Recycler.reuse(Vector3).set(
+            (this.#left + this.#right) / 2,
+            (this.#bottom + this.#top) / 2,
+            (this.#near + this.#far) / 2
+          );
+          const scaling: Vector3 = Recycler.reuse(Vector3).set(width, height, depth);
+
+          const mtxWorld: Matrix4x4 = this.mtxWorld.clone;
+          mtxWorld.translate(center);
+          mtxWorld.scale(scaling);
+
+          Gizmos.drawWireCube(mtxWorld, color);
+
+          Recycler.store(center);
+          Recycler.store(scaling);
+          Recycler.store(mtxWorld);
+          break;
+      }
+      Recycler.store(color);
     }
-    //#endregion
   }
 }

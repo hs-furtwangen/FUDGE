@@ -1,109 +1,126 @@
 namespace FudgeCore {
 
+  function getCoatCreateOptions(this: Material): Record<string, new () => Coat> {
+    const coatType: new () => Coat = this.shader.getCoat();
+    return { [coatType.name]: coatType };
+  }
+
   /**
    * Baseclass for materials. Combines a {@link Shader} with a compatible {@link Coat}
-   * @authors Jirka Dell'Oro-Friedl, HFU, 2019
+   * @author Jirka Dell'Oro-Friedl, HFU, 2019 | Jonas Plotzky, HFU, 2025
    */
-  @enumerate
+  @creatable()
+  @editable()
   export class Material extends Mutable implements SerializableResource {
-    /** The name to call the Material by. */
-    public name: string;
-    public idResource: string = undefined;
-
     public timestampUpdate: number = 0;
 
-    private shaderType: typeof Shader; // The shader program used by this BaseMaterial
-    #coat: Coat;
+    @order(0)
+    @edit(String)
+    public name: string;
 
-    public constructor(_name: string, _shader?: typeof Shader, _coat?: Coat) {
+    @order(1)
+    @edit(String)
+    public idResource: string;
+
+    #coat: Coat;
+    #shader: typeof Shader;
+
+    public constructor(_name: string = Material.name, _shader?: typeof Shader, _coat?: Coat) {
       super();
       this.name = _name;
-      this.shaderType = _shader;
+      this.#shader = _shader;
       if (_shader) {
         if (_coat)
           this.coat = _coat;
         else
           this.coat = this.createCoatMatchingShader();
       }
+
       Project.register(this);
     }
 
-    public get isSerializableResource(): true {
+
+    /**
+     * - get: Returns the {@link Shader} referenced by this material.
+     */
+    @order(2)
+    @editFunction(Shader)
+    public get shader(): typeof Shader {
+      return this.#shader;
+    }
+
+    /**
+     * - set: Changes the materials reference to the given {@link Shader}, creates and references a new compatible {@link Coat} instance  
+     * and mutates the new coat to preserve matching properties.
+     */
+    public set shader(_shader: typeof Shader) {
+      this.#shader = _shader;
+      const coat: Coat = this.createCoatMatchingShader();
+      const mutator: Mutator = this.coat?.getMutator();
+      if (coat && mutator)
+        coat.mutate(mutator);
+      this.coat = coat;
+    }
+
+    /**
+     * - get: Returns the currently referenced {@link Coat} instance.
+     */
+    @order(3)
+    @create(getCoatCreateOptions)
+    @edit(Coat)
+    public get coat(): Coat {
+      return this.#coat;
+    }
+
+    /**
+     * - set: Makes this material reference the given {@link Coat} if it is compatible with the referenced {@link Shader}.
+     */
+    public set coat(_coat: Coat) {
+      if (_coat && this.shader)
+        if (_coat.constructor != this.shader.getCoat())
+          if (_coat instanceof this.shader.getCoat())
+            Debug.fudge("Coat is extension of Coat required by shader");
+          else
+            throw (new Error("Shader and coat don't match"));
+
+      this.#coat = _coat;
+    }
+
+    public get isResource(): true {
       return true;
     }
 
     /**
-     * Returns the currently referenced {@link Coat} instance
-     */
-    @type(Coat)
-    @enumerate
-    public get coat(): Coat {
-      return this.#coat;
-    }
-    /**
-     * Makes this material reference the given {@link Coat} if it is compatible with the referenced {@link Shader}
-     */
-    public set coat(_coat: Coat) {
-      if (this.shaderType)
-        if (_coat.constructor != this.shaderType.getCoat())
-          if (_coat instanceof this.shaderType.getCoat())
-            Debug.fudge("Coat is extension of Coat required by shader");
-          else
-            throw (new Error("Shader and coat don't match"));
-      this.#coat = _coat;
-    }
-
-    /**
-     * Creates a new {@link Coat} instance that is valid for the {@link Shader} referenced by this material
+     * Creates a new {@link Coat} instance that is valid for the {@link Shader} referenced by this material.
      */
     public createCoatMatchingShader(): Coat {
-      let coat: Coat = new (this.shaderType.getCoat())();
+      let coat: Coat = this.shader ? new (this.shader.getCoat())() : undefined;
       return coat;
     }
 
     /**
      * Changes the materials reference to the given {@link Shader}, creates and references a new {@link Coat} instance  
      * and mutates the new coat to preserve matching properties.
-     * @param _shaderType 
+     * @deprecated use {@link shader} setter
      */
-    public setShader(_shaderType: typeof Shader): void {
-      this.shaderType = _shaderType;
-      let coat: Coat = this.createCoatMatchingShader();
-      coat.mutate(this.#coat?.getMutator());
-      this.coat = coat;
+    public setShader(_shader: typeof Shader): void {
+      this.shader = _shader;
     }
 
     /**
      * Returns the {@link Shader} referenced by this material
+     * @deprecated use {@link shader} getter
      */
     public getShader(): typeof Shader {
-      return this.shaderType;
+      return this.shader;
     }
 
-    //#region Transfer
-    // TODO: this type of serialization was implemented for implicit Material create. Check if obsolete when only one material class exists and/or materials are stored separately
     public serialize(): Serialization {
-      let serialization: Serialization = {
-        name: this.name,
-        idResource: this.idResource,
-        shader: this.shaderType.name,
-        coat: Serializer.serialize(this.#coat),
-      };
-      return serialization;
-    }
-    public async deserialize(_serialization: Serialization): Promise<Serializable> {
-      this.name = _serialization.name;
-      Project.register(this, _serialization.idResource);
-      this.shaderType = (<General>FudgeCore)[_serialization.shader];
-      let coat: Coat = <Coat>await Serializer.deserialize(_serialization.coat);
-      this.coat = coat;
-      return this;
+      return serializeDecorations(this);
     }
 
-    protected reduceMutator(_mutator: Mutator): void {
-      delete _mutator.timestampUpdate;
-      // delete _mutator.idResource;
+    public async deserialize(_serialization: Serialization): Promise<Serializable> {
+      return deserializeDecorations(this, _serialization);
     }
-    //#endregion
   }
 }

@@ -6,8 +6,14 @@
 }
 
 :root {
-  --color-error: red; /* default error color */
-  --color-warning: yellow; /* default warning color */
+  /* default error color */
+  --color-error: red;
+  /* default warning color */
+  --color-warning: yellow;
+}
+
+[hidden] {
+  display: none !important;
 }
 
 object {
@@ -15,7 +21,8 @@ object {
   height: 100%;
 }
 
-.lm_goldenlayout, body {
+.lm_goldenlayout,
+body {
   background-color: var(--color-background-main);
   color: var(--color-text);
   user-select: none;
@@ -34,15 +41,23 @@ div[panel] .lm_close {
   padding-bottom: 0em;
   overflow: auto;
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-medium) var(--color-background-content);
+  scrollbar-gutter: stable;
 }
 
-*[view="ViewRender"], *[view="ViewPreview"] {
+*[view="ViewRender"],
+*[view="ViewPreview"] {
   padding: 0em;
   overflow: hidden;
 }
 
 img {
   border: 1px dashed var(--color-text);
+}
+
+input::placeholder {
+  color: var(--color-medium);
 }
 
 .lm_splitter:hover {
@@ -57,7 +72,9 @@ img {
   background-color: var(--color-background-content);
 }
 
-.lm_tab:hover, .lm_tab .lm_active, .lm_dragProxy .lm_tab {
+.lm_tab:hover,
+.lm_tab .lm_active,
+.lm_dragProxy .lm_tab {
   background-color: var(--color-background-content);
 }
 
@@ -211,15 +228,14 @@ input {
   border: none;
 }
 
-output.placeholder {
-  background-color: var(--color-background-content);
-  color: var(--color-text);
-  font-style: italic;
+.hide-carret {
+  caret-color: transparent;
 }
 
-*:focus {
+*:focus,
+select:focus-within,
+fudge-filterselect button:has(+fudge-filterselect-picker:focus-within) {
   outline: 1px outset var(--color-focus);
-  /* background-color: var(--color-focus); */
 }
 
 ul.tree li:has(>fieldset .error) {
@@ -229,23 +245,41 @@ ul.tree li:has(>fieldset .error) {
 input[type="number"] {
   background-color: var(--color-background-content);
   color: var(--color-text);
-  /* border-bottom: 1px solid var(--color-text); */
   text-align: center;
   width: 6em;
 }
 
 label {
   padding-right: 0.5em;
-  /* text-decoration: wavy; */
-  /* text-shadow: 1px 1px var(--color-background-main) ; */
 }
 
-/* set (details) */
+/* Details */
 
-/* details details {
-  padding-left: 1em;
-} */
-details div {
+details>summary {
+  display: flex;
+  white-space: nowrap;
+  box-sizing: border-box;
+  /* user-select: text; */
+}
+
+details>summary>span {
+  flex: 0 1 content;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+details>summary .fudge-label::before {
+  content: "►";
+  width: 1em;
+}
+
+details[open]>summary .fudge-label::before {
+  content: "▼";
+  width: 1em;
+}
+
+details>div,
+details>fudge-number {
   padding-left: 1em;
 }
 
@@ -265,9 +299,9 @@ dialog {
   border: 1px solid var(--color-bright);
   color: var(--color-text);
   box-shadow: 0px 0px 10px 5px var(--color-background-main);
-  top: 50%;
-  left: 50%;
-  transform: translateX(-50%) translateY(-50%);
+  position: fixed;
+  inset: 0;
+  margin: auto;
   z-index: 1000;
   padding: 2em;
   user-select: none;
@@ -290,77 +324,300 @@ dialog>footer>p {
 /* Select */
 
 select {
-  border-width: 0px;
+  display: block;
+  appearance: base-select;
+  border: none;
+  border-radius: 0;
   background-color: #00000000;
   color: var(--color-text);
+  align-content: center;
 }
 
-option {
-  background-color: var(--color-background-content);
-  color: var(--color-text);
+::picker(select) {
+  appearance: base-select;
+}
+
+option::checkmark {
+  content: unset;
+}
+
+option:focus {
+  outline: none;
+}
+
+optgroup {
+  display: grid;
+  text-align: center;
+  font-weight: unset;
+  color: var(--color-medium);
 }
 
 /* Button */
 
-.buttonIcon {
-  border: none;
-  /* border-right: 2px solid var(--color-background-content); */
+button {
+  border: 1px outset var(--color-medium);
   background-color: var(--color-background-main);
-  /* padding: 2px; */
+  color: var(--color-text);
+}
+
+button:active {
+  border: 1px inset var(--color-medium);
+}
+
+button:disabled {
+  color: var(--color-medium);
+  pointer-events: none;
+}
+
+.buttonPlayback {
   min-width: 30px;
   width: 60px;
   height: 25px;
-  cursor: pointer;
 }
 
-.buttonIcon:focus {
-  outline: none;
+.fudge-button-transparent {
+  border: none;
+  background-color: transparent;
 }
 
-/* standard fudge elements */
+.fudge-button-transparent:active {
+  border: none;
+  transform: translateY(1px);
+}
 
-fudge-boolean, fudge-color, fudge-stepper, fudge-select {
+.fudge-button-transparent:hover {
+  color: var(--color-signal);
+}
+
+/* menu */
+
+::picker(select),
+fudge-filterselect-picker,
+.fudge-menu-list {
+  margin: 0px;
+  padding: 0px;
+  inset: auto;
+  border: 1px solid var(--color-medium);
+  box-sizing: border-box;
+  overflow: hidden;
+  background: var(--color-background-content);
+  width: max-content;
+  height: max-content;
+  max-height: stretch;
+  min-width: anchor-size(self-inline);
+  position: absolute;
+  left: anchor(left);
+  top: anchor(bottom);
+  position-try-fallbacks: flip-inline, flip-block, flip-inline flip-block;
+  position-visibility: anchors-visible;
+}
+
+.fudge-menu-list fudge-filterselect-picker,
+.fudge-menu-list .fudge-menu-list {
+  left: anchor(right);
+  top: calc(anchor(top) - 1px);
+}
+
+::picker(select):popover-open,
+.fudge-menu-list:popover-open {
+  display: grid;
+}
+
+option,
+.fudge-menu-item {
   display: block;
+  border: none;
+  outline: none;
+  background: none;
+  align-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 2px 3px;
+  text-align: left;
+  overflow: hidden;
+  background-color: var(--color-background-content);
+  color: var(--color-text);
+
+  min-inline-size: unset;
+  min-block-size: unset;
 }
 
-fudge-textinput, fudge-output {
-  display: flex;
+.fudge-menu-item:active {
+  border: none;
 }
 
-fudge-digit {
-  font-family: monospace;
+option:focus,
+option:hover,
+.fudge-menu-item:hover,
+.fudge-menu-item:focus,
+.fudge-menu-item:has(+.fudge-menu-list:hover),
+.fudge-menu-item:has(+.fudge-menu-list:focus-within) {
+  background: var(--color-background-main);
+}
+
+.fudge-property-menu:last-child {
+  order: 1;
+  margin-left: auto;
+}
+
+.fudge-element:has(.fudge-control:focus-within):not(.fudge-element .fudge-element) {
+  background: var(--color-background-main);
+}
+
+.fudge-element:has(.fudge-button-revert:hover),
+.fudge-element:has(.fudge-control .fudge-menu-container:hover) {
+  background: var(--color-background-main);
 }
 
 /* custom elements */
 
+.fudge-element label {
+  padding: 0;
+}
+
+.fudge-control {
+  background-color: var(--color-background-content);
+}
+
+.fudge-label,
+.fudge-control {
+  display: inline-flex;
+}
+
+.fudge-label>label {
+  align-content: center;
+  padding: 0;
+}
+
+.fudge-label>button {
+  margin-left: auto;
+}
+
+summary>.fudge-element {
+  flex: 1;
+}
+
+fudge-boolean,
+fudge-number,
+fudge-stepper,
+fudge-textinput,
+fudge-select,
+fudge-filterselect,
+fudge-color,
+fudge-initializer,
+fudge-output,
 custom-vector2 {
-  text-align: right;
   display: grid;
-  grid-template-columns: max-content 8em 8em;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 1ch;
+}
+
+fudge-stepper .fudge-control>span,
+fudge-digit {
+  font-family: monospace;
+  box-sizing: border-box;
+}
+
+fudge-number .fudge-control input[type="text"] {
+  font-family: monospace;
+  text-align: left;
+}
+
+fudge-number input,
+fudge-textinput input,
+fudge-select select,
+fudge-filterselect>.fudge-control>button,
+fudge-initializer>.fudge-control>button,
+fudge-filterselect-picker input {
+  text-align: left;
+  /* text-overflow: ellipsis; */
+  width: stretch;
+}
+
+fudge-filterselect>.fudge-control>button {
+  background-color: transparent;
+  border: none;
+}
+
+fudge-filterselect-picker input {
+  margin: 2px 3px;
+  padding: 2px 3px;
+}
+
+.fudge-element:has(.fudge-control:empty),
+.fudge-element:has(.fudge-control > .fudge-property-menu:only-child) {
+  grid-template-columns: 1fr min-content;
+  gap: unset;
+}
+
+fudge-initializer:is([value="undefined"], [value="null"]):not(.fudge-control *)>.fudge-control,
+fudge-filterselect:is([value="undefined"], [value="null"]):not(.fudge-control *)>.fudge-control button,
+fudge-output:is([value="undefined"], [value="null"]):not(.fudge-control *)>.fudge-control {
+  >:first-child {
+    color: var(--color-medium);
+  }
+
+  >:first-child::before {
+    content: "<";
+  }
+
+  >:first-child::after {
+    content: ">";
+  }
+}
+
+/* custom vectors */
+
+custom-vector2 fudge-stepper,
+custom-vector3 fudge-stepper {
+  display: inline-flex;
+  background: var(--color-background-content);
+}
+
+custom-vector2>.fudge-control {
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+
+custom-vector2:has(.fudge-property-menu) {
+
+  >.fudge-control {
+    grid-template-columns: 1fr min-content;
+  }
+
+  >.fudge-control .fudge-property-menu {
+    display: inline-flex;
+    grid-row: 1 / -1;
+    grid-column: -2 / -1;
+  }
 }
 
 custom-vector3 {
-  text-align: right;
   display: grid;
-  grid-template-columns: max-content 8em 8em 8em;
+  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+
+  >.fudge-label {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  >.fudge-control {
+    display: contents;
+  }
 }
 
-custom-matrix4x4 {
-  text-align: center;
-  display: grid;
-  column-gap: 1em;
-  grid-template-columns: min-content min-content min-content min-content;
-  grid-template-rows: min-content min-content min-content min-content;
-}
+custom-vector3:has(.fudge-property-menu) {
+  grid-template-columns: 1fr 1fr 1fr min-content;
 
-custom-matrix3x3 {
-  text-align: center;
-  display: grid;
-  column-gap: 1em;
-  grid-template-columns: min-content min-content min-content;
-  grid-template-rows: min-content min-content min-content min-content
-}
+  >.fudge-label {
+    grid-column: 1 / -2;
+  }
 
-custom-matrix4x4 span.rowVector, custom-matrix3x3 span.rowVector {
-  text-align: right
+  >.fudge-control .fudge-property-menu {
+    grid-row: 1;
+    grid-column: -2 / -1;
+  }
 }

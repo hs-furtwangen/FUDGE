@@ -21,13 +21,17 @@ namespace FudgeCore {
    * Defines a rectangle with position and size and add comfortable methods to it
    * @author Jirka Dell'Oro-Friedl, HFU, 2019
    */
-  export class Rectangle extends Mutable implements Recycable {
+  export class Rectangle extends Mutable implements Recycable, Serializable {
+
+    @edit(Vector2)
     public position: Vector2 = Recycler.get(Vector2);
+
+    @edit(Vector2)
     public size: Vector2 = Recycler.get(Vector2);
 
     public constructor(_x: number = 0, _y: number = 0, _width: number = 1, _height: number = 1, _origin: ORIGIN2D = ORIGIN2D.TOPLEFT) {
       super();
-      this.setPositionAndSize(_x, _y, _width, _height, _origin);
+      this.set(_x, _y, _width, _height, _origin);
     }
 
     /**
@@ -35,7 +39,7 @@ namespace FudgeCore {
      * @param _out Optional rectangle to store the result in.
      */
     public static GET(_x: number = 0, _y: number = 0, _width: number = 1, _height: number = 1, _origin: ORIGIN2D = ORIGIN2D.TOPLEFT, _out: Rectangle = Recycler.reuse(Rectangle)): Rectangle {
-      return _out.setPositionAndSize(_x, _y, _width, _height, _origin);
+      return _out.set(_x, _y, _width, _height, _origin);
     }
 
     public get x(): number {
@@ -129,7 +133,7 @@ namespace FudgeCore {
     }
 
     public recycle(): void {
-      this.setPositionAndSize();
+      this.set();
     }
 
     /**
@@ -147,7 +151,7 @@ namespace FudgeCore {
      * @returns A reference to this rectangle.
      */
     public copy(_rect: Rectangle): Rectangle {
-      return this.setPositionAndSize(_rect.x, _rect.y, _rect.width, _rect.height);
+      return this.set(_rect.x, _rect.y, _rect.width, _rect.height);
     }
 
     /**
@@ -239,12 +243,27 @@ namespace FudgeCore {
     }
 
     /**
+     * Truncates the position and size of this rectangle to integer values.
+     */
+    public trunc(): Rectangle {
+      this.position.trunc();
+      this.size.trunc();
+      return this;
+    }
+
+    /**
      * Creates a string representation of this rectangle.
      */
     public toString(): string {
       return `ƒ.Rectangle(position:${this.position.toString()}, size:${this.size.toString()}, left:${this.left.toPrecision(5)}, top:${this.top.toPrecision(5)}, right:${this.right.toPrecision(5)}, bottom:${this.bottom.toPrecision(5)})`;
     }
 
-    protected reduceMutator(_mutator: Mutator): void {/* */ }
+    public serialize(): Serialization {
+      return serializeDecorations(this);
+    }
+
+    public deserialize(_serialization: Serialization): Promise<Serializable> {
+      return deserializeDecorations(this, _serialization);
+    }
   }
 }

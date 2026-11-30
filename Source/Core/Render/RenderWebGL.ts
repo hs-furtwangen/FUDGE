@@ -1,14 +1,7 @@
-///<reference path="RenderBufferManager.ts"/>
-///<reference path="RenderManagerCoat.ts"/>
-///<reference path="RenderManagerNode.ts"/>
 ///<reference path="RenderWebGLPicking.ts"/>
-///<reference path="RenderWebGLComponentLight.ts"/>
-///<reference path="RenderWebGLComponentFog.ts"/>
-///<reference path="RenderWebGLComponentCamera.ts"/>
 ///<reference path="RenderWebGLComponentAmbientOcclusion.ts"/>
 ///<reference path="RenderWebGLComponentBloom.ts"/>
 ///<reference path="RenderWebGLComponentOutline.ts"/>
-
 ///<reference path="RenderInjectorShader.ts"/>
 ///<reference path="RenderInjectorMesh.ts"/>
 ///<reference path="RenderInjectorShaderParticleSystem.ts"/>
@@ -44,25 +37,29 @@ namespace FudgeCore {
       NAME: "Lights",
       BINDING: 0
     },
-    CAMERA: {
-      NAME: "Camera",
+    VIEW: {
+      NAME: "View",
       BINDING: 1
     },
     MATERIAL: {
       NAME: "Material",
       BINDING: 2
     },
-    NODE: {
-      NAME: "Node",
+    OBJECT: {
+      NAME: "Object",
       BINDING: 3
     },
-    SKIN: {
-      NAME: "Skin",
+    SKELETON: {
+      NAME: "Skeleton",
       BINDING: 4
     },
     FOG: {
       NAME: "Fog",
       BINDING: 5
+    },
+    SHADOWS: {
+      NAME: "Shadows",
+      BINDING: 6
     }
   } as const;
 
@@ -91,6 +88,11 @@ namespace FudgeCore {
       UNIFORM: "u_texToon",
       UNIT: WebGL2RenderingContext.TEXTURE4,
       INDEX: 4
+    },
+    SHADOW_MAP: {
+      UNIFORM: "u_texShadowMap",
+      UNIT: WebGL2RenderingContext.TEXTURE5,
+      INDEX: 5
     }
   } as const;
 
@@ -99,18 +101,17 @@ namespace FudgeCore {
    * Methods and attributes of this class should not be called directly, only through {@link Render}
    */
   export abstract class RenderWebGL extends EventTargetStatic {
-    // TODO: render attachments can't be static as different viewport might have different resolutions each viewport needs its own attachments
+    // TODO: All render textures are fixed size and rect viewport is used to select the area to render to, maybe it would be benficial for every fudge viewport instance to own its own set of render textures?
     public static texColor: WebGLTexture; // stores the color of each pixel rendered
     public static texPosition: WebGLTexture; // stores the position of each pixel in world space
     public static texNormal: WebGLTexture; // stores the normal of each pixel in world space
     public static texDepthStencil: WebGLTexture; // stores the depth of each pixel
 
+    private static canvas: HTMLCanvasElement;
     private static crc3: WebGL2RenderingContext = RenderWebGL.initialize();
 
-    /** The area of the offscreen-canvas in CSS pixels. */
-    private static rectCanvas: Rectangle;
     /** The area on the offscreen-canvas to render to. */
-    private static rectRender: Rectangle;
+    private static rectViewport: Rectangle;
 
     private static fboScene: WebGLFramebuffer; // used for forward rendering passes, e.g. opaque and transparent objects
     private static fboOut: WebGLFramebuffer; // used to render the final image to, usually "null" to render to the canvas default framebuffer. Used by XR to render to the XRWebGLLayer framebuffer.
@@ -134,29 +135,29 @@ namespace FudgeCore {
       };
       Debug.fudge("Initialize RenderWebGL", contextAttributes);
       // let canvas: OffscreenCanvas = new OffscreenCanvas(1, 1); // TODO: inspect using a real OffscreenCanvas
-      let canvas: HTMLCanvasElement = document.createElement("canvas");
+      RenderWebGL.canvas = document.createElement("canvas");
+
       let crc3: WebGL2RenderingContext;
       crc3 = RenderWebGL.assert<WebGL2RenderingContext>(
-        canvas.getContext("webgl2", contextAttributes),
+        RenderWebGL.canvas.getContext("webgl2", contextAttributes),
         "WebGL-context couldn't be created"
       );
       RenderWebGL.crc3 = crc3;
+
       // Enable backface- and zBuffer-culling.
       crc3.enable(WebGL2RenderingContext.CULL_FACE);
       crc3.enable(WebGL2RenderingContext.DEPTH_TEST);
       crc3.enable(WebGL2RenderingContext.BLEND);
       RenderWebGL.setBlendMode(BLEND.TRANSPARENT);
-      RenderWebGL.rectCanvas = Rectangle.GET(0, 0, RenderWebGL.crc3.canvas.width, RenderWebGL.crc3.canvas.height);
-      RenderWebGL.rectRender = RenderWebGL.getCanvasRectangle().clone;
 
       RenderWebGL.initializeAttachments();
-      RenderWebGL.adjustAttachments();
 
-      RenderWebGLComponentCamera.initialize(RenderWebGL);
-      RenderWebGLComponentFog.initialize(RenderWebGL);
-      RenderWebGLComponentLight.initialize(RenderWebGL);
-      RenderManagerNode.initialize(RenderWebGL);
-      RenderManagerCoat.initialize(RenderWebGL);
+      // Set initial size to full screen resolution
+      const pixelRatio: number = window.devicePixelRatio ?? 1;
+      const width: number = Math.floor(screen.width * pixelRatio);
+      const height: number = Math.floor(screen.height * pixelRatio);
+      RenderWebGL.rectViewport = Rectangle.GET(0, 0, width, height);
+      RenderWebGL.setCanvasSize(width, height);
 
       return crc3;
     }
@@ -176,11 +177,10 @@ namespace FudgeCore {
      * Return a reference to the offscreen-canvas.
      * 
      * - Do not read or modify the canvas dimensions directly.
-     * - Use {@link getCanvasRectangle} to retrieve the size of the offscreen-canvas.
      * - Use {@link setCanvasSize} to set the size of the offscreen-canvas.
      */
     public static getCanvas(): HTMLCanvasElement {
-      return <HTMLCanvasElement>RenderWebGL.crc3.canvas; // TODO: enable OffscreenCanvas
+      return <HTMLCanvasElement>RenderWebGL.canvas; // TODO: enable OffscreenCanvas
     }
 
     /**
@@ -191,60 +191,43 @@ namespace FudgeCore {
     }
 
     /**
-     * Returns a reference to the rectangle describing the size of the offscreen-canvas. x,y are 0 at all times.
-     * 
-     * Do not modify the rectangle directly, use {@link setCanvasSize} instead.
-     */
-    public static getCanvasRectangle(): Rectangle {
-      return RenderWebGL.rectCanvas;
-    }
-
-    /**
      * Set the size of the offscreen-canvas.
      * 
      * ⚠️ CAUTION: If size changes invokes {@link adjustAttachments} which is an expensive operation.
      */
     public static setCanvasSize(_width: number, _height: number): void {
-      let sizeChanged: boolean = false;
+      const canvas: HTMLCanvasElement = RenderWebGL.getCanvas();
+      const sizeChanged: boolean = (canvas.width !== _width || canvas.height !== _height);
+      if (!sizeChanged)
+        return;
 
-      if (RenderWebGL.rectCanvas.width != _width) {
-        RenderWebGL.rectCanvas.width = _width;
-        RenderWebGL.crc3.canvas.width = _width;
-        sizeChanged = true;
-      }
-
-      if (RenderWebGL.rectCanvas.height != _height) {
-        RenderWebGL.rectCanvas.height = _height;
-        RenderWebGL.crc3.canvas.height = _height;
-        sizeChanged = true;
-      }
-
-      if (sizeChanged)
-        RenderWebGL.adjustAttachments();
+      canvas.width = _width;
+      canvas.height = _height;
+      RenderWebGL.adjustAttachments();
     }
 
     /**
      * Retrieve the area on the offscreen-canvas the camera image gets rendered to.
      * 
-     * Do not modify the rectangle directly, use {@link setRenderRectangle} instead.
+     * Do not modify the rectangle directly, use {@link setViewportRectangle} instead.
      */
-    public static getRenderRectangle(): Rectangle {
-      return RenderWebGL.rectRender;
+    public static getViewportRectangle(): Rectangle {
+      return RenderWebGL.rectViewport;
     }
 
     /**
      * Set the area on the offscreen-canvas to render the camera image to.
+     * 
+     * ⚠️ NOTE: In WebGL the y-axis in viewport coordinates points upwards and the origin is at the bottom left. 
+     * However, in many 2D contexts (like HTML canvas), the y-axis points downwards with the origin at the top left.
      */
-    public static setRenderRectangle(_rect: Rectangle): void {
-      if (RenderWebGL.rectRender.equals(_rect))
-        return;
-
-      RenderWebGL.rectRender.copy(_rect);
+    public static setViewportRectangle(_rect: Rectangle): void {
+      RenderWebGL.rectViewport.copy(_rect);
       RenderWebGL.crc3.viewport(_rect.x, _rect.y, _rect.width, _rect.height);
     }
 
     /**
-     * Clear the offscreen renderbuffer with the given {@link Color}
+     * Clear the bound framebuffer with the given {@link Color}.
      */
     public static clear(_color?: Color, _colors: boolean = true, _depth: boolean = true, _stencil: boolean = true): void {
       RenderWebGL.crc3.clearColor(_color?.r ?? 0, _color?.g ?? 0, _color?.b ?? 0, _color?.a ?? 1);
@@ -271,6 +254,7 @@ namespace FudgeCore {
      */
     public static resetFramebuffer(): void {
       RenderWebGL.crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGL.fboScene);
+      RenderWebGL.crc3.drawBuffers(RenderWebGL.attachmentsColorPositionNormal);
     }
 
     /**
@@ -312,6 +296,7 @@ namespace FudgeCore {
      * Set WebGLs viewport.
      */
     public static setViewport(_x: number, _y: number, _width: number, _height: number): void {
+      RenderWebGL.rectViewport.set(_x, _y, _width, _height);
       RenderWebGL.crc3.viewport(_x, _y, _width, _height);
     }
 
@@ -356,7 +341,7 @@ namespace FudgeCore {
       const data: Float32Array = new Float32Array(4);
       crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGL.fboScene);
       crc3.readBuffer(WebGL2RenderingContext.COLOR_ATTACHMENT1);
-      crc3.readPixels(_render.x, RenderWebGL.rectRender.height - _render.y, 1, 1, crc3.RGBA, crc3.FLOAT, data);
+      crc3.readPixels(_render.x, RenderWebGL.rectViewport.height - _render.y, 1, 1, crc3.RGBA, crc3.FLOAT, data);
       crc3.readBuffer(WebGL2RenderingContext.COLOR_ATTACHMENT0);
       let position: Vector3 = Recycler.get(Vector3);
       position.set(data[0], data[1], data[2]);
@@ -400,29 +385,30 @@ namespace FudgeCore {
      */
     public static adjustAttachments(): void {
       const crc3: WebGL2RenderingContext = RenderWebGL.getRenderingContext();
-      const canvasWidth: number = RenderWebGL.rectCanvas.width || 1;
-      const canvasHeight: number = RenderWebGL.rectCanvas.height || 1;
+      const width: number = RenderWebGL.getCanvas().width || 1;
+      const height: number = RenderWebGL.getCanvas().height || 1;
 
       crc3.activeTexture(crc3.TEXTURE0);
 
+      // TODO: use texStorage2D when available for immutable storage and potentially better performance
       crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texColor);
-      crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA, canvasWidth, canvasHeight, 0, WebGL2RenderingContext.RGBA, WebGL2RenderingContext.UNSIGNED_BYTE, null);
+      crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA, width, height, 0, WebGL2RenderingContext.RGBA, WebGL2RenderingContext.UNSIGNED_BYTE, null);
 
       crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texPosition);
       // In view space 16F would be precise enough... but we want to use world space for calculations
-      crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA32F, canvasWidth, canvasHeight, 0, WebGL2RenderingContext.RGBA, WebGL2RenderingContext.FLOAT, null);
+      crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA32F, width, height, 0, WebGL2RenderingContext.RGBA, WebGL2RenderingContext.FLOAT, null);
 
       crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texNormal);
-      crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA16F, canvasWidth, canvasHeight, 0, WebGL2RenderingContext.RGBA, WebGL2RenderingContext.FLOAT, null);
+      crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA16F, width, height, 0, WebGL2RenderingContext.RGBA, WebGL2RenderingContext.FLOAT, null);
 
       crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texDepthStencil);
-      crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.DEPTH24_STENCIL8, canvasWidth, canvasHeight, 0, WebGL2RenderingContext.DEPTH_STENCIL, WebGL2RenderingContext.UNSIGNED_INT_24_8, null);
+      crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.DEPTH24_STENCIL8, width, height, 0, WebGL2RenderingContext.DEPTH_STENCIL, WebGL2RenderingContext.UNSIGNED_INT_24_8, null);
 
       crc3.bindTexture(crc3.TEXTURE_2D, null);
 
-      RenderWebGLComponentAmbientOcclusion.resize(RenderWebGL, canvasWidth, canvasHeight);
-      RenderWebGLComponentBloom.resize(RenderWebGL, canvasWidth, canvasHeight);
-      RenderWebGLComponentOutline.resize(RenderWebGL, canvasWidth, canvasHeight);
+      RenderWebGLComponentAmbientOcclusion.resize(RenderWebGL, width, height);
+      RenderWebGLComponentBloom.resize(RenderWebGL, width, height);
+      RenderWebGLComponentOutline.resize(RenderWebGL, width, height);
     }
 
     public static createTexture(_filter: number, _wrap: number): WebGLTexture {
@@ -447,7 +433,7 @@ namespace FudgeCore {
     public static useNodeUniforms(_shader: ShaderInterface, _mtxWorld: Matrix4x4, _mtxPivot: Matrix3x3, _color: Color, _id?: number): void {
       const crc3: WebGL2RenderingContext = RenderWebGL.crc3;
 
-      let uniform: WebGLUniformLocation = _shader.uniforms["u_mtxMeshToWorld"];
+      let uniform: WebGLUniformLocation = _shader.uniforms["u_mtxModel"];
       if (uniform && _mtxWorld)
         crc3.uniformMatrix4fv(uniform, false, _mtxWorld.getArray());
 
@@ -467,24 +453,24 @@ namespace FudgeCore {
     /**
      * Draw a mesh buffer using the given infos and the complete projection matrix
     */
-    public static drawNode(_node: Node, _cmpCamera: ComponentCamera): void {
+    public static drawNode(_node: Node, _cmpCamera: ComponentCamera, _materialOverride?: Material): void {
       const cmpMesh: ComponentMesh = _node.getComponent(ComponentMesh);
-      const cmpMaterial: ComponentMaterial = _node.getComponent(ComponentMaterial);
       const cmpParticleSystem: ComponentParticleSystem = _node.getComponent(ComponentParticleSystem);
-      if (cmpParticleSystem?.isActive) {
-        RenderWebGL.drawParticles(_node, cmpParticleSystem, cmpMesh, cmpMaterial);
+      const mesh: Mesh = cmpMesh.mesh;
+      const material: Material = _materialOverride ?? _node.getComponent(ComponentMaterial).material;
+      if (cmpParticleSystem?.active) {
+        RenderWebGL.drawParticles(_node, cmpParticleSystem, mesh, material);
         return;
       }
 
       const cmpText: ComponentText = _node.getComponent(ComponentText);
       const cmpFaceCamera: ComponentFaceCamera = _node.getComponent(ComponentFaceCamera);
 
-      const material: Material = cmpMaterial.material;
       material.getShader().useProgram();
       material.coat.useRenderData();
 
       const cmpSkeleton: ComponentSkeleton = cmpMesh.skeleton;
-      if (cmpSkeleton?.isActive)
+      if (cmpSkeleton?.active)
         cmpSkeleton.useRenderBuffer();
 
       let mtxWorldOverride: Matrix4x4;
@@ -497,7 +483,7 @@ namespace FudgeCore {
 
       _node.useRenderData(mtxWorldOverride);
 
-      const renderBuffers: RenderBuffers = cmpMesh.mesh.useRenderBuffers(); // TODO: find out why this gets slower the more different meshes are drawn???
+      const renderBuffers: RenderBuffers = mesh.useRenderBuffers(); // TODO: find out why this gets slower the more different meshes are drawn???
       RenderWebGL.crc3.drawElements(WebGL2RenderingContext.TRIANGLES, renderBuffers.nIndices, WebGL2RenderingContext.UNSIGNED_SHORT, 0);
     }
 
@@ -530,7 +516,7 @@ namespace FudgeCore {
         coat.useRenderData();
 
         let mtxMeshToWorld: Matrix4x4 = RenderWebGL.faceCamera(node, cmpMesh.mtxWorld, _cmpCamera.mtxWorld);
-        RenderWebGL.useNodeUniforms(shader, mtxMeshToWorld, cmpMaterial.mtxPivot, cmpMaterial.clrPrimary, picks.length);
+        RenderWebGL.useNodeUniforms(shader, mtxMeshToWorld, cmpMaterial.mtxPivot, cmpMaterial.color, picks.length);
 
         const renderBuffers: RenderBuffers = cmpMesh.mesh.useRenderBuffers();
         RenderWebGL.crc3.drawElements(WebGL2RenderingContext.TRIANGLES, renderBuffers.nIndices, WebGL2RenderingContext.UNSIGNED_SHORT, 0);
@@ -557,11 +543,14 @@ namespace FudgeCore {
       RenderWebGLComponentFog.useRenderbuffer(cmpFog);
       RenderWebGLComponentCamera.useRenderbuffer(_cmpCamera);
 
+      crc3.activeTexture(TEXTURE_LOCATION.SHADOW_MAP.UNIT);
+      crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D_ARRAY, RenderWebGLComponentLight.texShadowMap);
+
       // opaque pass 
       // TODO: think about disabling blending for all opaque objects, this might improve performance 
       // as otherwise the 3 color attachments (color, position and normals) all need to be blended
       crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGL.fboScene);
-      crc3.drawBuffers(cmpAmbientOcclusion?.isActive ? RenderWebGL.attachmentsColorPositionNormal : RenderWebGL.attachmentsColor);
+      crc3.drawBuffers(cmpAmbientOcclusion?.active ? RenderWebGL.attachmentsColorPositionNormal : RenderWebGL.attachmentsColor);
 
       crc3.disable(WebGL2RenderingContext.BLEND);
       for (let node of _nodesOpaque)
@@ -569,7 +558,7 @@ namespace FudgeCore {
       crc3.enable(WebGL2RenderingContext.BLEND);
 
       // ambient occlusion pass
-      if (cmpAmbientOcclusion?.isActive)
+      if (cmpAmbientOcclusion?.active)
         RenderWebGLComponentAmbientOcclusion.draw(_cmpCamera, cmpAmbientOcclusion);
 
       // transparent pass TODO: think about disabling depth write for all transparent objects -> this might make depth mask option in component particle system obsolete
@@ -582,25 +571,29 @@ namespace FudgeCore {
       // crc3.depthMask(true);
 
       // bloom pass
-      if (cmpBloom?.isActive)
+      if (cmpBloom?.active)
         RenderWebGLComponentBloom.draw(cmpBloom);
 
-      if (cmpOutline?.isActive && cmpOutline.selection)
+      if (cmpOutline?.active && cmpOutline.selection)
         RenderWebGLComponentOutline.draw(cmpOutline.selection, _cmpCamera, cmpOutline);
 
       // copy framebuffer to canvas
       crc3.bindFramebuffer(WebGL2RenderingContext.READ_FRAMEBUFFER, RenderWebGL.fboScene);
       crc3.bindFramebuffer(WebGL2RenderingContext.DRAW_FRAMEBUFFER, RenderWebGL.fboOut);
-      crc3.blitFramebuffer(0, 0, RenderWebGL.rectCanvas.width, RenderWebGL.rectCanvas.height, 0, 0, RenderWebGL.rectCanvas.width, RenderWebGL.rectCanvas.height, WebGL2RenderingContext.COLOR_BUFFER_BIT | WebGL2RenderingContext.DEPTH_BUFFER_BIT, WebGL2RenderingContext.NEAREST);
+      const rectViewport: Rectangle = RenderWebGL.rectViewport;
+      const x0: number = rectViewport.x;;
+      const y0: number = rectViewport.y;
+      const x1: number = rectViewport.x + rectViewport.width;
+      const y1: number = rectViewport.y + rectViewport.height;
+      crc3.blitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, WebGL2RenderingContext.COLOR_BUFFER_BIT | WebGL2RenderingContext.DEPTH_BUFFER_BIT, WebGL2RenderingContext.NEAREST);
     }
 
-    private static drawParticles(_node: Node, _cmpParticleSystem: ComponentParticleSystem, _cmpMesh: ComponentMesh, _cmpMaterial: ComponentMaterial): void {
+    private static drawParticles(_node: Node, _cmpParticleSystem: ComponentParticleSystem, _mesh: Mesh, _material: Material): void {
       const crc3: WebGL2RenderingContext = RenderWebGL.getRenderingContext();
 
-      const renderBuffers: RenderBuffers = _cmpMesh.mesh.useRenderBuffers();
-      const material: Material = _cmpMaterial.material;
-      material.coat.useRenderData();
-      _cmpParticleSystem.particleSystem.getShaderFrom(material.getShader()).useProgram();
+      const renderBuffers: RenderBuffers = _mesh.useRenderBuffers();
+      _material.coat.useRenderData();
+      _cmpParticleSystem.particleSystem.getShaderFrom(_material.getShader()).useProgram();
       _cmpParticleSystem.useRenderData();
       _node.useRenderData();
 

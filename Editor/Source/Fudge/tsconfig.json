@@ -16,14 +16,26 @@
     //"outDir": "../../Build",                /* Redirect output structure to the directory. */
     // "sourceRoot": "./",
     //"rootDir": ".",                         /* Specify the root directory of input files. Use to control the output directory structure with --outDir. */
-    "inlineSourceMap": true,               /* Emit a single file with source maps instead of having a separate file. */
-    "inlineSources": true,                 /* Emit the source alongside the sourcemaps within a single file; requires '--inlineSourceMap' or '--sourceMap' to be set. */
+    "strict": false,                          /* Enable all strict type-checking options. */
+    // "noImplicitAny": true,                    /* Raise error on expressions and declarations with an implied 'any' type. */
+    "strictFunctionTypes": true,              /* Enable strict checking of function types. */
+    "noImplicitThis": true,                   /* Raise error on 'this' expressions with an implied 'any' type. */
+    "alwaysStrict": true,                     /* Parse in strict mode and emit "use strict" for each source file. */
+
+    "noUnusedLocals": true, /*                Report errors on unused locals. */
+    "noUnusedParameters": true, /*            Report errors on unused parameters. */
+    "noImplicitReturns": true, /*             Report error when not all code paths in function return a value. */
+    "inlineSourceMap": true, /* Emit a single file with source maps instead of having a separate file. */
+    "inlineSources": true, /* Emit the source alongside the sourcemaps within a single file; requires '--inlineSourceMap' or '--sourceMap' to be set. */
+    "useDefineForClassFields": false,
+    "skipLibCheck": true,
     "composite": true, /* Enable project compilation */
     "ignoreDeprecations": "6.0",
     "types": [
       "electron",
+      "webxr",
       "node",
-      "../../GoldenLayout/golden-layout" 
+      "../../GoldenLayout/golden-layout"
     ],
   },
   "references": [

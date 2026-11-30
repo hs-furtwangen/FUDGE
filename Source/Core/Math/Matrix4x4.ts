@@ -10,6 +10,8 @@ namespace FudgeCore {
    * ```
    * @authors Jascha Karagöl, HFU, 2019 | Jirka Dell'Oro-Friedl, HFU, 2019 | Jonas Plotzky, HFU, 2023-2025
    */
+  @creatable()
+  @editable()
   export class Matrix4x4 extends Mutable implements Serializable, Recycable, ArrayConvertible {
     /** @internal Indicates whether this matrix was modified since the last call to {@link Render.prepare}. */
     public modified: boolean;
@@ -438,14 +440,19 @@ namespace FudgeCore {
         0, 0, _near * _far * rangeInv * 2, 0
       );
 
-      if (_direction == FIELD_OF_VIEW.DIAGONAL) {
-        _aspect = Math.sqrt(_aspect);
-        _mtxOut.data[0] = f / _aspect;
-        _mtxOut.data[5] = f * _aspect;
-      } else if (_direction == FIELD_OF_VIEW.VERTICAL)
-        _mtxOut.data[0] = f / _aspect;
-      else //FOV_DIRECTION.HORIZONTAL
-        _mtxOut.data[5] = f * _aspect;
+      switch (_direction) {
+        case FIELD_OF_VIEW.DIAGONAL:
+          _aspect = Math.sqrt(_aspect);
+          _mtxOut.data[0] = f / _aspect;
+          _mtxOut.data[5] = f * _aspect;
+          break;
+        case FIELD_OF_VIEW.VERTICAL:
+          _mtxOut.data[0] = f / _aspect;
+          break;
+        case FIELD_OF_VIEW.HORIZONTAL:
+          _mtxOut.data[5] = f * _aspect;
+          break;
+      }
 
       // HACK: matrix should look in positive z-direction, preferably the matrix should be calculated like that right away
       _mtxOut.rotateY(180);
@@ -463,19 +470,76 @@ namespace FudgeCore {
      * @param _far The positionvalue of the projectionspace's far border
      * @param _mtxOut Optional matrix to store the result in.
      */
-    public static PROJECTION_ORTHOGRAPHIC(_left: number, _right: number, _bottom: number, _top: number, _near: number = -400, _far: number = 400, _mtxOut: Matrix4x4 = Recycler.reuse(Matrix4x4)): Matrix4x4 {
+    public static PROJECTION_ORTHOGRAPHIC(_left: number, _right: number, _bottom: number, _top: number, _near: number, _far: number, _mtxOut: Matrix4x4 = Recycler.reuse(Matrix4x4)): Matrix4x4 {
       _mtxOut.set(
         2 / (_right - _left), 0, 0, 0,
-        0, -2 / (_top - _bottom), 0, 0,
-        0, 0, 2 / (_far - _near), 0,
-        (_left + _right) / (_left - _right),
-        (_bottom + _top) / (_bottom - _top),
-        (_near + _far) / (_near - _far),
-        1
+        0, 2 / (_top - _bottom), 0, 0,
+        0, 0, -2 / (_far - _near), 0,
+        -(_right + _left) / (_right - _left), -(_top + _bottom) / (_top - _bottom), -(_far + _near) / (_far - _near), 1
       );
+
+      _mtxOut.rotateY(180);
+
       return _mtxOut;
     }
 
+    /**
+     * Computes and returns the eight corners of the view frustum in local space.
+     * @param _mtxInverseProjection The inverse projection matrix of the camera.
+     * @param _mtxTransform Optional transformation matrix to apply to the corners. Useful to get the corners in world space, for example.
+     * @param _out Optional array to store the resulting corners in.
+     */
+    public static FRUSTUM_CORNERS(_mtxInverseProjection: Matrix4x4, _mtxTransform?: Matrix4x4, _out: Vector3[] = [Vector3.ZERO(), Vector3.ZERO(), Vector3.ZERO(), Vector3.ZERO(), Vector3.ZERO(), Vector3.ZERO(), Vector3.ZERO(), Vector3.ZERO()]): Vector3[] {
+      const m: ArrayLike<number> = _mtxInverseProjection.getArray();
+
+      const zNear: number = -1; // needs to be adjusted in webgpu
+      const zFar: number = 1;
+
+      _out[0].set(-1, 1, zNear);
+      _out[1].set(1, 1, zNear);
+      _out[2].set(1, -1, zNear);
+      _out[3].set(-1, -1, zNear);
+      _out[4].set(-1, 1, zFar);
+      _out[5].set(1, 1, zFar);
+      _out[6].set(1, -1, zFar);
+      _out[7].set(-1, -1, zFar);
+
+      for (let i: number = 0; i < _out.length; i++) {
+        const corner: Vector3 = _out[i];
+        const w: number = m[3] * corner.x + m[7] * corner.y + m[11] * corner.z + m[15];
+
+        corner.transform(_mtxInverseProjection, true).scale(1 / w);
+
+        if (_mtxTransform)
+          corner.transform(_mtxTransform);
+      }
+
+      return _out;
+    }
+
+    // TODO: from godot test this
+    public static Z_NEAR(_mtxProjection: Matrix4x4): number {
+      const m: ArrayLike<number> = _mtxProjection.getArray();
+      return (m[14] + m[15]) / (m[10] + m[11]);
+    }
+
+    // TODO: from godot test this
+    public static Z_FAR(_mtxProjection: Matrix4x4): number {
+      const m: ArrayLike<number> = _mtxProjection.getArray();
+      return (m[15] - m[11]) / (m[14] - m[10]);
+    }
+
+    /**
+     * Returns the number of pixels that correspond to one unit in world space at a given depth.
+     * @param _mtxProjection The projection matrix to calculate the pixels per unit from.
+     * @param _width The width of the viewport in pixels.
+     * @param _depth The depth in viewspace. Defaults to the near clipspace border.
+     */
+    public static PIXELS_PER_UNIT(_mtxProjection: Matrix4x4, _width: number, _depth: number = -Matrix4x4.Z_NEAR(_mtxProjection)): number {
+      const m: ArrayLike<number> = _mtxProjection.getArray();
+      const width: number = 2 * (_depth * m[11] + m[15]) / -m[0];
+      return _width / width;
+    }
     //#endregion
 
     //#region Accessors
@@ -488,6 +552,7 @@ namespace FudgeCore {
      * **Caution!** Use immediately and readonly, since the vector is going to be reused internally. Create a clone to keep longer and manipulate. 
      * - set: effect the matrix ignoring its rotation and scaling
      */
+    @edit(Vector3)
     public get translation(): Vector3 {
       if (this.#translationDirty) {
         this.#translation.set(this.data[12], this.data[13], this.data[14]);
@@ -504,6 +569,7 @@ namespace FudgeCore {
      * **Caution!** Use immediately and readonly, since the vector is going to be reused internally. Create a clone to keep longer and manipulate. 
      * - set: effect the matrix
      */
+    @edit(Vector3)
     public get rotation(): Vector3 {
       if (this.#rotationDirty) {
         let scaling: Vector3 = this.scaling;
@@ -557,6 +623,7 @@ namespace FudgeCore {
      * **Caution!** Use immediately and readonly, since the vector is going to be reused internally. Create a clone to keep longer and manipulate. 
      * - set: effect the matrix
      */
+    @edit(Vector3)
     public get scaling(): Vector3 {
       if (this.#scalingDirty) {
         this.#scaling.set(
@@ -739,6 +806,16 @@ namespace FudgeCore {
     public reset(): Matrix4x4 {
       this.recycle();
       return this;
+    }
+
+    public equals(_compare: Matrix4x4, _tolerance: number = Number.EPSILON): boolean {
+      const m: Float32Array = this.data;
+      const c: Float32Array = _compare.data;
+      for (let i: number = 0; i < m.length; i++) 
+        if (Math.abs(m[i] - c[i]) > _tolerance) 
+          return false;
+
+      return true;
     }
 
     /**
@@ -1369,11 +1446,12 @@ namespace FudgeCore {
       };
       return serialization;
     }
-    public async deserialize(_serialization: Serialization): Promise<Serializable> {
+
+    public deserialize(_serialization: Serialization): Matrix4x4 {
       let mutator: Mutator = {
-        translation: await this.translation.deserialize(_serialization.translation),
-        rotation: await this.rotation.deserialize(_serialization.rotation),
-        scaling: await this.scaling.deserialize(_serialization.scaling)
+        translation: this.translation.deserialize(_serialization.translation),
+        rotation: this.rotation.deserialize(_serialization.rotation),
+        scaling: this.scaling.deserialize(_serialization.scaling)
       };
       this.mutate(mutator);
       return this;
@@ -1398,15 +1476,6 @@ namespace FudgeCore {
       this.compose(_mutator.translation, _mutator.rotation ?? _mutator.quaternion, _mutator.scaling);
     }
 
-    public getMutatorAttributeTypes(_mutator: Mutator): MutatorAttributeTypes {
-      let types: MutatorAttributeTypes = {};
-      if (_mutator.translation) types.translation = "Vector3";
-      if (_mutator.rotation) types.rotation = "Vector3";
-      if (_mutator.scaling) types.scaling = "Vector3";
-      return types;
-    }
-    protected reduceMutator(_mutator: Mutator): void {/** */ }
-
     private resetCache(): void {
       this.#translationDirty = true;
       this.#rotationDirty = true;
@@ -1415,7 +1484,6 @@ namespace FudgeCore {
       this.modified = true;
       this.mutator = null;
     }
-    //#endregion
     //#endregion
   }
 }

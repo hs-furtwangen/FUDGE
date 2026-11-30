@@ -58,9 +58,6 @@ namespace Fudge {
     if (!project)
       return false;
 
-    if (!await project.openDialog())
-      return false;
-
     unwatchFolder();
 
     let base: URL = project.base;
@@ -80,8 +77,11 @@ namespace Fudge {
     jsonFileName = new URL(project.fileInternalFolder, base);
     fs.writeFileSync(jsonFileName, project.getResourceFolderJSON());
 
-    jsonFileName = new URL(project.fileSettings, base);
-    fs.writeFileSync(jsonFileName, project.getSettingsJSON());
+    jsonFileName = new URL(project.fileEditorSettings, base);
+    fs.writeFileSync(jsonFileName, project.getEditorSettingsJSON());
+
+    jsonFileName = new URL(project.fileProjectSettings, base);
+    fs.writeFileSync(jsonFileName, project.getProjectSettingsJSON());
 
     watchFolder();
     return true;

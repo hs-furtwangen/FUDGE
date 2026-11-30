@@ -82,7 +82,7 @@ namespace Fudge {
       item = new remote.MenuItem({
         label: "Transform", submenu: [
           { label: "None", id: TRANSFORM.NONE, type: "radio", click: _callback, accelerator: "Q" },
-          { label: "Translate", id: TRANSFORM.TRANSLATE, type: "radio", click: _callback, accelerator: "W" },
+          { label: "Translate", id: TRANSFORM.TRANSLATE, type: "radio", click: _callback, accelerator: "W", checked: true },
           { label: "Rotate", id: TRANSFORM.ROTATE, type: "radio", click: _callback, accelerator: "E" },
           { label: "Scale", id: TRANSFORM.SCALE, type: "radio", click: _callback, accelerator: "R" },
           { type: "separator" },
@@ -225,7 +225,7 @@ namespace Fudge {
       this.viewport.physicsDebugMode = ƒ.PHYSICS_DEBUGMODE.JOINTS_AND_COLLIDER;
       this.viewport.addEventListener(ƒ.EVENT.RENDER_PREPARE_START, this.hndPrepare);
 
-      this.cmpOutline = new ƒ.ComponentOutline([], ƒ.Color.CSS("DeepPink"), ƒ.Color.CSS("DeepPink", 0.3));
+      this.cmpOutline = new ƒ.ComponentOutline([], ƒ.Color.CSS("Gold"), ƒ.Color.CSS("Gold", 0.3));
       this.cmpOutline.selection = this.#selection;
       cmpCamera.node.addComponent(this.cmpOutline);
 
@@ -271,13 +271,9 @@ namespace Fudge {
     private setCameraOrthographic(_on: boolean = false): void {
       this.viewport.camera = this.cmrOrbit.cmpCamera;
       if (_on) {
-        this.cmrOrbit.cmpCamera.projectCentral(2, 1, ƒ.FIELD_OF_VIEW.DIAGONAL, 10, 20000);
-        this.cmrOrbit.maxDistance = 10000;
-        this.cmrOrbit.distance *= 50;
+        this.cmrOrbit.cmpCamera.projectOrthographic(10);
       } else {
-        this.cmrOrbit.cmpCamera.projectCentral(1, 45, ƒ.FIELD_OF_VIEW.DIAGONAL, 0.01, 1000);
-        this.cmrOrbit.maxDistance = 1000;
-        this.cmrOrbit.distance /= 50;
+        this.cmrOrbit.cmpCamera.projectCentral();
       }
       this.contextMenu.getMenuItemById(String(CONTEXTMENU.ORTHGRAPHIC_CAMERA)).checked = _on;
       ƒ.Render.prepare(this.cmrOrbit);
@@ -290,7 +286,8 @@ namespace Fudge {
         ƒ.Render.lights.forEach((_array: ƒ.RecycableArray<ƒ.ComponentLight>) => lightsPresent ||= _array.length > 0);
         this.setTitle(`${lightsPresent ? "RENDER" : "Render"} | ${this.graph.name}`);
         if (!lightsPresent)
-          ƒ.Render.addLights(this.nodeLight.getComponents(ƒ.ComponentLight));
+          for (let cmpLight of this.nodeLight.getComponents(ƒ.ComponentLight))
+            ƒ.Render.addLight(cmpLight);
         this.graph.removeEventListener(ƒ.EVENT.RENDER_PREPARE_END, switchLight);
       };
       this.graph.addEventListener(ƒ.EVENT.RENDER_PREPARE_END, switchLight);
@@ -325,8 +322,10 @@ namespace Fudge {
             this.viewport.camera = this.cmrOrbit.cmpCamera;
           break;
         case EVENT_EDITOR.MODIFY:
-          if (!this.node.getParent() && !(this.node instanceof ƒ.Graph))
-            this.node = null;
+          if (this.node?.getParent() || this.node instanceof ƒ.Graph)
+            break;
+
+          this.node = null; // deselect disconnected nodes
           break;
       }
 
@@ -354,6 +353,9 @@ namespace Fudge {
           break;
         case ƒ.KEYBOARD_CODE.G:
           this.contextMenu.getMenuItemById(this.transformator.space == TRANSFORM.LOCAL ? TRANSFORM.WORLD : TRANSFORM.LOCAL).click();
+          break;
+        case ƒ.KEYBOARD_CODE.F:
+          this.dispatch(EVENT_EDITOR.FOCUS, { bubbles: false, detail: { node: this.node } });
           break;
         // case ƒ.KEYBOARD_CODE.Y:
         //   if (_event.ctrlKey) {

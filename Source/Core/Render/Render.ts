@@ -1,5 +1,13 @@
 namespace FudgeCore {
-  export type MapLightTypeToLightList = Map<LIGHT_TYPE, RecycableArray<ComponentLight>>;
+  export type MapLightTypeToLightList = Map<TypeOfLight, RecycableArray<ComponentLight>>;
+
+  const SORT_KEY: unique symbol = Symbol("sortKey");
+  const Z_CAMERA: unique symbol = Symbol("zCamera");
+
+  type NodeSortable = Node & {
+    [SORT_KEY]: number;
+    [Z_CAMERA]: number;
+  };
 
   export interface RenderPrepareOptions {
     ignorePhysics?: boolean;
@@ -14,9 +22,13 @@ namespace FudgeCore {
     public static readonly nodesPhysics: RecycableArray<Node> = new RecycableArray();
     public static readonly componentsPick: RecycableArray<ComponentPick> = new RecycableArray();
     public static readonly lights: MapLightTypeToLightList = new Map();
-    private static readonly nodesSimple: RecycableArray<Node> = new RecycableArray();
+
+    private static readonly nodesOpaque: RecycableArray<Node> = new RecycableArray();
     private static readonly nodesAlpha: RecycableArray<Node> = new RecycableArray();
+    private static readonly nodesShadow: RecycableArray<Node> = new RecycableArray();
+
     private static readonly componentsSkeleton: RecycableArray<ComponentSkeleton> = new RecycableArray();
+
     private static timestampUpdate: number;
 
     // cache events to avoid frequent recycling
@@ -35,10 +47,13 @@ namespace FudgeCore {
      * render passes.
      * @param _recalculate - set true to force recalculation of all world transforms in the given branch, even if their local transforms haven't changed
      */
+    // TODO: rename to process?
     public static prepare(_branch: Node, _options: RenderPrepareOptions = Render.#defaultOptions, _recalculate: boolean = false): void {
       Render.timestampUpdate = performance.now();
-      Render.nodesSimple.reset();
+      Render.nodesOpaque.reset();
       Render.nodesAlpha.reset();
+      Render.nodesShadow.reset();
+
       Render.nodesPhysics.reset();
       Render.componentsPick.reset();
       Render.componentsSkeleton.reset();
@@ -57,37 +72,36 @@ namespace FudgeCore {
         cmpSkeleton.updateRenderBuffer();
       Node.updateRenderbuffer();
       Coat.updateRenderbuffer();
-      ComponentLight.updateRenderbuffer(Render.lights);
+
+      (<RecycableArray<NodeSortable>>Render.nodesOpaque).sort(Render.compareOpaqueNodes);
+      (<RecycableArray<NodeSortable>>Render.nodesShadow).sort(Render.compareOpaqueNodes);
+
+      ComponentLight.processLights(Render.lights);
+      ComponentLight.processShadowsSpot(Render.nodesShadow);
+      ComponentLight.processShadowsPoint(Render.nodesShadow);
     }
 
-    public static addLights(_cmpLights: readonly ComponentLight[]): void {
-      for (let cmpLight of _cmpLights) {
-        if (!cmpLight.isActive)
-          continue;
-
-        let type: LIGHT_TYPE = cmpLight.lightType;
-        let lightsOfType: RecycableArray<ComponentLight> = Render.lights.get(type);
-        if (!lightsOfType) {
-          lightsOfType = new RecycableArray<ComponentLight>();
-          Render.lights.set(type, lightsOfType);
-        }
-        lightsOfType.push(cmpLight);
+    public static addLight(_cmpLight: ComponentLight): void {
+      let type: TypeOfLight = _cmpLight.light.getType();
+      let lightsOfType: RecycableArray<ComponentLight> = Render.lights.get(type);
+      if (!lightsOfType) {
+        lightsOfType = new RecycableArray<ComponentLight>();
+        Render.lights.set(type, lightsOfType);
       }
+      lightsOfType.push(_cmpLight);
     }
 
     /**
      * Draws the scene from the point of view of the given camera
      */
     public static draw(_cmpCamera: ComponentCamera): void {
-      let nodesAlpha: Node[];
-      if (Render.nodesAlpha.length > 0) { // TODO: avoid object and function creation in loop
-        for (let node of Render.nodesAlpha)
-          Reflect.set(node, "zCamera", _cmpCamera.pointWorldToClip(node.getComponent(ComponentMesh).mtxWorld.translation).z);
+      for (let node of Render.nodesAlpha)
+        (<NodeSortable>node)[Z_CAMERA] = _cmpCamera.pointWorldToClip(node.getComponent(ComponentMesh).mtxWorld.translation).z;
 
-        nodesAlpha = Render.nodesAlpha.getSorted((_a: Node, _b: Node) => Reflect.get(_b, "zCamera") - Reflect.get(_a, "zCamera"));
-      }
+      (<RecycableArray<NodeSortable>>Render.nodesAlpha).sort(Render.compareAlphaNodes);
 
-      Render.drawNodes(Render.nodesSimple, nodesAlpha ?? Render.nodesAlpha, _cmpCamera);
+      ComponentLight.processShadowsDirectional(Render.nodesShadow, _cmpCamera);
+      Render.drawNodes(Render.nodesOpaque, Render.nodesAlpha, _cmpCamera);
     }
 
     private static prepareBranch(_branch: Node, _options: RenderPrepareOptions, _parent: Node, _recalculate: boolean): void {
@@ -109,7 +123,7 @@ namespace FudgeCore {
       }
 
       const cmpTransform: ComponentTransform = _branch.getComponent(ComponentTransform);
-      if (cmpTransform?.isActive) {
+      if (cmpTransform?.active) {
         const mtxLocal: Matrix4x4 = cmpTransform.mtxLocal;
         if ((_recalculate ||= mtxLocal.modified)) {
           Matrix4x4.PRODUCT(mtxWorldParent, mtxLocal, mtxWorldBranch);
@@ -119,23 +133,36 @@ namespace FudgeCore {
         mtxWorldBranch.copy(mtxWorldParent); // overwrite readonly mtxWorld of the current node
 
       const cmpRigidbody: ComponentRigidbody = _branch.getComponent(ComponentRigidbody);
-      if (cmpRigidbody?.isActive) { //TODO: support de-/activation throughout
+      if (cmpRigidbody?.active) { //TODO: support de-/activation throughout
         Render.nodesPhysics.push(_branch); // add this node to physics list
         if (!_options?.ignorePhysics)
           this.transformByPhysics(_branch, cmpRigidbody);
       }
 
       const cmpPick: ComponentPick = _branch.getComponent(ComponentPick);
-      if (cmpPick?.isActive) {
+      if (cmpPick?.active) {
         Render.componentsPick.push(cmpPick); // add this component to pick list
       }
 
       const cmpLights: readonly ComponentLight[] = _branch.getComponents(ComponentLight);
-      Render.addLights(cmpLights);
+      for (let iLight: number = 0; iLight < cmpLights.length; iLight++) {
+        const cmpLight: ComponentLight = cmpLights[iLight];
+        if (!cmpLight.active || !cmpLight.light)
+          continue;
+
+        if ((cmpLight.mtxPivot.modified || _recalculate)) {
+          Matrix4x4.PRODUCT(mtxWorldBranch, cmpLight.mtxPivot, cmpLight.mtxWorld);
+          cmpLight.mtxPivot.modified = false;
+        }
+
+        Render.addLight(cmpLight);
+      }
 
       const cmpMesh: ComponentMesh = _branch.getComponent(ComponentMesh);
       const cmpMaterial: ComponentMaterial = _branch.getComponent(ComponentMaterial);
-      if (cmpMesh?.isActive && cmpMaterial?.isActive) {
+
+      if (cmpMesh?.active && cmpMesh.mesh && cmpMaterial?.active && cmpMaterial.material) {
+
         if (cmpMesh.mtxPivot.modified || _recalculate) {
           Matrix4x4.PRODUCT(mtxWorldBranch, cmpMesh.mtxPivot, cmpMesh.mtxWorld);
           cmpMesh.mtxPivot.modified = false;
@@ -145,13 +172,25 @@ namespace FudgeCore {
         const cmpParticleSystem: ComponentParticleSystem = _branch.getComponent(ComponentParticleSystem);
         _branch.updateRenderData(cmpMesh, cmpMaterial, cmpFaceCamera, cmpParticleSystem);
 
-        _branch.radius = cmpMesh.radius;
-        if (cmpMaterial.sortForAlpha || _branch.getComponent(ComponentText)) // always sort text for alpha
-          Render.nodesAlpha.push(_branch); // add this node to render list
-        else
-          Render.nodesSimple.push(_branch); // add this node to render list
-
         const material: Material = cmpMaterial.material;
+        const isParticleSystem: boolean = cmpParticleSystem?.active && cmpParticleSystem.particleSystem != null;
+        const shader: ShaderInterface = isParticleSystem
+          ? cmpParticleSystem.particleSystem.getShaderFrom(material.getShader())
+          : material.getShader();
+
+        (<NodeSortable>_branch)[SORT_KEY] = Render.getSortKey(shader, material); // cache sort key directly on the node for faster access during sorting
+
+        _branch.radius = cmpMesh.radius;
+
+        if (!cmpParticleSystem || isParticleSystem)
+          if (cmpMaterial.sortForAlpha) {
+            Render.nodesAlpha.push(_branch); // add this node to render list
+          } else {
+            Render.nodesOpaque.push(_branch); // add this node to render list
+            if (cmpMesh.castShadows)
+              Render.nodesShadow.push(_branch);
+          }
+
         if (material?.timestampUpdate < Render.timestampUpdate) {
           material.timestampUpdate = Render.timestampUpdate;
           material.coat.updateRenderData();
@@ -159,14 +198,14 @@ namespace FudgeCore {
       }
 
       const cmpCamera: ComponentCamera = _branch.getComponent(ComponentCamera) ?? _branch.getComponent(ComponentVRDevice); // checking for both of these is rather slow, maybe only update used cameras after all?
-      if (cmpCamera && cmpCamera.isActive && (cmpCamera.mtxPivot.modified || _recalculate)) {
+      if (cmpCamera && cmpCamera.active && (cmpCamera.mtxPivot.modified || _recalculate)) {
         Matrix4x4.PRODUCT(mtxWorldBranch, cmpCamera.mtxPivot, cmpCamera.mtxWorld);
         cmpCamera.mtxPivot.modified = false;
       }
 
       const cmpSkeletons: readonly ComponentSkeleton[] = _branch.getComponents(ComponentSkeleton);
       for (let cmpSkeleton of cmpSkeletons)
-        if (cmpSkeleton?.isActive)
+        if (cmpSkeleton?.active)
           Render.componentsSkeleton.push(cmpSkeleton);
 
       for (let child of _branch.getChildren()) {
@@ -213,5 +252,34 @@ namespace FudgeCore {
       Recycler.store(mtxWorld);
       Recycler.store(mtxLocal);
     }
+
+    // use direct symbol access, much faster than Reflect.set/get or weakmap lookups during sorting
+    private static compareOpaqueNodes(_a: NodeSortable, _b: NodeSortable): number {
+      return _a[SORT_KEY] - _b[SORT_KEY];
+    }
+
+    private static compareAlphaNodes(_a: NodeSortable, _b: NodeSortable): number {
+      const zDifference: number = _b[Z_CAMERA] - _a[Z_CAMERA];
+      if (zDifference != 0)
+        return zDifference;
+
+      return _a[SORT_KEY] - _b[SORT_KEY];
+    }
+
+    private static getSortKey(_shader: ShaderInterface, _material: Material): number {
+      const shaderID: number = (<WithEntityID<ShaderInterface>>_shader)[ENTITY_ID] ??= nextShaderId++;
+      return shaderID;
+
+      // const materialID: number =  (<WithEntityID<Material>>_material)[ENTITY_ID] ??= nextMaterialId++;
+      // return (shaderID << 16) | materialID;
+    }
   }
+
+  const ENTITY_ID: unique symbol = Symbol("ENTITY_ID");
+
+  type WithEntityID<T> = T & { [ENTITY_ID]: number };
+
+  let nextShaderId: number = 0;
+  // let nextMaterialId: number = 0;
+
 }

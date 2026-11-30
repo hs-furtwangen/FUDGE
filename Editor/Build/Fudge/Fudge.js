@@ -13,12 +13,21 @@ var Fudge;
             const menu = new Fudge.remote.Menu();
             for (let iSubclass in _class.subclasses) {
                 let subclass = _class.subclasses[iSubclass];
-                let item = new Fudge.remote.MenuItem({ label: subclass.name, id: String(_id), click: _callback });
-                //@ts-ignore
-                item.overrideProperty("iSubclass", iSubclass);
+                let item = new Fudge.remote.MenuItem({
+                    label: subclass.name,
+                    id: String(_id),
+                    click: _callback,
+                    // @ts-ignore
+                    iSubclass: parseInt(iSubclass)
+                });
+                // //@ts-ignore
+                // item.overrideProperty("iSubclass", iSubclass);
                 menu.append(item);
             }
             return menu;
+        }
+        static getSubclassIndex(_item) {
+            return Reflect.get(_item, "iSubclass");
         }
     }
     Fudge.ContextMenu = ContextMenu;
@@ -98,6 +107,7 @@ var Fudge;
         VIEW["PROPERTIES"] = "ViewProperties";
         VIEW["PREVIEW"] = "ViewPreview";
         VIEW["SCRIPT"] = "ViewScript";
+        VIEW["PROJECT_SETTINGS"] = "ViewProjectSettings";
         VIEW["PARTICLE_SYSTEM"] = "ViewParticleSystem";
         // SKETCH = ViewSketch,
         // MESH = ViewMesh,
@@ -133,10 +143,6 @@ var Fudge;
     const fs = require("fs");
     const p = require("path");
     class DirectoryEntry {
-        path;
-        pathRelative;
-        dirent;
-        stats;
         constructor(_path, _pathRelative, _dirent, _stats) {
             this.path = p.normalize(_path);
             this.pathRelative = p.normalize(_pathRelative);
@@ -290,8 +296,6 @@ var Fudge;
     async function saveProject(_new = false) {
         if (!Fudge.project)
             return false;
-        if (!await Fudge.project.openDialog())
-            return false;
         unwatchFolder();
         let base = Fudge.project.base;
         if (_new) {
@@ -305,8 +309,10 @@ var Fudge;
         fs.writeFileSync(jsonFileName, Fudge.project.getProjectJSON());
         jsonFileName = new URL(Fudge.project.fileInternalFolder, base);
         fs.writeFileSync(jsonFileName, Fudge.project.getResourceFolderJSON());
-        jsonFileName = new URL(Fudge.project.fileSettings, base);
-        fs.writeFileSync(jsonFileName, Fudge.project.getSettingsJSON());
+        jsonFileName = new URL(Fudge.project.fileEditorSettings, base);
+        fs.writeFileSync(jsonFileName, Fudge.project.getEditorSettingsJSON());
+        jsonFileName = new URL(Fudge.project.fileProjectSettings, base);
+        fs.writeFileSync(jsonFileName, Fudge.project.getProjectSettingsJSON());
         watchFolder();
         return true;
     }
@@ -373,12 +379,13 @@ var Fudge;
 var Fudge;
 (function (Fudge) {
     var ƒ = FudgeCore;
+    var ƒui = FudgeUserInterface;
     let HISTORY;
     (function (HISTORY) {
         HISTORY[HISTORY["MUTATE"] = 0] = "MUTATE";
         HISTORY[HISTORY["ADD"] = 1] = "ADD";
         HISTORY[HISTORY["REMOVE"] = 2] = "REMOVE";
-        HISTORY[HISTORY["LINK"] = 3] = "LINK";
+        HISTORY[HISTORY["CHANGE_PROPERTY"] = 3] = "CHANGE_PROPERTY";
     })(HISTORY = Fudge.HISTORY || (Fudge.HISTORY = {}));
     ;
     let DO;
@@ -391,7 +398,7 @@ var Fudge;
      * Static class to record the history of manipulations of various entities. Enables undo and redo.
      * A manipulation is recorded as a step with the action taken, the source, which is the entity affected,
      * and the target, which is the entity being removed or added or a {@link Mutator} describing the manipulation.
-     * @author Jirka Dell'Oro-Friedl, HFU, 2024
+     * @author Jirka Dell'Oro-Friedl, HFU, 2024 | Jonas Plotzky, HFU, 2025
      */
     class History {
         static #steps = [];
@@ -428,8 +435,8 @@ var Fudge;
                 History.processNode(DO.RE, action, source, target);
             else if (source == ƒ.Project)
                 History.processProject(DO.RE, action, source, target);
-            else
-                History.processMutation(DO.RE, step, source, target);
+            else if (typeof source === "object")
+                History.processMutable(DO.RE, step, source, target);
             History.#pointer++;
             History.print();
             History.#block = false;
@@ -451,8 +458,8 @@ var Fudge;
                     History.processNode(DO.UN, action, source, target);
                 else if (source == ƒ.Project)
                     History.processProject(DO.UN, action, source, target);
-                else
-                    History.processMutation(DO.UN, step, source, target);
+                else if (typeof source === "object")
+                    History.processMutable(DO.UN, step, source, target);
             }
             catch (_a) {
                 ƒ.Debug.error(_a);
@@ -484,22 +491,33 @@ var Fudge;
             this.print();
         }
         /**
-         * Process mutation of {@link ƒ.Mutable}s {@link ƒ.MutableArray}s by using a stored mutator.
-         * Each time, a mutation gets processed, the previous state is stored in the step in order to undo/redo
+         * Process changes to {@link ƒ.Mutable}s, either by mutation or direct property changes.
+         *
+         * **Mutation:**
+         * Process mutation of {@link ƒ.Mutable}s by using a stored {@link ƒ.Mutator}.
+         * Each time, a mutation gets processed, the previous state is stored in the step in order to undo/redo.
+         *
+         * **Property Change:**
+         * Process direct property changes on {@link ƒ.Mutable}s by using a stored {@link ƒui.PropertyChangeRecord}.
+         * Each time, a property change gets processed, the property at the given path is set to either a copy (via {@link ƒui.Controller.copyValue}) of the `from` or `to` value depending on undo or redo.
          */
-        static async processMutation(_do, _step, _source, _target) {
+        static async processMutable(_do, _step, _source, _target) {
             let current;
-            if (_step[0] == HISTORY.LINK) {
-                let key = Reflect.ownKeys(_target)[0];
-                current = { [key]: _source[key] };
-                _source[key] = _target[key];
+            switch (_step[0]) {
+                case HISTORY.MUTATE:
+                    current = ƒ.Mutable.updateMutator(_source, ƒ.Mutable.cloneMutator(_target)); // cache the current state
+                    await ƒ.Mutable.mutate(_source, _target);
+                    _step[2] = current;
+                    break;
+                case HISTORY.CHANGE_PROPERTY:
+                    const record = _target;
+                    const value = _do == DO.UN ? record.from : record.to;
+                    if (ƒ.isSerializableResource(record.to) && record.register)
+                        History.processProject(_do, HISTORY.ADD, ƒ.Project, record.to);
+                    const valueCopy = await ƒui.Controller.copyValue(value);
+                    ƒ.Mutable.setValue(_source, record.path, valueCopy);
+                    break;
             }
-            else {
-                current = JSON.parse(JSON.stringify(_target, (_key, _value) => (_value === undefined) ? null : _value)); // clone the target
-                _source.updateMutator(current); // update the clone to current state
-                await _source.mutate(_target);
-            }
-            _step[2] = current; // replace target in step with previous state
             if (_source instanceof ƒ.ComponentRigidbody) {
                 _source.isInitialized = false;
                 await _source.mutate({}); // just to dispatch mutation event again
@@ -567,12 +585,10 @@ var Fudge;
      * @authors Monika Galkewitsch, HFU, 2019 | Lukas Scheuerle, HFU, 2019 | Jirka Dell'Oro-Friedl, HFU, 2020
      */
     class Page {
-        static goldenLayoutModule = globalThis.goldenLayout; // ƒ.General is synonym for any... hack to get GoldenLayout to work
-        static modeTransform = Fudge.TRANSFORM.TRANSLATE;
-        // private static idCounter: number = 0;
-        static goldenLayout;
-        static panels = [];
-        static physics = {};
+        static { this.goldenLayoutModule = globalThis.goldenLayout; } // ƒ.General is synonym for any... hack to get GoldenLayout to work
+        static { this.modeTransform = Fudge.TRANSFORM.TRANSLATE; }
+        static { this.panels = []; }
+        static { this.physics = {}; }
         static setDefaultProject() {
             ƒ.Debug.log("Set default project in local storage", Fudge.project);
             if (Fudge.project)
@@ -662,8 +678,9 @@ var Fudge;
             document.addEventListener(Fudge.EVENT_EDITOR.UPDATE, Page.hndEvent);
             document.addEventListener(Fudge.EVENT_EDITOR.CLOSE, Page.hndEvent);
             document.addEventListener(Fudge.EVENT_EDITOR.CREATE, Page.hndEvent);
-            document.addEventListener("saveHistory" /* ƒui.EVENT.SAVE_HISTORY */, Page.hndEvent);
             document.addEventListener(Fudge.EVENT_EDITOR.DELETE, Page.hndEvent);
+            document.addEventListener("saveHistory" /* ƒui.EVENT.SAVE_HISTORY */, Page.hndEvent);
+            document.addEventListener("create" /* ƒui.EVENT.CREATE */, Page.hndEvent);
             // document.addEventListener(EVENT_EDITOR.TRANSFORM, Page.hndEvent);
             document.addEventListener("keyup", Page.hndKey);
         }
@@ -677,7 +694,7 @@ var Fudge;
                     panel.dispatch(_event.type, { detail: detail });
             }
         }
-        static hndKey = async (_event) => {
+        static { this.hndKey = async (_event) => {
             document.exitPointerLock();
             switch (_event.code) {
                 case ƒ.KEYBOARD_CODE.T:
@@ -700,32 +717,42 @@ var Fudge;
                     Page.broadcast(new Fudge.EditorEvent(Fudge.EVENT_EDITOR.UPDATE, {}));
                     break;
             }
-        };
-        static hndEvent = async (_event) => {
+        }; }
+        static { this.hndEvent = async (_event) => {
             switch (_event.type) {
                 case "saveHistory" /* ƒui.EVENT.SAVE_HISTORY */:
-                    await Fudge.History.save(Fudge.HISTORY.MUTATE, _event.detail["mutable"], _event.detail["mutator"]);
+                    const detail = _event.detail;
+                    await Fudge.History.save(detail.history, detail.mutable, detail.mutator);
                     break;
                 case Fudge.EVENT_EDITOR.CLOSE:
                     let view = _event.detail.view;
                     if (view instanceof Fudge.Panel)
                         Page.panels.splice(Page.panels.indexOf(view), 1);
                     break;
+                case "create" /* ƒui.EVENT.CREATE */:
+                    const type = _event.detail?.type;
+                    if (type && ƒ.isSerializableResource(type.prototype)) {
+                        const event = new Fudge.EditorEvent(Fudge.EVENT_EDITOR.CREATE, { detail: { sender: Page } });
+                        Page.broadcast(event);
+                    }
+                    break;
                 case Fudge.EVENT_EDITOR.DELETE:
                     if (_event.detail.sender != Fudge.History)
                         return;
+                    Page.broadcast(_event);
+                    break;
                 default:
                     Page.broadcast(_event);
                     break;
             }
-        };
+        }; }
         //#endregion
-        static hndPanelCreated = (_event) => {
+        static { this.hndPanelCreated = (_event) => {
             let target = _event.target;
             if (target instanceof Page.goldenLayoutModule.ComponentItem) {
                 Page.panels.push(target.component);
             }
-        };
+        }; }
         static async loadProject(_url) {
             await Fudge.loadProject(_url);
             Fudge.ipcRenderer.send("enableMenuItem", { item: Fudge.MENU.PROJECT_SAVE, on: true });
@@ -787,24 +814,19 @@ var Fudge;
 var Fudge;
 (function (Fudge) {
     var ƒ = FudgeCore;
-    var ƒui = FudgeUserInterface;
     ƒ.Serializer.registerNamespace(Fudge);
-    class Project extends ƒ.Mutable {
-        // public title: string = "NewProject";
-        base;
-        name;
-        fileIndex = "index.html";
-        fileInternal = "Internal.json";
-        fileInternalFolder = "InternalFolder.json";
-        fileScript = "Script/Build/Script.js";
-        fileSettings = "settings.json";
-        fileStyles = "styles.css";
-        graphAutoView = "";
-        // private includeAutoViewScript: boolean = true;
+    class Project {
         #resourceFolder;
         #document;
         constructor(_base) {
-            super();
+            this.fileIndex = "index.html";
+            this.fileInternal = "Internal.json";
+            this.fileInternalFolder = "InternalFolder.json";
+            this.fileScript = "Script/Build/Script.js";
+            this.fileEditorSettings = "EditorSettings.json";
+            this.fileProjectSettings = "ProjectSettings.json";
+            this.fileStyles = "styles.css";
+            ƒ.ProjectSettings.reset();
             this.base = _base;
             this.name = _base.toString().split("/").slice(-2, -1)[0];
             this.fileIndex = _base.toString().split("/").pop() || this.fileIndex;
@@ -813,26 +835,17 @@ var Fudge;
             //@ts-ignore
             (_event) => Fudge.Page.broadcast(new Fudge.EditorEvent(Fudge.EVENT_EDITOR.UPDATE)));
         }
+        get name() {
+            return ƒ.ProjectSettings.get("application/name");
+        }
+        set name(_value) {
+            ƒ.ProjectSettings.set("application/name", _value);
+        }
         get resourceFolder() {
             if (!this.#resourceFolder)
                 this.#resourceFolder = new Fudge.ResourceFolder("Resources");
             return this.#resourceFolder;
         }
-        async openDialog() {
-            let promise = ƒui.Dialog.prompt(Fudge.project, false, "Review project settings", "Adjust settings and press OK", "OK", "Cancel");
-            ƒui.Dialog.dom.addEventListener("change" /* ƒui.EVENT.CHANGE */, this.hndChange);
-            if (await promise) {
-                let mutator = ƒui.Controller.getMutator(this, ƒui.Dialog.dom, this.getMutator());
-                this.mutate(mutator);
-                return true;
-            }
-            else
-                return false;
-        }
-        hndChange = (_event) => {
-            let mutator = ƒui.Controller.getMutator(this, ƒui.Dialog.dom, this.getMutator());
-            ƒ.Debug.fudge(mutator, this);
-        };
         async load(_htmlContent) {
             ƒ.Physics.activeInstance = new ƒ.Physics();
             const parser = new DOMParser();
@@ -849,11 +862,20 @@ var Fudge;
                     ƒ.Debug.log("Script Namespaces", ƒ.Project.scriptNamespaces);
                 }
             }
+            ƒ.Metadata.updatePropertyDefaultValues();
             const resourceLink = head.querySelector("link[type=resources]");
             let resourceFile = resourceLink.getAttribute("src");
             Fudge.project.fileInternal = resourceFile;
             ƒ.Project.baseURL = this.base;
             let reconstruction = await ƒ.Project.loadResources(new URL(resourceFile, this.base).toString());
+            try {
+                await ƒ.Project.loadSettingsFromHTML(this.#document, this.base);
+            }
+            catch (_error) {
+                ƒ.Debug.warn(`Failed to load project settings.`, _error);
+                if (!head.querySelector("link[type=projectsettings]"))
+                    this.appendProjectSettings(this.#document);
+            }
             ƒ.Debug.groupCollapsed("Deserialized");
             ƒ.Debug.info(reconstruction);
             ƒ.Debug.groupEnd();
@@ -867,18 +889,29 @@ var Fudge;
             catch (_error) {
                 ƒ.Debug.warn(`Failed to load '${this.fileInternalFolder}'. A new resource folder was created and will be saved.`, _error);
             }
-            let settings = head.querySelector("meta[type=settings]");
-            let projectSettings = settings?.getAttribute("project");
-            projectSettings = projectSettings?.replace(/'/g, "\"");
-            await Fudge.project.mutate(JSON.parse(projectSettings || "{}"));
+            try { // TODO: backwards compatability, remove in future
+                let settings = head.querySelector("meta[type=settings]");
+                let projectSettingsString = settings?.getAttribute("project");
+                projectSettingsString = projectSettingsString?.replace(/'/g, "\"");
+                let projectSettings = ƒ.Serializer.parse(projectSettingsString || "{}");
+                const projectName = projectSettings.name;
+                if (projectName != null)
+                    this.name = projectName;
+                const graphAutoView = await ƒ.Project.getResource(projectSettings.graphAutoView);
+                if (graphAutoView != null)
+                    ƒ.Project.mainGraph = graphAutoView;
+            }
+            catch (_error) {
+                ƒ.Debug.log(`Failed to load legacy "graphAutoView".`, _error);
+            }
             let config;
             try {
-                const settingsContent = await (await fetch(new URL(this.fileSettings, this.base).toString())).text();
+                const settingsContent = await (await fetch(new URL(this.fileEditorSettings, this.base).toString())).text();
                 const panelSettings = ƒ.Serializer.parse(settingsContent);
                 config = Fudge.Page.goldenLayoutModule.LayoutConfig.fromResolved(panelSettings.layout);
             }
             catch (_error) {
-                ƒ.Debug.warn(`Failed to load '${this.fileSettings}'. A new settings file was created and will be saved.`, _error);
+                ƒ.Debug.warn(`Failed to load '${this.fileEditorSettings}'. A new settings file was created and will be saved.`, _error);
             }
             Fudge.Page.loadLayout(config);
         }
@@ -890,9 +923,13 @@ var Fudge;
         getResourceFolderJSON() {
             return ƒ.Serializer.stringify(ƒ.Serializer.serialize(this.resourceFolder));
         }
-        getSettingsJSON() {
+        getEditorSettingsJSON() {
             let settings = {};
             settings.layout = Fudge.Page.getLayout();
+            return ƒ.Serializer.stringify(settings);
+        }
+        getProjectSettingsJSON() {
+            const settings = ƒ.ProjectSettings.serialize();
             return ƒ.Serializer.stringify(settings);
         }
         getProjectCSS() {
@@ -906,95 +943,60 @@ var Fudge;
             if (!this.#document)
                 return this.createProjectHTML(_title);
             this.#document.title = _title;
-            let settings = document.createElement("meta");
-            settings.setAttribute("type", "settings");
-            settings.setAttribute("autoview", this.graphAutoView);
-            settings.setAttribute("project", this.settingsStringify());
-            this.#document.head.querySelector("meta[type=settings]").replaceWith(settings);
-            // let autoViewScript: HTMLScriptElement = this.#document.querySelector("script[name=autoView]");
-            // if (this.includeAutoViewScript) {
-            //   if (!autoViewScript)
-            //     this.#document.head.appendChild(this.getAutoViewScript());
-            // }
-            // else
-            //   if (autoViewScript)
-            //     this.#document.head.removeChild(autoViewScript);
             return this.stringifyHTML(this.#document);
         }
-        getMutatorAttributeTypes(_mutator) {
-            let types = super.getMutatorAttributeTypes(_mutator);
-            if (types.graphAutoView)
-                types.graphAutoView = this.getGraphs();
-            return types;
+        serialize() {
+            return ƒ.serializeDecorations(this);
         }
-        reduceMutator(_mutator) {
-            delete _mutator.base;
-            delete _mutator.fileIndex;
-            delete _mutator.fileInternal;
-            delete _mutator.fileInternalFolder;
-            delete _mutator.fileScript;
-            delete _mutator.fileSettings;
-            delete _mutator.fileStyles;
-        }
-        getGraphs() {
-            let graphs = ƒ.Project.getResourcesByType(ƒ.Graph);
-            let result = {};
-            for (let graph of graphs) {
-                result[graph.name] = graph.idResource;
-            }
-            return result;
+        async deserialize(_serialization) {
+            return ƒ.deserializeDecorations(this, _serialization);
         }
         createProjectHTML(_title) {
             let html = document.implementation.createHTMLDocument(_title);
-            html.head.appendChild(createTag("meta", { charset: "utf-8" }));
-            html.head.appendChild(createTag("link", { rel: "stylesheet", href: this.fileStyles }));
-            html.head.appendChild(html.createComment("CRLF"));
-            html.head.appendChild(html.createComment("Editor settings of this project"));
-            html.head.appendChild(createTag("meta", {
-                type: "settings", autoview: this.graphAutoView, project: this.settingsStringify()
-            }));
+            html.head.appendChild(this.createTag("meta", { charset: "utf-8" }));
+            html.head.appendChild(this.createTag("link", { rel: "stylesheet", href: this.fileStyles }));
             html.head.appendChild(html.createComment("CRLF"));
             html.head.appendChild(html.createComment("Activate the following line to include the FUDGE-version of Oimo-Physics. You may want to download a local copy to work offline and be independent from future changes!"));
             html.head.appendChild(html.createComment(`<script type="text/javascript" src="https://hs-furtwangen.github.io/FUDGE/Distribution/OimoPhysics.js"></script>`));
             html.head.appendChild(html.createComment("CRLF"));
             html.head.appendChild(html.createComment("Load FUDGE. You may want to download local copies to work offline and be independent from future changes! Developers working on FUDGE itself may want to create symlinks"));
-            html.head.appendChild(createTag("script", { type: "text/javascript", src: "https://hs-furtwangen.github.io/FUDGE/Distribution/FudgeCore.js" }));
-            html.head.appendChild(createTag("script", { type: "text/javascript", src: "https://hs-furtwangen.github.io/FUDGE/Distribution/FudgeAid.js" }));
+            html.head.appendChild(this.createTag("script", { type: "text/javascript", src: "https://hs-furtwangen.github.io/FUDGE/Distribution/FudgeCore.js" }));
+            html.head.appendChild(this.createTag("script", { type: "text/javascript", src: "https://hs-furtwangen.github.io/FUDGE/Distribution/FudgeAid.js" }));
             html.head.appendChild(html.createComment("CRLF"));
+            this.appendProjectSettings(html);
             html.head.appendChild(html.createComment("Link internal resources. The editor only loads the first, but at runtime, multiple files can contribute"));
-            html.head.appendChild(createTag("link", { type: "resources", src: this.fileInternal }));
+            html.head.appendChild(this.createTag("link", { type: "resources", src: this.fileInternal }));
             html.head.appendChild(html.createComment("CRLF"));
             html.head.appendChild(html.createComment("Load custom scripts"));
-            html.head.appendChild(createTag("script", { type: "text/javascript", src: this.fileScript, editor: "true" }));
+            html.head.appendChild(this.createTag("script", { type: "text/javascript", src: this.fileScript, editor: "true" }));
             html.head.appendChild(html.createComment("CRLF"));
             // if (this.includeAutoViewScript)
             //   html.head.appendChild(this.getAutoViewScript());
             html.head.appendChild(html.createComment("Load Autoview script"));
-            html.head.appendChild(createTag("script", { type: "text/javascript", src: "Autoview.js" }));
+            html.head.appendChild(this.createTag("script", { type: "text/javascript", src: "Autoview.js" }));
             html.head.appendChild(html.createComment("CRLF"));
             html.body.appendChild(html.createComment("Dialog shown at startup only"));
-            let dialog = createTag("dialog");
-            dialog.appendChild(createTag("p", {}, "FUDGE Autoview"));
-            dialog.appendChild(createTag("h1", {}, "Title (will be replaced by Autoview)"));
-            dialog.appendChild(createTag("p", {}, "click to start"));
+            let dialog = this.createTag("dialog");
+            dialog.appendChild(this.createTag("p", {}, "FUDGE Autoview"));
+            dialog.appendChild(this.createTag("h1", {}, "Title (will be replaced by Autoview)"));
+            dialog.appendChild(this.createTag("p", {}, "click to start"));
             html.body.appendChild(dialog);
             html.body.appendChild(html.createComment("Canvas for FUDGE to render to"));
-            html.body.appendChild(createTag("canvas", { class: "fullscreen" }));
-            function createTag(_tag, _attributes = {}, _content) {
-                let element = document.createElement(_tag);
-                for (let attribute in _attributes)
-                    element.setAttribute(attribute, _attributes[attribute]);
-                if (_content)
-                    element.innerHTML = _content;
-                return element;
-            }
+            html.body.appendChild(this.createTag("canvas", { class: "fullscreen" }));
             return this.stringifyHTML(html);
         }
-        settingsStringify() {
-            let mutator = Fudge.project.getMutator(true);
-            let settings = JSON.stringify(mutator);
-            settings = settings.replace(/"/g, "'");
-            return settings;
+        appendProjectSettings(_document) {
+            _document.head.appendChild(_document.createComment("Project settings of this project"));
+            _document.head.appendChild(this.createTag("link", { type: "projectsettings", src: this.fileProjectSettings }));
+            _document.head.appendChild(_document.createComment("CRLF"));
+        }
+        createTag(_tag, _attributes = {}, _content) {
+            let element = document.createElement(_tag);
+            for (let attribute in _attributes)
+                element.setAttribute(attribute, _attributes[attribute]);
+            if (_content)
+                element.innerHTML = _content;
+            return element;
         }
         stringifyHTML(_html) {
             let result = (new XMLSerializer()).serializeToString(_html);
@@ -1035,7 +1037,7 @@ var Fudge;
     var ƒ = FudgeCore;
     var ƒui = FudgeUserInterface;
     class ControllerAnimation {
-        static PROPERTY_COLORS = [
+        static { this.PROPERTY_COLORS = [
             "red",
             "limegreen",
             "blue",
@@ -1045,12 +1047,25 @@ var Fudge;
             "salmon",
             "lightgreen",
             "cornflowerblue"
-        ];
-        animation;
-        dom;
-        view;
-        sequences;
+        ]; }
         constructor(_animation, _dom, _view) {
+            this.hndEvent = (_event) => {
+                switch (_event.type) {
+                    case "click" /* ƒui.EVENT.CLICK */:
+                    case Fudge.EVENT_EDITOR.MODIFY:
+                        if (!(_event.target instanceof HTMLElement) || !this.animation || _event.target instanceof HTMLButtonElement)
+                            break;
+                        let target = _event.target;
+                        if (target.parentElement instanceof ƒui.Details)
+                            target = target.parentElement;
+                        if (target instanceof ƒui.CustomElement || target instanceof ƒui.Details)
+                            this.sequences = this.getSelectedSequences(target);
+                        else if (target == this.dom)
+                            this.sequences = this.getSelectedSequences();
+                        this.view.dispatch(Fudge.EVENT_EDITOR.SELECT, { bubbles: true, detail: { data: this.sequences } });
+                        break;
+                }
+            };
             this.animation = _animation;
             this.dom = _dom;
             this.dom.addEventListener("click" /* ƒui.EVENT.CLICK */, this.hndEvent);
@@ -1186,23 +1201,6 @@ var Fudge;
                 return _object;
             }
         }
-        hndEvent = (_event) => {
-            switch (_event.type) {
-                case "click" /* ƒui.EVENT.CLICK */:
-                case Fudge.EVENT_EDITOR.MODIFY:
-                    if (!(_event.target instanceof HTMLElement) || !this.animation || _event.target instanceof HTMLButtonElement)
-                        break;
-                    let target = _event.target;
-                    if (target.parentElement instanceof ƒui.Details)
-                        target = target.parentElement;
-                    if (target instanceof ƒui.CustomElement || target instanceof ƒui.Details)
-                        this.sequences = this.getSelectedSequences(target);
-                    else if (target == this.dom)
-                        this.sequences = this.getSelectedSequences();
-                    this.view.dispatch(Fudge.EVENT_EDITOR.SELECT, { bubbles: true, detail: { data: this.sequences } });
-                    break;
-            }
-        };
     }
     Fudge.ControllerAnimation = ControllerAnimation;
 })(Fudge || (Fudge = {}));
@@ -1214,13 +1212,15 @@ var Fudge;
      * @authors Monika Galkewitsch, HFU, 2019 | Lukas Scheuerle, HFU, 2019 | Jirka Dell'Oro-Friedl, HFU, 2020-24
      */
     class View {
-        static views = {};
-        static idCount = 0;
-        dom;
-        contextMenu;
+        static { this.views = {}; }
+        static { this.idCount = 0; }
         #container;
         #id;
         constructor(_container, _state) {
+            //#region  ContextMenu
+            this.openContextMenu = (_event) => {
+                this.contextMenu.popup();
+            };
             this.dom = document.createElement("div");
             this.dom.style.height = "100%";
             this.dom.setAttribute("view", this.constructor.name);
@@ -1275,10 +1275,6 @@ var Fudge;
             _init.detail.view = _init.detail.view || this;
             this.dom.parentElement.dispatchEvent(new Fudge.EditorEvent(_type, _init));
         }
-        //#region  ContextMenu
-        openContextMenu = (_event) => {
-            this.contextMenu.popup();
-        };
         getContextMenu(_callback) {
             const menu = new Fudge.remote.Menu();
             // ContextMenu.appendCopyPaste(menu);
@@ -1304,10 +1300,22 @@ var Fudge;
      * @author Jirka Dell'Oro-Friedl, HFU, 2020
      */
     class ViewExternal extends Fudge.View {
-        tree;
         #expanded; // cache state from constructor
         constructor(_container, _state) {
             super(_container, _state);
+            this.hndEvent = (_event) => {
+                if (_event.detail.data) // TODO: inspect if this is ever the case?
+                    return;
+                // nothing actually selected...
+                switch (_event.type) {
+                    case Fudge.EVENT_EDITOR.OPEN:
+                        this.setProject();
+                        break;
+                    case Fudge.EVENT_EDITOR.MODIFY:
+                        this.tree.refresh();
+                        break;
+                }
+            };
             this.dom.addEventListener(Fudge.EVENT_EDITOR.OPEN, this.hndEvent);
             this.dom.addEventListener(Fudge.EVENT_EDITOR.MODIFY, this.hndEvent);
             this.#expanded = _state["expanded"];
@@ -1338,19 +1346,6 @@ var Fudge;
             state["expanded"] = this.getExpanded();
             return state;
         }
-        hndEvent = (_event) => {
-            if (_event.detail.data) // TODO: inspect if this is ever the case?
-                return;
-            // nothing actually selected...
-            switch (_event.type) {
-                case Fudge.EVENT_EDITOR.OPEN:
-                    this.setProject();
-                    break;
-                case Fudge.EVENT_EDITOR.MODIFY:
-                    this.tree.refresh();
-                    break;
-            }
-        };
         getExpanded() {
             const expanded = [];
             for (let item of this.tree) {
@@ -1371,12 +1366,12 @@ var Fudge;
     var ƒ = FudgeCore;
     var ƒui = FudgeUserInterface;
     class ViewInternal extends Fudge.View {
-        static gltfImportSettings = {
+        static { this.gltfImportSettings = {
             [ƒ.Graph.name]: true,
             [ƒ.Animation.name]: true,
             [ƒ.Material.name]: false,
             [ƒ.Mesh.name]: false
-        };
+        }; }
     }
     Fudge.ViewInternal = ViewInternal;
     /**
@@ -1384,10 +1379,192 @@ var Fudge;
      * @authors Jirka Dell'Oro-Friedl, HFU, 2020 | Jonas Plotzky, HFU, 2024
      */
     class ViewInternalFolder extends ViewInternal {
-        tree;
         #expanded; // cache state from constructor
         constructor(_container, _state) {
             super(_container, _state);
+            this.openContextMenu = (_event) => {
+                let item = _event.target;
+                while (item != this.dom && !(item instanceof ƒui.TreeItem))
+                    item = item.parentElement;
+                if (item == this.dom) {
+                    item = this.tree.findVisible(this.resourceFolder);
+                    item.focus();
+                }
+                if (!(item instanceof ƒui.TreeItem))
+                    return;
+                this.contextMenu.items.forEach(_item => _item.visible = true);
+                if (!(item.data instanceof Fudge.ResourceFolder)) {
+                    const createOptions = [Fudge.CONTEXTMENU.CREATE_FOLDER, Fudge.CONTEXTMENU.CREATE_GRAPH, Fudge.CONTEXTMENU.CREATE_MESH, Fudge.CONTEXTMENU.CREATE_MATERIAL, Fudge.CONTEXTMENU.CREATE_ANIMATION, Fudge.CONTEXTMENU.CREATE_PARTICLE_EFFECT];
+                    createOptions.forEach(_id => {
+                        this.contextMenu.getMenuItemById(String(_id)).visible = false;
+                    });
+                }
+                if (item.data == this.resourceFolder)
+                    this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.DELETE_RESOURCE)).visible = false;
+                if (item.data instanceof Fudge.ResourceFolder)
+                    this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.CLONE_RESOURCE)).visible = false;
+                this.contextMenu.popup();
+            };
+            //#endregion
+            this.hndDragOverCapture = (_event) => {
+                let viewSource = Fudge.View.getViewSource(_event);
+                if (viewSource == this || viewSource instanceof Fudge.ViewHierarchy)
+                    return;
+                if (viewSource instanceof Fudge.ViewExternal) {
+                    let sources = ƒui.Clipboard.dragDrop.get();
+                    if (sources.some(_source => [Fudge.MIME.AUDIO, Fudge.MIME.IMAGE, Fudge.MIME.MESH, Fudge.MIME.GLTF].includes(_source.getMimeType())))
+                        return;
+                }
+                _event.dataTransfer.dropEffect = "none";
+                _event.stopPropagation();
+            };
+            this.hndDropCapture = async (_event) => {
+                let viewSource = Fudge.View.getViewSource(_event);
+                if (viewSource == this || _event.target == this.tree)
+                    return;
+                if (!(viewSource instanceof Fudge.ViewExternal || viewSource instanceof Fudge.ViewHierarchy))
+                    return;
+                _event.stopPropagation(); // stop the event during capture because we need to process async loading 
+                let resources = [];
+                for (const source of ƒui.Clipboard.dragDrop.get()) {
+                    if (source instanceof ƒ.Node) {
+                        resources.push(await ƒ.Project.registerAsGraph(source, true));
+                        continue;
+                    }
+                    switch (source.getMimeType()) {
+                        case Fudge.MIME.AUDIO:
+                            resources.push(new ƒ.Audio(source.pathRelative));
+                            break;
+                        case Fudge.MIME.IMAGE:
+                            resources.push(new ƒ.TextureImage(source.pathRelative));
+                            break;
+                        case Fudge.MIME.MESH:
+                            resources.push(await new ƒ.MeshOBJ().load(source.pathRelative));
+                            break;
+                        case Fudge.MIME.GLTF:
+                            let loader = await ƒ.GLTFLoader.LOAD(source.pathRelative);
+                            let load = await ƒui.Dialog.prompt(ViewInternal.gltfImportSettings, false, `Select which resources to import from '${loader.name}'`, "Adjust settings and press OK", "OK", "Cancel");
+                            if (!load)
+                                break;
+                            for (let type in ViewInternal.gltfImportSettings)
+                                if (ViewInternal.gltfImportSettings[type])
+                                    resources.push(...await loader.loadResources(ƒ[type]));
+                            break;
+                    }
+                }
+                ƒui.Clipboard.dragDrop.set(resources);
+                // redispatch event without capture
+                this.dom.removeEventListener("drop" /* ƒui.EVENT.DROP */, this.hndDropCapture, true);
+                _event.target.dispatchEvent(new DragEvent(_event.type, _event));
+                this.dom.addEventListener("drop" /* ƒui.EVENT.DROP */, this.hndDropCapture, true);
+                resources.forEach(_resource => {
+                    Fudge.History.save(Fudge.HISTORY.ADD, ƒ.Project, _resource);
+                    if (_resource instanceof ƒ.Graph) // why is this necessary?
+                        Fudge.History.swap();
+                });
+                this.dispatchToParent(Fudge.EVENT_EDITOR.CREATE, {});
+                if (viewSource instanceof Fudge.ViewHierarchy)
+                    // //@ts-ignore
+                    viewSource.dispatch(Fudge.EVENT_EDITOR.UPDATE, { detail: { view: this } });
+            };
+            this.hndKeyboardEvent = async (_event) => {
+                switch (_event.code) {
+                    case ƒ.KEYBOARD_CODE.INSERT:
+                        let focus = this.tree.getFocussed();
+                        if (focus instanceof Fudge.ResourceFolder)
+                            return;
+                        let clone = await ƒ.Project.cloneResource(focus);
+                        this.tree.addChildren([clone], this.controller.getParent(focus));
+                        this.tree.findVisible(clone).focus();
+                        this.tree.findVisible(clone).focus();
+                        this.dispatchToParent(Fudge.EVENT_EDITOR.CREATE, { bubbles: true });
+                        Fudge.History.save(Fudge.HISTORY.ADD, ƒ.Project, clone);
+                        break;
+                    case ƒ.KEYBOARD_CODE.F2:
+                        let input = document.activeElement.querySelector("input");
+                        if (!input)
+                            return;
+                        input.readOnly = false;
+                        input.focus();
+                        break;
+                    case ƒ.KEYBOARD_CODE.A:
+                        const focussed = document.activeElement;
+                        if (focussed instanceof ƒui.TreeItem && _event.ctrlKey) {
+                            this.tree.clearSelection();
+                            this.tree.selectAll();
+                        }
+                        break;
+                    case ƒ.KEYBOARD_CODE.DELETE:
+                        // this.tree.delete(await this.tree.controller.delete(null));
+                        break;
+                    case ƒ.KEYBOARD_CODE.G:
+                        if (!_event.ctrlKey)
+                            this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.CREATE_GRAPH)).click();
+                        break;
+                    case ƒ.KEYBOARD_CODE.F:
+                        if (!_event.ctrlKey)
+                            this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.CREATE_FOLDER)).click();
+                        break;
+                }
+            };
+            this.hndOpen = () => {
+                // while (this.dom.lastChild && this.dom.removeChild(this.dom.lastChild));
+                this.dom.innerHTML = "";
+                this.tree = new ƒui.Tree(new Fudge.ControllerTreeResource(), this.resourceFolder);
+                this.dom.appendChild(this.tree);
+                this.dom.title = "● Right click to create new resource.\n● Select or drag resource.";
+                this.tree.title = "● Select to edit in \"Properties\"\n● Drag to \"Properties\" or \"Components\" to use if applicable.";
+                this.hndCreate();
+                if (this.#expanded)
+                    this.expand(this.#expanded);
+            };
+            this.hndCreate = () => {
+                // add new resources to root folder
+                for (let idResource in ƒ.Project.resources) {
+                    let resource = ƒ.Project.resources[idResource];
+                    if (!this.resourceFolder.contains(resource))
+                        this.controller.addChildren([resource], this.resourceFolder);
+                }
+                this.hndUpdate();
+                let rootItem = this.tree.findVisible(this.resourceFolder);
+                if (!rootItem.expanded)
+                    rootItem.expand(true);
+            };
+            this.hndDelete = () => {
+                const files = []; // collect files that are no longer registered in the project
+                for (const descendant of this.resourceFolder)
+                    if (!(descendant instanceof Fudge.ResourceFolder) && !ƒ.Project.resources[descendant.idResource])
+                        files.push(descendant);
+                for (const file of files) // remove them 
+                    this.controller.remove(file);
+                this.hndUpdate();
+            };
+            this.hndUpdate = () => {
+                this.tree.refresh();
+                Object.values(ƒ.Project.resources)
+                    .filter(_resource => _resource.status == ƒ.RESOURCE_STATUS.ERROR)
+                    .map(_resource => this.controller.getPath(_resource))
+                    .forEach(_path => this.tree.show(_path));
+            };
+            this.hndEvent = (_event) => {
+                if (_event.detail?.sender)
+                    return;
+                switch (_event.type) {
+                    case "mutate" /* ƒui.EVENT.MUTATE */:
+                        _event.stopPropagation();
+                        this.dispatchToParent(Fudge.EVENT_EDITOR.MODIFY, {});
+                        break;
+                    case "removeChild" /* ƒui.EVENT.REMOVE_CHILD */:
+                        _event.stopPropagation();
+                        this.dispatchToParent(Fudge.EVENT_EDITOR.DELETE, {});
+                    // break;
+                    case "rename" /* ƒui.EVENT.RENAME */:
+                    case "cut" /* ƒui.EVENT.CUT */:
+                    case "paste" /* ƒui.EVENT.PASTE */:
+                        this.dispatchToParent(Fudge.EVENT_EDITOR.UPDATE, { bubbles: true, detail: _event.detail });
+                        break;
+                }
+            };
             this.dom.addEventListener(Fudge.EVENT_EDITOR.OPEN, this.hndOpen);
             this.dom.addEventListener(Fudge.EVENT_EDITOR.UPDATE, this.hndUpdate);
             this.dom.addEventListener(Fudge.EVENT_EDITOR.CREATE, this.hndCreate);
@@ -1466,8 +1643,8 @@ var Fudge;
         async contextMenuCallback(_item, _window, _event) {
             let choice = Number(_item.id);
             ƒ.Debug.fudge(`MenuSelect | id: ${Fudge.CONTEXTMENU[_item.id]} | event: ${_event}`);
-            let iSubclass = _item["iSubclass"];
-            if (!iSubclass && (choice == Fudge.CONTEXTMENU.CREATE_MESH || choice == Fudge.CONTEXTMENU.CREATE_MATERIAL)) {
+            let iSubclass = Fudge.ContextMenu.getSubclassIndex(_item);
+            if (iSubclass == null && (choice == Fudge.CONTEXTMENU.CREATE_MESH || choice == Fudge.CONTEXTMENU.CREATE_MATERIAL || choice == Fudge.CONTEXTMENU.CREATE_ANIMATION)) {
                 alert("Funky Electron-Error... please try again");
                 return;
             }
@@ -1516,188 +1693,6 @@ var Fudge;
                 Fudge.History.save(Fudge.HISTORY.ADD, ƒ.Project, resource);
             }
         }
-        openContextMenu = (_event) => {
-            let item = _event.target;
-            while (item != this.dom && !(item instanceof ƒui.TreeItem))
-                item = item.parentElement;
-            if (item == this.dom) {
-                item = this.tree.findVisible(this.resourceFolder);
-                item.focus();
-            }
-            if (!(item instanceof ƒui.TreeItem))
-                return;
-            this.contextMenu.items.forEach(_item => _item.visible = true);
-            if (!(item.data instanceof Fudge.ResourceFolder)) {
-                const createOptions = [Fudge.CONTEXTMENU.CREATE_FOLDER, Fudge.CONTEXTMENU.CREATE_GRAPH, Fudge.CONTEXTMENU.CREATE_MESH, Fudge.CONTEXTMENU.CREATE_MATERIAL, Fudge.CONTEXTMENU.CREATE_ANIMATION, Fudge.CONTEXTMENU.CREATE_PARTICLE_EFFECT];
-                createOptions.forEach(_id => {
-                    this.contextMenu.getMenuItemById(String(_id)).visible = false;
-                });
-            }
-            if (item.data == this.resourceFolder)
-                this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.DELETE_RESOURCE)).visible = false;
-            if (item.data instanceof Fudge.ResourceFolder)
-                this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.CLONE_RESOURCE)).visible = false;
-            this.contextMenu.popup();
-        };
-        //#endregion
-        hndDragOverCapture = (_event) => {
-            let viewSource = Fudge.View.getViewSource(_event);
-            if (viewSource == this || viewSource instanceof Fudge.ViewHierarchy)
-                return;
-            if (viewSource instanceof Fudge.ViewExternal) {
-                let sources = ƒui.Clipboard.dragDrop.get();
-                if (sources.some(_source => [Fudge.MIME.AUDIO, Fudge.MIME.IMAGE, Fudge.MIME.MESH, Fudge.MIME.GLTF].includes(_source.getMimeType())))
-                    return;
-            }
-            _event.dataTransfer.dropEffect = "none";
-            _event.stopPropagation();
-        };
-        hndDropCapture = async (_event) => {
-            let viewSource = Fudge.View.getViewSource(_event);
-            if (viewSource == this || _event.target == this.tree)
-                return;
-            if (!(viewSource instanceof Fudge.ViewExternal || viewSource instanceof Fudge.ViewHierarchy))
-                return;
-            _event.stopPropagation(); // stop the event during capture because we need to process async loading 
-            let resources = [];
-            for (const source of ƒui.Clipboard.dragDrop.get()) {
-                if (source instanceof ƒ.Node) {
-                    resources.push(await ƒ.Project.registerAsGraph(source, true));
-                    continue;
-                }
-                switch (source.getMimeType()) {
-                    case Fudge.MIME.AUDIO:
-                        resources.push(new ƒ.Audio(source.pathRelative));
-                        break;
-                    case Fudge.MIME.IMAGE:
-                        resources.push(new ƒ.TextureImage(source.pathRelative));
-                        break;
-                    case Fudge.MIME.MESH:
-                        resources.push(await new ƒ.MeshOBJ().load(source.pathRelative));
-                        break;
-                    case Fudge.MIME.GLTF:
-                        let loader = await ƒ.GLTFLoader.LOAD(source.pathRelative);
-                        let load = await ƒui.Dialog.prompt(ViewInternal.gltfImportSettings, false, `Select which resources to import from '${loader.name}'`, "Adjust settings and press OK", "OK", "Cancel");
-                        if (!load)
-                            break;
-                        for (let type in ViewInternal.gltfImportSettings)
-                            if (ViewInternal.gltfImportSettings[type])
-                                resources.push(...await loader.loadResources(ƒ[type]));
-                        break;
-                }
-            }
-            ƒui.Clipboard.dragDrop.set(resources);
-            // redispatch event without capture
-            this.dom.removeEventListener("drop" /* ƒui.EVENT.DROP */, this.hndDropCapture, true);
-            _event.target.dispatchEvent(new DragEvent(_event.type, _event));
-            this.dom.addEventListener("drop" /* ƒui.EVENT.DROP */, this.hndDropCapture, true);
-            resources.forEach(_resource => {
-                Fudge.History.save(Fudge.HISTORY.ADD, ƒ.Project, _resource);
-                if (_resource instanceof ƒ.Graph) // why is this necessary?
-                    Fudge.History.swap();
-            });
-            this.dispatchToParent(Fudge.EVENT_EDITOR.CREATE, {});
-            if (viewSource instanceof Fudge.ViewHierarchy)
-                // //@ts-ignore
-                viewSource.dispatch(Fudge.EVENT_EDITOR.UPDATE, { detail: { view: this } });
-        };
-        hndKeyboardEvent = async (_event) => {
-            switch (_event.code) {
-                case ƒ.KEYBOARD_CODE.INSERT:
-                    let focus = this.tree.getFocussed();
-                    if (focus instanceof Fudge.ResourceFolder)
-                        return;
-                    let clone = await ƒ.Project.cloneResource(focus);
-                    this.tree.addChildren([clone], this.controller.getParent(focus));
-                    this.tree.findVisible(clone).focus();
-                    this.tree.findVisible(clone).focus();
-                    this.dispatchToParent(Fudge.EVENT_EDITOR.CREATE, { bubbles: true });
-                    Fudge.History.save(Fudge.HISTORY.ADD, ƒ.Project, clone);
-                    break;
-                case ƒ.KEYBOARD_CODE.F2:
-                    let input = document.activeElement.querySelector("input");
-                    if (!input)
-                        return;
-                    input.readOnly = false;
-                    input.focus();
-                    break;
-                case ƒ.KEYBOARD_CODE.A:
-                    if (_event.ctrlKey) {
-                        this.tree.clearSelection();
-                        this.tree.selectAll();
-                    }
-                    break;
-                case ƒ.KEYBOARD_CODE.DELETE:
-                    // this.tree.delete(await this.tree.controller.delete(null));
-                    break;
-                case ƒ.KEYBOARD_CODE.G:
-                    if (!_event.ctrlKey)
-                        this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.CREATE_GRAPH)).click();
-                    break;
-                case ƒ.KEYBOARD_CODE.F:
-                    if (!_event.ctrlKey)
-                        this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.CREATE_FOLDER)).click();
-                    break;
-            }
-        };
-        hndOpen = () => {
-            // while (this.dom.lastChild && this.dom.removeChild(this.dom.lastChild));
-            this.dom.innerHTML = "";
-            this.tree = new ƒui.Tree(new Fudge.ControllerTreeResource(), this.resourceFolder);
-            this.dom.appendChild(this.tree);
-            this.dom.title = "● Right click to create new resource.\n● Select or drag resource.";
-            this.tree.title = "● Select to edit in \"Properties\"\n● Drag to \"Properties\" or \"Components\" to use if applicable.";
-            this.hndCreate();
-            if (this.#expanded)
-                this.expand(this.#expanded);
-        };
-        hndCreate = () => {
-            // add new resources to root folder
-            for (let idResource in ƒ.Project.resources) {
-                let resource = ƒ.Project.resources[idResource];
-                if (!this.resourceFolder.contains(resource))
-                    this.controller.addChildren([resource], this.resourceFolder);
-            }
-            this.hndUpdate();
-            let rootItem = this.tree.findVisible(this.resourceFolder);
-            if (!rootItem.expanded)
-                rootItem.expand(true);
-        };
-        hndDelete = () => {
-            const files = []; // collect files that are no longer registered in the project
-            for (const descendant of this.resourceFolder)
-                if (!(descendant instanceof Fudge.ResourceFolder) && !ƒ.Project.resources[descendant.idResource])
-                    files.push(descendant);
-            for (const file of files) // remove them 
-                this.controller.remove(file);
-            this.hndUpdate();
-        };
-        hndUpdate = () => {
-            this.tree.refresh();
-            Object.values(ƒ.Project.resources)
-                .filter(_resource => _resource.status == ƒ.RESOURCE_STATUS.ERROR)
-                .map(_resource => this.controller.getPath(_resource))
-                .forEach(_path => this.tree.show(_path));
-        };
-        hndEvent = (_event) => {
-            if (_event.detail?.sender)
-                return;
-            switch (_event.type) {
-                case "mutate" /* ƒui.EVENT.MUTATE */:
-                    _event.stopPropagation();
-                    this.dispatchToParent(Fudge.EVENT_EDITOR.MODIFY, {});
-                    break;
-                case "removeChild" /* ƒui.EVENT.REMOVE_CHILD */:
-                    _event.stopPropagation();
-                    this.dispatchToParent(Fudge.EVENT_EDITOR.DELETE, {});
-                // break;
-                case "rename" /* ƒui.EVENT.RENAME */:
-                case "cut" /* ƒui.EVENT.CUT */:
-                case "paste" /* ƒui.EVENT.PASTE */:
-                    this.dispatchToParent(Fudge.EVENT_EDITOR.UPDATE, { bubbles: true, detail: _event.detail });
-                    break;
-            }
-        };
         expand(_paths) {
             const paths = _paths
                 .map(_path => _path
@@ -1746,90 +1741,89 @@ var Fudge;
         #view;
         constructor(_mutable, _domElement, _view) {
             super(_mutable, _domElement);
+            this.hndKey = (_event) => {
+                _event.stopPropagation();
+                switch (_event.code) {
+                    case ƒ.KEYBOARD_CODE.DELETE:
+                        this.domElement.dispatchEvent(new CustomEvent("delete" /* ƒui.EVENT.DELETE */, { bubbles: true, detail: this }));
+                        break;
+                }
+            };
+            this.hndDragOver = (_event) => {
+                // url on texture
+                if (this.filterDragDrop(_event, filter.UrlOnTexture, checkMimeType(Fudge.MIME.IMAGE)))
+                    return;
+                // url on meshobj
+                if (this.filterDragDrop(_event, filter.UrlOnMeshOBJ, checkMimeType(Fudge.MIME.MESH)))
+                    return;
+                // url on audio
+                if (this.filterDragDrop(_event, filter.UrlOnAudio, checkMimeType(Fudge.MIME.AUDIO)))
+                    return;
+                // url on meshgltf
+                if (this.filterDragDrop(_event, filter.UrlOnMeshGLTF, checkMimeType(Fudge.MIME.GLTF)))
+                    return;
+                const path = this.getMutatorPath(_event);
+                const mutable = ƒ.Mutable.getValue(this.mutable, path.toSpliced(path.length - 1));
+                const key = path[path.length - 1];
+                if (key == null)
+                    return;
+                let descriptor = ƒ.Metadata.getPropertyDescriptor(mutable, key);
+                if (!descriptor) { // drop must be on collection
+                    if (key == "length") // can't drop on array length
+                        return;
+                    const parent = ƒ.Mutable.getValue(this.mutable, path.toSpliced(path.length - 2));
+                    const parentKey = path[path.length - 2];
+                    descriptor = ƒ.Metadata.getPropertyDescriptor(parent, parentKey).valueDescriptor;
+                }
+                let type = descriptor.type;
+                let sources = ƒui.Clipboard.dragDrop.get();
+                if (!type || (type && typeof type == "function" && !(sources[0] instanceof type))) // check if 
+                    return;
+                _event.dataTransfer.dropEffect = "link";
+                _event.preventDefault();
+                _event.stopPropagation();
+                function checkMimeType(_mime) {
+                    return (_sources) => {
+                        let sources = _sources;
+                        return (sources.length == 1 && sources[0].getMimeType() == _mime);
+                    };
+                }
+            };
+            this.hndDrop = async (_event) => {
+                let setExternalLink = (_sources) => {
+                    let sources = _sources;
+                    _event.target.value = sources[0].pathRelative;
+                    this.mutateOnInput(_event);
+                    return true;
+                };
+                // texture
+                if (this.filterDragDrop(_event, filter.UrlOnTexture, setExternalLink))
+                    return;
+                // texture
+                if (this.filterDragDrop(_event, filter.UrlOnMeshOBJ, setExternalLink))
+                    return;
+                // audio
+                if (this.filterDragDrop(_event, filter.UrlOnAudio, setExternalLink))
+                    return;
+                _event.preventDefault();
+                _event.stopPropagation();
+                const path = this.getMutatorPath(_event);
+                const mutable = ƒ.Mutable.getValue(this.mutable, path.toSpliced(path.length - 1));
+                const key = path[path.length - 1];
+                if (this.#view != Fudge.View.getViewSource(_event)) {
+                    let sources = ƒui.Clipboard.dragDrop.get();
+                    Fudge.History.save(Fudge.HISTORY.CHANGE_PROPERTY, this.mutable, { path: path, from: mutable[key], to: sources[0] });
+                    Reflect.set(mutable, key, sources[0]);
+                }
+                // this.#view.dispatch(EVENT_EDITOR.MODIFY, { bubbles: true }); // TODO: maybe no longer neccessary...
+            };
             this.#view = _view;
             this.domElement.addEventListener("dragover" /* ƒui.EVENT.DRAG_OVER */, this.hndDragOver);
             this.domElement.addEventListener("dragenter" /* ƒui.EVENT.DRAG_ENTER */, this.hndDragOver);
             this.domElement.addEventListener("drop" /* ƒui.EVENT.DROP */, this.hndDrop);
             // this.domElement.addEventListener(ƒui.EVENT.MUTATE, this.hndMutate, true);
             this.domElement.addEventListener("keydown" /* ƒui.EVENT.KEY_DOWN */, this.hndKey);
-            this.domElement.addEventListener("insert" /* ƒui.EVENT.INSERT */, this.hndInsert);
         }
-        hndInsert = (_event) => {
-            ƒ.Debug.log("INSERT at ControllerDetail");
-            ƒ.Debug.log(_event.detail);
-            let mutable = this.mutable[_event.detail.getAttribute("key")];
-            ƒ.Debug.log(mutable.type);
-            if (mutable instanceof ƒ.MutableArray)
-                mutable.push(new mutable.type());
-        };
-        hndKey = (_event) => {
-            _event.stopPropagation();
-            switch (_event.code) {
-                case ƒ.KEYBOARD_CODE.DELETE:
-                    this.domElement.dispatchEvent(new CustomEvent("delete" /* ƒui.EVENT.DELETE */, { bubbles: true, detail: this }));
-                    break;
-            }
-        };
-        hndDragOver = (_event) => {
-            // url on texture
-            if (this.filterDragDrop(_event, filter.UrlOnTexture, checkMimeType(Fudge.MIME.IMAGE)))
-                return;
-            // url on meshobj
-            if (this.filterDragDrop(_event, filter.UrlOnMeshOBJ, checkMimeType(Fudge.MIME.MESH)))
-                return;
-            // url on audio
-            if (this.filterDragDrop(_event, filter.UrlOnAudio, checkMimeType(Fudge.MIME.AUDIO)))
-                return;
-            // url on meshgltf
-            if (this.filterDragDrop(_event, filter.UrlOnMeshGLTF, checkMimeType(Fudge.MIME.GLTF)))
-                return;
-            let { mutable, key } = this.getTargetMutableAndKey(_event);
-            let metaTypes = mutable.getMetaAttributeTypes?.() ?? {};
-            let metaType = metaTypes[key];
-            // console.log(key, metaTypes, metaType);
-            let sources = ƒui.Clipboard.dragDrop.get();
-            if (!metaType || (metaType && typeof metaType == "function" && !(sources[0] instanceof metaType)))
-                return;
-            _event.dataTransfer.dropEffect = "link";
-            _event.preventDefault();
-            _event.stopPropagation();
-            function checkMimeType(_mime) {
-                return (_sources) => {
-                    let sources = _sources;
-                    return (sources.length == 1 && sources[0].getMimeType() == _mime);
-                };
-            }
-        };
-        hndMutate = async (_event) => {
-            // console.log("BEFORE", this);
-            Fudge.History.save(Fudge.HISTORY.MUTATE, this.mutable, this.mutable.getMutator());
-        };
-        hndDrop = async (_event) => {
-            let setExternalLink = (_sources) => {
-                let sources = _sources;
-                _event.target.value = sources[0].pathRelative;
-                this.mutateOnInput(_event);
-                return true;
-            };
-            // texture
-            if (this.filterDragDrop(_event, filter.UrlOnTexture, setExternalLink))
-                return;
-            // texture
-            if (this.filterDragDrop(_event, filter.UrlOnMeshOBJ, setExternalLink))
-                return;
-            // audio
-            if (this.filterDragDrop(_event, filter.UrlOnAudio, setExternalLink))
-                return;
-            _event.preventDefault();
-            _event.stopPropagation();
-            let { mutable, key } = this.getTargetMutableAndKey(_event);
-            if (this.#view != Fudge.View.getViewSource(_event)) {
-                let sources = ƒui.Clipboard.dragDrop.get();
-                Fudge.History.save(Fudge.HISTORY.LINK, mutable, { [key]: mutable[key] });
-                mutable[key] = sources[0];
-            }
-            this.#view.dispatch(Fudge.EVENT_EDITOR.MODIFY, { bubbles: true });
-        };
         filterDragDrop(_event, _filter, _callback = () => true) {
             let target = _event.target;
             let typeElement = target.parentElement.getAttribute("key");
@@ -1863,17 +1857,6 @@ var Fudge;
             }
             return null;
         }
-        getTargetMutableAndKey(_event) {
-            let path = _event.composedPath();
-            path = path.slice(0, path.indexOf(this.domElement));
-            path = path.filter(_element => _element instanceof HTMLElement && (_element.getAttribute("type")));
-            path.reverse();
-            let mutable = this.mutable;
-            let keys = path.map(_element => _element.getAttribute("key"));
-            for (let i = 0; i < keys.length - 1; i++)
-                mutable = mutable[keys[i]];
-            return { mutable, key: keys[keys.length - 1] };
-        }
     }
     Fudge.ControllerDetail = ControllerDetail;
 })(Fudge || (Fudge = {}));
@@ -1882,7 +1865,7 @@ var Fudge;
     var ƒ = FudgeCore;
     var ƒui = FudgeUserInterface;
     class ControllerTableResource extends ƒui.TableController {
-        static head = ControllerTableResource.getHead();
+        static { this.head = ControllerTableResource.getHead(); }
         static getHead() {
             let head = [];
             head.push({ label: "Name", key: "name", sortable: true, editable: true });
@@ -1945,9 +1928,9 @@ var Fudge;
                 dependency.set(expendable, depend);
             }
             for (let expendable of expendables) {
-                let usage = usages[expendables.indexOf(expendable) + ". " + expendable.name + " " + expendable.type] = [];
+                let usage = usages[expendables.indexOf(expendable) + " " + expendable.name + " " + expendable.type] = [];
                 for (let dependend of dependency.get(expendable))
-                    usage.push(". " + dependend.name + " " + dependend.idResource);
+                    usage.push(dependend.name + " " + dependend.idResource);
             }
             if (await openDialog()) {
                 let deleted = [];
@@ -1983,13 +1966,9 @@ var Fudge;
 (function (Fudge) {
     var ƒui = FudgeUserInterface;
     class ScriptInfo {
-        name;
-        namespace;
-        superClass;
-        script;
-        isComponent = false;
-        isComponentScript = false;
         constructor(_script, _namespace) {
+            this.isComponent = false;
+            this.isComponentScript = false;
             this.script = _script;
             this.name = _script.name;
             this.namespace = _namespace;
@@ -2004,7 +1983,7 @@ var Fudge;
     }
     Fudge.ScriptInfo = ScriptInfo;
     class ControllerTableScript extends ƒui.TableController {
-        static head = ControllerTableScript.getHead();
+        static { this.head = ControllerTableScript.getHead(); }
         static getHead() {
             let head = [];
             head.push({ label: "Name", key: "name", sortable: true, editable: false });
@@ -2036,7 +2015,14 @@ var Fudge;
     var ƒ = FudgeCore;
     var ƒui = FudgeUserInterface;
     class ControllerTreeDirectory extends ƒui.TreeController {
-        sortable = false;
+        constructor() {
+            super(...arguments);
+            this.sortable = false;
+            // public async copy(_originals: DirectoryEntry[]): Promise<DirectoryEntry[]> {
+            //   // copies can not be created at this point, but when copying the files. See addChildren
+            //   return _originals;
+            // }
+        }
         createContent(_entry) {
             let input = document.createElement("input");
             input.value = _entry.name;
@@ -2102,13 +2088,13 @@ var Fudge;
     class ControllerTreeHierarchy extends ƒui.TreeController {
         createContent(_object) {
             let input = document.createElement("input");
-            if (_object instanceof ƒ.GraphInstance)
-                ƒ.Project.getResource(_object.idSource).then(_graph => {
-                    _object.name = _graph.name;
-                    input.value = _graph.name;
-                    input.disabled = true;
-                    input.readOnly = true;
-                });
+            if (_object instanceof ƒ.GraphInstance) {
+                const source = ƒ.Project.resources[_object.idSource];
+                _object.name = source.name;
+                input.value = source.name;
+                input.disabled = true;
+                input.readOnly = true;
+            }
             input.value = _object.name;
             return input;
         }
@@ -2234,11 +2220,9 @@ var Fudge;
     var ƒ = FudgeCore;
     var ƒui = FudgeUserInterface;
     class ControllerTreeParticleSystem extends ƒui.TreeController {
-        childToParent = new Map();
-        data;
-        view;
         constructor(_data, _view) {
             super();
+            this.childToParent = new Map();
             this.data = _data;
             this.view = _view;
         }
@@ -2483,10 +2467,9 @@ var Fudge;
     var ƒ = FudgeCore;
     var ƒui = FudgeUserInterface;
     class ResourceFolder {
-        name;
-        entries = [];
-        type = "Folder";
         constructor(_name = "New Folder") {
+            this.entries = [];
+            this.type = "Folder";
             this.name = _name;
         }
         /**
@@ -2634,16 +2617,16 @@ var Fudge;
                 }
             }
             for (let expendable of expendables) {
-                let usage = usages[expendables.indexOf(expendable) + ". " + expendable.name + " " + expendable.type] = [];
+                let usage = usages[expendables.indexOf(expendable) + " " + expendable.name + " " + expendable.type] = [];
                 for (let dependend of dependency.get(expendable))
                     if (expendable instanceof ResourceFolder) {
                         if (dependend instanceof ResourceFolder)
-                            usage.push(". " + dependend.name + " " + dependend.type);
+                            usage.push(dependend.name + " " + dependend.type);
                         else
-                            usage.push(". " + dependend.name + " " + dependend.idResource);
+                            usage.push(dependend.name + " " + dependend.idResource);
                     }
                     else
-                        usage.push(". " + dependend.name + " " + dependend.idResource);
+                        usage.push(dependend.name + " " + dependend.idResource);
             }
             if (expendables.length > 0 && await openDialog()) {
                 let deleted = [];
@@ -2722,12 +2705,27 @@ var Fudge;
     // TODO: class might become a customcomponent for HTML! = this.dom
     // extends view vorrübergehend entfernt
     class Panel extends Fudge.View {
-        goldenLayout;
-        views = [];
         //public dom; // muss vielleicht weg
         constructor(_container, _panelState, _viewConstructors, _rootItemConfig) {
             _container.on("destroy", () => this.goldenLayout.destroy()); // destroy from inside out
             super(_container, _panelState);
+            this.views = [];
+            /** Send custom copies of the given event to the views */
+            this.broadcast = (_event) => {
+                let detail = _event.detail || {};
+                let target = detail.view;
+                detail.sender = this;
+                for (let view of this.views)
+                    if (view != target) // don't send back to original target view
+                        view.dispatch(_event.type, { detail: detail });
+            };
+            this.addViewComponent = (_event) => {
+                // adjustmens for GoldenLayout 2
+                let target = _event.target;
+                if (target instanceof Fudge.Page.goldenLayoutModule.ComponentItem) {
+                    this.views.push(target.component);
+                }
+            };
             this.dom.style.width = "100%";
             this.dom.style.overflow = "visible";
             this.dom.removeAttribute("view");
@@ -2746,27 +2744,11 @@ var Fudge;
             this.goldenLayout.on("itemCreated", this.addViewComponent);
             this.goldenLayout.loadLayout(_panelState["layout"] ? Fudge.Page.goldenLayoutModule.LayoutConfig.fromResolved(_panelState["layout"]) : config);
         }
-        /** Send custom copies of the given event to the views */
-        broadcast = (_event) => {
-            let detail = _event.detail || {};
-            let target = detail.view;
-            detail.sender = this;
-            for (let view of this.views)
-                if (view != target) // don't send back to original target view
-                    view.dispatch(_event.type, { detail: detail });
-        };
         getState() {
             let state = super.getState();
             state["layout"] = this.goldenLayout.saveLayout();
             return state;
         }
-        addViewComponent = (_event) => {
-            // adjustmens for GoldenLayout 2
-            let target = _event.target;
-            if (target instanceof Fudge.Page.goldenLayoutModule.ComponentItem) {
-                this.views.push(target.component);
-            }
-        };
     }
     Fudge.Panel = Panel;
 })(Fudge || (Fudge = {}));
@@ -2798,25 +2780,25 @@ var Fudge;
                 ]
             };
             super(_container, _state, constructors, config);
+            // public getState(): { [key: string]: string } {
+            //   // TODO: iterate over views and collect their states for reconstruction
+            //   return {};
+            // }
+            this.hndEvent = async (_event) => {
+                switch (_event.type) {
+                    case Fudge.EVENT_EDITOR.SELECT:
+                        let name = _event.detail.node?.getComponent(ƒ.ComponentAnimation)?.animation?.name;
+                        if (name)
+                            this.setTitle("Animation | " + name);
+                        break;
+                }
+                this.broadcast(_event);
+                _event.stopPropagation();
+            };
             this.dom.addEventListener(Fudge.EVENT_EDITOR.SELECT, this.hndEvent);
             this.dom.addEventListener(Fudge.EVENT_EDITOR.MODIFY, this.hndEvent);
             this.setTitle("Animation | ");
         }
-        // public getState(): { [key: string]: string } {
-        //   // TODO: iterate over views and collect their states for reconstruction
-        //   return {};
-        // }
-        hndEvent = async (_event) => {
-            switch (_event.type) {
-                case Fudge.EVENT_EDITOR.SELECT:
-                    let name = _event.detail.node?.getComponent(ƒ.ComponentAnimation)?.animation?.name;
-                    if (name)
-                        this.setTitle("Animation | " + name);
-                    break;
-            }
-            this.broadcast(_event);
-            _event.stopPropagation();
-        };
     }
     Fudge.PanelAnimation = PanelAnimation;
 })(Fudge || (Fudge = {}));
@@ -2857,6 +2839,47 @@ var Fudge;
                     }]
             };
             super(_container, _state, constructors, config);
+            // TODO: this should be done in ViewRender, drop shouldn't be passed to Panel
+            this.hndDrop = (_event) => {
+                if (!this.views.find(_view => _view instanceof Fudge.ViewRender).dom.contains(_event.target)) // accept drop only from render view
+                    return;
+                let source = ƒui.Clipboard.dragDrop.get()[0];
+                if (source instanceof ƒ.Graph)
+                    this.dispatch(Fudge.EVENT_EDITOR.SELECT, { detail: { graph: source, node: this.restoreNode(source) } });
+            };
+            this.hndEvent = async (_event) => {
+                const detail = _event.detail;
+                switch (_event.type) {
+                    case Fudge.EVENT_EDITOR.UPDATE: // TODO: inspect if these two should be stopped aswell
+                    case Fudge.EVENT_EDITOR.MODIFY:
+                        break;
+                    case Fudge.EVENT_EDITOR.SELECT:
+                        _event.stopPropagation();
+                        const graph = detail.graph;
+                        if (graph && graph != this.#graph) {
+                            this.storeGraph(graph);
+                            this.setTitle(`${graph.type} | ${graph.name}`);
+                            this.#graph = graph;
+                        }
+                        const node = detail.node;
+                        if (node && node != this.#node) {
+                            this.storeNode(this.#graph, node);
+                            this.#node = node;
+                        }
+                        break;
+                    case Fudge.EVENT_EDITOR.CLOSE:
+                        if (detail.view != this)
+                            return;
+                        if (this.#graph)
+                            this.storeGraph(this.#graph);
+                        if (this.#graph && this.#node)
+                            this.storeNode(this.#graph, this.#node);
+                        return;
+                    default:
+                        _event.stopPropagation();
+                }
+                this.broadcast(_event);
+            };
             this.setTitle("Graph");
             this.dom.addEventListener(Fudge.EVENT_EDITOR.SELECT, this.hndEvent);
             this.dom.addEventListener(Fudge.EVENT_EDITOR.DELETE, this.hndEvent);
@@ -2872,12 +2895,17 @@ var Fudge;
                     return;
                 }
                 if (_state["graph"]) {
-                    ƒ.Project.getResource(_state["graph"]).then((_graph) => {
+                    const restoreGraph = (_graph) => {
                         const node = _state["node"] && ƒ.Node.FIND(_graph, _state["node"]);
                         if (!node && !_graph)
                             return;
                         this.dispatch(Fudge.EVENT_EDITOR.SELECT, { detail: { graph: _graph, node: node } });
-                    });
+                    };
+                    const graph = ƒ.Project.getResource(_state["graph"]);
+                    if (graph instanceof Promise)
+                        graph.then(restoreGraph);
+                    else
+                        restoreGraph(graph);
                 }
             });
         }
@@ -2889,47 +2917,6 @@ var Fudge;
                 state["node"] = ƒ.Node.PATH_FROM_TO(this.#graph, this.#node);
             return state;
         }
-        // TODO: this should be done in ViewRender, drop shouldn't be passed to Panel
-        hndDrop = (_event) => {
-            if (!this.views.find(_view => _view instanceof Fudge.ViewRender).dom.contains(_event.target)) // accept drop only from render view
-                return;
-            let source = ƒui.Clipboard.dragDrop.get()[0];
-            if (source instanceof ƒ.Graph)
-                this.dispatch(Fudge.EVENT_EDITOR.SELECT, { detail: { graph: source, node: this.restoreNode(source) } });
-        };
-        hndEvent = async (_event) => {
-            const detail = _event.detail;
-            switch (_event.type) {
-                case Fudge.EVENT_EDITOR.UPDATE: // TODO: inspect if these two should be stopped aswell
-                case Fudge.EVENT_EDITOR.MODIFY:
-                    break;
-                case Fudge.EVENT_EDITOR.SELECT:
-                    _event.stopPropagation();
-                    const graph = detail.graph;
-                    if (graph && graph != this.#graph) {
-                        this.storeGraph(graph);
-                        this.setTitle(`${graph.type} | ${graph.name}`);
-                        this.#graph = graph;
-                    }
-                    const node = detail.node;
-                    if (node && node != this.#node) {
-                        this.storeNode(this.#graph, node);
-                        this.#node = node;
-                    }
-                    break;
-                case Fudge.EVENT_EDITOR.CLOSE:
-                    if (detail.view != this)
-                        return;
-                    if (this.#graph)
-                        this.storeGraph(this.#graph);
-                    if (this.#graph && this.#node)
-                        this.storeNode(this.#graph, this.#node);
-                    return;
-                default:
-                    _event.stopPropagation();
-            }
-            this.broadcast(_event);
-        };
         storeNode(_graph, _selected) {
             sessionStorage.setItem(`${this.id}_${_graph.idResource}`, ƒ.Node.PATH_FROM_TO(_graph, _selected));
         }
@@ -2999,17 +2986,17 @@ var Fudge;
                     }]
             };
             super(_container, _state, { [Fudge.VIEW.PARTICLE_SYSTEM]: Fudge.ViewParticleSystem }, config);
+            // public getState(): { [key: string]: string } {
+            //   // TODO: iterate over views and collect their states for reconstruction
+            //   return {};
+            // }
+            this.hndEvent = async (_event) => {
+                this.broadcast(_event);
+                // _event.stopPropagation();
+            };
             this.dom.addEventListener(Fudge.EVENT_EDITOR.CLOSE, this.hndEvent);
             this.setTitle(ƒ.ParticleSystem.name);
         }
-        // public getState(): { [key: string]: string } {
-        //   // TODO: iterate over views and collect their states for reconstruction
-        //   return {};
-        // }
-        hndEvent = async (_event) => {
-            this.broadcast(_event);
-            // _event.stopPropagation();
-        };
     }
     Fudge.PanelParticleSystem = PanelParticleSystem;
 })(Fudge || (Fudge = {}));
@@ -3027,7 +3014,8 @@ var Fudge;
                 [Fudge.VIEW.EXTERNAL]: Fudge.ViewExternal,
                 [Fudge.VIEW.PROPERTIES]: Fudge.ViewProperties,
                 [Fudge.VIEW.PREVIEW]: Fudge.ViewPreview,
-                [Fudge.VIEW.SCRIPT]: Fudge.ViewScript
+                [Fudge.VIEW.SCRIPT]: Fudge.ViewScript,
+                [Fudge.VIEW.PROJECT_SETTINGS]: Fudge.ViewProjectSettings
             };
             const config = {
                 type: "column",
@@ -3051,9 +3039,16 @@ var Fudge;
                                         componentType: Fudge.VIEW.EXTERNAL,
                                         title: "External"
                                     }, {
-                                        type: "component",
-                                        componentType: Fudge.VIEW.SCRIPT,
-                                        title: "Script"
+                                        type: "stack",
+                                        content: [{
+                                                type: "component",
+                                                componentType: Fudge.VIEW.SCRIPT,
+                                                title: "Script"
+                                            }, {
+                                                type: "component",
+                                                componentType: Fudge.VIEW.PROJECT_SETTINGS,
+                                                title: "Settings"
+                                            }]
                                     }]
                             }, {
                                 type: "stack",
@@ -3070,6 +3065,31 @@ var Fudge;
                     }]
             };
             super(_container, _state, constructors, config);
+            this.hndEvent = (_event) => {
+                // if (_event.type != EVENT_EDITOR.UPDATE && _event.type != EVENT_EDITOR.CREATE && _event.type != EVENT_EDITOR.DELETE && _event.type != EVENT_EDITOR.MODIFY)
+                //   _event.stopPropagation();
+                // // this.setTitle("Project | " + project.name); //why here and everytime?
+                // if (_event.type == EVENT_EDITOR.CREATE)
+                //   console.log("CREATE");
+                // if (_event.type == ƒui.EVENT.SELECT) {
+                //   this.broadcast(new EditorEvent(EVENT_EDITOR.SELECT, { detail: _event.detail }));
+                // }
+                // else this.broadcast(_event);
+                switch (_event.type) {
+                    case Fudge.EVENT_EDITOR.CREATE:
+                    case Fudge.EVENT_EDITOR.UPDATE:
+                    case Fudge.EVENT_EDITOR.DELETE:
+                    case Fudge.EVENT_EDITOR.MODIFY:
+                        break;
+                    case "itemselect" /* ƒui.EVENT.SELECT */:
+                        this.broadcast(new Fudge.EditorEvent(Fudge.EVENT_EDITOR.SELECT, { detail: _event.detail }));
+                        return;
+                    default:
+                        _event.stopPropagation();
+                        break;
+                }
+                this.broadcast(_event);
+            };
             this.dom.addEventListener("itemselect" /* ƒui.EVENT.SELECT */, this.hndEvent);
             this.dom.addEventListener(Fudge.EVENT_EDITOR.UPDATE, this.hndEvent);
             this.dom.addEventListener(Fudge.EVENT_EDITOR.DELETE, this.hndEvent);
@@ -3079,31 +3099,6 @@ var Fudge;
             this.setTitle("Project | " + Fudge.project.name);
             this.broadcast(new Fudge.EditorEvent(Fudge.EVENT_EDITOR.OPEN, {}));
         }
-        hndEvent = (_event) => {
-            // if (_event.type != EVENT_EDITOR.UPDATE && _event.type != EVENT_EDITOR.CREATE && _event.type != EVENT_EDITOR.DELETE && _event.type != EVENT_EDITOR.MODIFY)
-            //   _event.stopPropagation();
-            // // this.setTitle("Project | " + project.name); //why here and everytime?
-            // if (_event.type == EVENT_EDITOR.CREATE)
-            //   console.log("CREATE");
-            // if (_event.type == ƒui.EVENT.SELECT) {
-            //   this.broadcast(new EditorEvent(EVENT_EDITOR.SELECT, { detail: _event.detail }));
-            // }
-            // else this.broadcast(_event);
-            switch (_event.type) {
-                case Fudge.EVENT_EDITOR.CREATE:
-                case Fudge.EVENT_EDITOR.UPDATE:
-                case Fudge.EVENT_EDITOR.DELETE:
-                case Fudge.EVENT_EDITOR.MODIFY:
-                    break;
-                case "itemselect" /* ƒui.EVENT.SELECT */:
-                    this.broadcast(new Fudge.EditorEvent(Fudge.EVENT_EDITOR.SELECT, { detail: _event.detail }));
-                    return;
-                default:
-                    _event.stopPropagation();
-                    break;
-            }
-            this.broadcast(_event);
-        };
     }
     Fudge.PanelProject = PanelProject;
 })(Fudge || (Fudge = {}));
@@ -3116,19 +3111,98 @@ var Fudge;
      * @authors Lukas Scheuerle, HFU, 2019 | Jonas Plotzky, HFU, 2022 | Jirka Dell'Oro-Friedl, HFU, 2023
      */
     class ViewAnimation extends Fudge.View {
-        keySelected;
-        node;
-        cmpAnimation;
-        animation;
-        playbackTime = 0;
-        propertyList;
-        controller;
-        toolbar;
-        frameInput;
-        time = new ƒ.Time();
-        idInterval;
         constructor(_container, _state) {
             super(_container, _state);
+            this.playbackTime = 0;
+            this.time = new ƒ.Time();
+            this.hndDragOver = (_event) => {
+                _event.dataTransfer.dropEffect = "none";
+                let source = ƒui.Clipboard.dragDrop.get()[0];
+                if (!(source instanceof ƒ.Node && source.getComponent(ƒ.ComponentAnimation)?.animation))
+                    return;
+                _event.dataTransfer.dropEffect = "link";
+                _event.preventDefault();
+                _event.stopPropagation();
+            };
+            this.hndDrop = (_event) => {
+                let source = ƒui.Clipboard.dragDrop.get()[0];
+                this.dispatch(Fudge.EVENT_EDITOR.SELECT, { bubbles: true, detail: { node: source } });
+            };
+            this.hndEvent = (_event) => {
+                switch (_event.type) {
+                    case Fudge.EVENT_EDITOR.SELECT:
+                        if (_event.detail.data instanceof ƒ.AnimationKey) {
+                            this.keySelected = _event.detail.data;
+                            break;
+                        }
+                        if (_event.detail.node != null) {
+                            this.node = _event.detail.node;
+                            this.cmpAnimation = this.node.getComponent(ƒ.ComponentAnimation);
+                            this.contextMenu = this.getContextMenu(this.contextMenuCallback.bind(this));
+                            if (this.cmpAnimation?.animation != this.animation)
+                                this.setAnimation(this.cmpAnimation?.animation);
+                            else
+                                _event.stopPropagation();
+                        }
+                        break;
+                    case Fudge.EVENT_EDITOR.MODIFY:
+                        if (_event.detail.mutable instanceof ƒ.ComponentAnimation) {
+                            // switched animation in a ComponentAnimation
+                            if (this.node == _event.detail.mutable.node)
+                                this.dispatch(Fudge.EVENT_EDITOR.SELECT, { detail: { node: _event.detail.mutable.node } });
+                            break;
+                        }
+                        if (!(_event.detail.view instanceof ViewAnimation || _event.detail.view instanceof Fudge.ViewAnimationSheet))
+                            break;
+                        if (_event.detail.view instanceof Fudge.ViewAnimationSheet)
+                            this.pause();
+                        this.playbackTime = _event.detail.data;
+                        if (!this.animation)
+                            break;
+                        this.frameInput.value = (Math.trunc(this.playbackTime / 1000 * this.animation.fps)).toString();
+                        this.animation.clearCache();
+                        let nodeMutator = this.cmpAnimation?.updateAnimation(this.playbackTime) || {};
+                        this.controller?.update(nodeMutator, this.playbackTime);
+                        this.propertyList.dispatchEvent(new CustomEvent(Fudge.EVENT_EDITOR.MODIFY));
+                        break;
+                    case "input" /* ƒui.EVENT.INPUT */:
+                    case "focusin" /* ƒui.EVENT.FOCUS_IN */:
+                        let target = _event.target;
+                        if (target instanceof ƒui.CustomElementDigit)
+                            target = target.parentElement;
+                        if (target instanceof ƒui.CustomElementStepper) {
+                            this.controller.updateSequence(this.playbackTime, target, _event.type == "input" /* ƒui.EVENT.INPUT */);
+                        }
+                        this.animate();
+                        break;
+                }
+            };
+            this.hndToolbarClick = (_event) => {
+                let target = _event.target;
+                switch (target.id) {
+                    case "previous":
+                        this.playbackTime = this.controller.nextKey(this.playbackTime, "backward");
+                        this.animate();
+                        break;
+                    case "play":
+                        if (this.idInterval == null) {
+                            target.id = "pause";
+                            this.time.set(this.playbackTime);
+                            this.idInterval = window.setInterval(() => {
+                                this.playbackTime = this.time.get() % this.animation.totalTime;
+                                this.animate();
+                            }, 1000 / this.animation.fps);
+                        }
+                        break;
+                    case "pause":
+                        this.pause();
+                        break;
+                    case "next":
+                        this.playbackTime = this.controller.nextKey(this.playbackTime, "forward");
+                        this.animate();
+                        break;
+                }
+            };
             this.setAnimation(null);
             this.createToolbar();
             let title = "● Rightclick to add a property to animate\n";
@@ -3144,19 +3218,6 @@ var Fudge;
             this.dom.addEventListener("dragover" /* ƒui.EVENT.DRAG_OVER */, this.hndDragOver);
             this.dom.addEventListener("drop" /* ƒui.EVENT.DROP */, this.hndDrop);
         }
-        hndDragOver = (_event) => {
-            _event.dataTransfer.dropEffect = "none";
-            let source = ƒui.Clipboard.dragDrop.get()[0];
-            if (!(source instanceof ƒ.Node && source.getComponent(ƒ.ComponentAnimation)?.animation))
-                return;
-            _event.dataTransfer.dropEffect = "link";
-            _event.preventDefault();
-            _event.stopPropagation();
-        };
-        hndDrop = (_event) => {
-            let source = ƒui.Clipboard.dragDrop.get()[0];
-            this.dispatch(Fudge.EVENT_EDITOR.SELECT, { bubbles: true, detail: { node: source } });
-        };
         //#region context menu
         getContextMenu(_callback) {
             const menu = new Fudge.remote.Menu();
@@ -3205,7 +3266,7 @@ var Fudge;
                     path.push("components");
                     path.push(_component.type);
                     path.push(_index.toString());
-                    let mutator = _component.getMutatorForAnimation();
+                    let mutator = _component.getMutator();
                     if (mutator && Object.keys(mutator).length > 0) {
                         let item;
                         item = new Fudge.remote.MenuItem({ label: _component.type, submenu: this.getMutatorSubmenu(mutator, path, _callback) });
@@ -3253,7 +3314,8 @@ var Fudge;
                 .map(_id => {
                 let button = document.createElement("button");
                 button.id = _id;
-                button.className = "buttonIcon";
+                button.classList.add("buttonIcon");
+                button.classList.add("buttonPlayback");
                 button.onclick = this.hndToolbarClick;
                 return button;
             })
@@ -3268,55 +3330,6 @@ var Fudge;
             });
             this.toolbar.appendChild(this.frameInput);
         }
-        hndEvent = (_event) => {
-            switch (_event.type) {
-                case Fudge.EVENT_EDITOR.SELECT:
-                    if (_event.detail.data instanceof ƒ.AnimationKey) {
-                        this.keySelected = _event.detail.data;
-                        break;
-                    }
-                    if (_event.detail.node != null) {
-                        this.node = _event.detail.node;
-                        this.cmpAnimation = this.node.getComponent(ƒ.ComponentAnimation);
-                        this.contextMenu = this.getContextMenu(this.contextMenuCallback.bind(this));
-                        if (this.cmpAnimation?.animation != this.animation)
-                            this.setAnimation(this.cmpAnimation?.animation);
-                        else
-                            _event.stopPropagation();
-                    }
-                    break;
-                case Fudge.EVENT_EDITOR.MODIFY:
-                    if (_event.detail.mutable instanceof ƒ.ComponentAnimation) {
-                        // switched animation in a ComponentAnimation
-                        if (this.node == _event.detail.mutable.node)
-                            this.dispatch(Fudge.EVENT_EDITOR.SELECT, { detail: { node: _event.detail.mutable.node } });
-                        break;
-                    }
-                    if (!(_event.detail.view instanceof ViewAnimation || _event.detail.view instanceof Fudge.ViewAnimationSheet))
-                        break;
-                    if (_event.detail.view instanceof Fudge.ViewAnimationSheet)
-                        this.pause();
-                    this.playbackTime = _event.detail.data;
-                    if (!this.animation)
-                        break;
-                    this.frameInput.value = (Math.trunc(this.playbackTime / 1000 * this.animation.fps)).toString();
-                    this.animation.clearCache();
-                    let nodeMutator = this.cmpAnimation?.updateAnimation(this.playbackTime) || {};
-                    this.controller?.update(nodeMutator, this.playbackTime);
-                    this.propertyList.dispatchEvent(new CustomEvent(Fudge.EVENT_EDITOR.MODIFY));
-                    break;
-                case "input" /* ƒui.EVENT.INPUT */:
-                case "focusin" /* ƒui.EVENT.FOCUS_IN */:
-                    let target = _event.target;
-                    if (target instanceof ƒui.CustomElementDigit)
-                        target = target.parentElement;
-                    if (target instanceof ƒui.CustomElementStepper) {
-                        this.controller.updateSequence(this.playbackTime, target, _event.type == "input" /* ƒui.EVENT.INPUT */);
-                    }
-                    this.animate();
-                    break;
-            }
-        };
         setAnimation(_animation) {
             if (_animation) {
                 this.dom.innerHTML = "";
@@ -3348,32 +3361,6 @@ var Fudge;
         animate() {
             this.dispatch(Fudge.EVENT_EDITOR.MODIFY, { bubbles: true, detail: { data: this.playbackTime } });
         }
-        hndToolbarClick = (_event) => {
-            let target = _event.target;
-            switch (target.id) {
-                case "previous":
-                    this.playbackTime = this.controller.nextKey(this.playbackTime, "backward");
-                    this.animate();
-                    break;
-                case "play":
-                    if (this.idInterval == null) {
-                        target.id = "pause";
-                        this.time.set(this.playbackTime);
-                        this.idInterval = window.setInterval(() => {
-                            this.playbackTime = this.time.get() % this.animation.totalTime;
-                            this.animate();
-                        }, 1000 / this.animation.fps);
-                    }
-                    break;
-                case "pause":
-                    this.pause();
-                    break;
-                case "next":
-                    this.playbackTime = this.controller.nextKey(this.playbackTime, "forward");
-                    this.animate();
-                    break;
-            }
-        };
         pause() {
             if (this.idInterval == null)
                 return;
@@ -3397,34 +3384,220 @@ var Fudge;
      * @authors Lukas Scheuerle, HFU, 2019 | Jonas Plotzky, HFU, 2022
      */
     class ViewAnimationSheet extends Fudge.View {
-        static KEY_SIZE = 6; // width and height in px
-        static TIMELINE_HEIGHT = 30.5; // in px, keep .5 at end for odd line width
-        static EVENTS_HEIGHT = 30; // in px
-        static SCALE_WIDTH = 40; // in px
-        static PIXEL_PER_MILLISECOND = 1; // at scaling 1
-        static PIXEL_PER_VALUE = 100; // at scaling 1
-        static MINIMUM_PIXEL_PER_STEP = 60; // at any scaling, for both x and y
-        static STANDARD_ANIMATION_LENGTH = 1000; // in miliseconds, used when animation length is falsy
-        animation;
-        playbackTime = 0;
-        canvas = document.createElement("canvas");
-        crc2 = this.canvas.getContext("2d");
-        eventInput = document.createElement("input");
-        scrollContainer = document.createElement("div");
-        scrollBody = document.createElement("div");
-        mtxWorldToScreen = new ƒ.Matrix3x3();
-        selectedKey;
-        selectedEvent;
-        keys = [];
-        sequences = [];
-        events = [];
-        slopeHooks = [];
-        documentStyle = window.getComputedStyle(document.documentElement);
-        posPanStart = new ƒ.Vector2();
-        posRightClick = new ƒ.Vector2();
+        static { this.KEY_SIZE = 6; } // width and height in px
+        static { this.TIMELINE_HEIGHT = 30.5; } // in px, keep .5 at end for odd line width
+        static { this.EVENTS_HEIGHT = 30; } // in px
+        static { this.SCALE_WIDTH = 40; } // in px
+        static { this.PIXEL_PER_MILLISECOND = 1; } // at scaling 1
+        static { this.PIXEL_PER_VALUE = 100; } // at scaling 1
+        static { this.MINIMUM_PIXEL_PER_STEP = 60; } // at any scaling, for both x and y
+        static { this.STANDARD_ANIMATION_LENGTH = 1000; } // in miliseconds, used when animation length is falsy
         #mode;
         constructor(_container, _state) {
             super(_container, _state);
+            this.playbackTime = 0;
+            this.canvas = document.createElement("canvas");
+            this.crc2 = this.canvas.getContext("2d");
+            this.eventInput = document.createElement("input");
+            this.scrollContainer = document.createElement("div");
+            this.scrollBody = document.createElement("div");
+            this.mtxWorldToScreen = new ƒ.Matrix3x3();
+            this.keys = [];
+            this.sequences = [];
+            this.events = [];
+            this.slopeHooks = [];
+            this.documentStyle = window.getComputedStyle(document.documentElement);
+            this.posPanStart = new ƒ.Vector2();
+            this.posRightClick = new ƒ.Vector2();
+            //#region context menu
+            this.openContextMenuSheet = (_event) => {
+                this.contextMenu.items.forEach(_item => _item.visible = false);
+                if (this.posRightClick.y > ViewAnimationSheet.TIMELINE_HEIGHT && this.posRightClick.y < ViewAnimationSheet.TIMELINE_HEIGHT + ViewAnimationSheet.EVENTS_HEIGHT) { // click on events
+                    let deleteEvent = this.events.find(_object => this.crc2.isPointInPath(_object.path2D, this.posRightClick.x, this.posRightClick.y));
+                    if (deleteEvent) {
+                        if (deleteEvent.type == "event")
+                            this.contextMenu.getMenuItemById("Delete Event").visible = true;
+                        else
+                            this.contextMenu.getMenuItemById("Delete Label").visible = true;
+                        Reflect.set(this.contextMenu, "targetEvent", deleteEvent);
+                    }
+                    else {
+                        this.contextMenu.getMenuItemById("Add Label").visible = true;
+                        this.contextMenu.getMenuItemById("Add Event").visible = true;
+                        Reflect.set(this.contextMenu, "targetTime", this.screenToTime(this.posRightClick.x));
+                    }
+                    this.openContextMenu(_event);
+                }
+                if (this.posRightClick.y > ViewAnimationSheet.TIMELINE_HEIGHT + ViewAnimationSheet.EVENTS_HEIGHT) {
+                    let targetKey = this.keys.find(_object => this.crc2.isPointInPath(_object.path2D, this.posRightClick.x, this.posRightClick.y));
+                    if (targetKey) {
+                        this.contextMenu.getMenuItemById("Delete Key").visible = true;
+                        Reflect.set(this.contextMenu, "targetKey", targetKey);
+                    }
+                    else {
+                        this.contextMenu.getMenuItemById(SHEET_MODE.DOPE).visible = this.mode != SHEET_MODE.DOPE;
+                        this.contextMenu.getMenuItemById(SHEET_MODE.CURVES).visible = this.mode != SHEET_MODE.CURVES;
+                    }
+                    this.openContextMenu(_event);
+                }
+            };
+            //#endregion
+            //#region event handling
+            this.hndEvent = (_event) => {
+                switch (_event.type) {
+                    case Fudge.EVENT_EDITOR.SELECT:
+                        if (_event.detail.view == this)
+                            break;
+                        if (_event.detail.node != null) {
+                            this.animation = _event.detail.node?.getComponent(ƒ.ComponentAnimation)?.animation;
+                            // this.animation.removeEventListener(ƒ.EVENT.MUTATE, () => this.resetView);
+                            this.animation?.addEventListener("mutate" /* ƒ.EVENT.MUTATE */, () => {
+                                this.resetView();
+                                this.animate();
+                                this.draw(true);
+                            });
+                            this.resetView();
+                            this.draw(true);
+                        }
+                        if (_event.detail.data instanceof ƒ.AnimationKey) {
+                            this.selectedKey = this.keys.find(_key => _key.data == _event.detail.data);
+                            this.draw();
+                            break;
+                        }
+                        if (_event.detail.data != null) {
+                            this.sequences = _event.detail.data;
+                            this.draw();
+                        }
+                        break;
+                    case Fudge.EVENT_EDITOR.MODIFY:
+                        this.playbackTime = _event.detail.data;
+                        this.draw();
+                        this.dispatch(Fudge.EVENT_EDITOR.UPDATE, { bubbles: true });
+                        break;
+                }
+            };
+            this.hndPointerDown = (_event) => {
+                _event.preventDefault();
+                this.canvas.focus();
+                const findObject = _object => this.crc2.isPointInPath(_object.path2D, _event.offsetX, _event.offsetY);
+                switch (_event.buttons) {
+                    case 1:
+                        if (_event.offsetY > _event.target.clientHeight) // clicked on scroll bar
+                            this.scrollContainer.onscroll = this.hndScroll;
+                        else if (_event.offsetY <= ViewAnimationSheet.TIMELINE_HEIGHT) {
+                            this.hndPointerMoveTimeline(_event);
+                            this.scrollContainer.onpointermove = this.hndPointerMoveTimeline;
+                        }
+                        else if (this.slopeHooks.some(_hook => this.crc2.isPointInPath(_hook, _event.offsetX, _event.offsetY))) {
+                            this.scrollContainer.onpointermove = this.hndPointerMoveSlope;
+                        }
+                        else {
+                            let selected = this.keys.find(findObject) ||
+                                this.events.find(findObject);
+                            if (!selected) {
+                                this.selectedKey = null;
+                                this.selectedEvent = null;
+                                this.dispatch(Fudge.EVENT_EDITOR.SELECT, { bubbles: true, detail: { data: null } });
+                            }
+                            else
+                                switch (selected.type) {
+                                    case "label":
+                                    case "event":
+                                        this.selectedEvent = selected;
+                                        this.scrollContainer.onpointermove = this.hndPointerMoveDragEvent;
+                                        break;
+                                    case "key":
+                                        this.selectedKey = selected;
+                                        this.scrollContainer.onpointermove = this.hndPointerMoveDragKey;
+                                        this.dispatch(Fudge.EVENT_EDITOR.SELECT, { bubbles: true, detail: { data: this.selectedKey.data } });
+                                        this.playbackTime = this.selectedKey.data.time;
+                                        this.animate();
+                                        break;
+                                }
+                            this.draw();
+                        }
+                        break;
+                    case 2:
+                        this.posRightClick.x = _event.offsetX;
+                        this.posRightClick.y = _event.offsetY;
+                        break;
+                    case 4:
+                        this.posPanStart = this.screenToWorldPoint(_event.offsetX, _event.offsetY);
+                        this.scrollContainer.onpointermove = this.hndPointerMovePan;
+                        break;
+                }
+            };
+            this.hndPointerMoveTimeline = (_event) => {
+                _event.preventDefault();
+                this.playbackTime = this.screenToTime(_event.offsetX);
+                this.animate();
+            };
+            this.hndPointerMoveSlope = (_event) => {
+                _event.preventDefault();
+                let vctDelta = ƒ.Vector2.DIFFERENCE(new ƒ.Vector2(_event.offsetX, _event.offsetY), this.worldToScreenPoint(this.selectedKey.data.time, this.selectedKey.data.value));
+                vctDelta.transform(ƒ.Matrix3x3.SCALING(ƒ.Matrix3x3.INVERSE(this.mtxWorldToScreen).scaling));
+                let slope = vctDelta.y / vctDelta.x;
+                this.selectedKey.data.slopeIn = slope;
+                this.selectedKey.data.slopeOut = slope;
+                this.animate();
+            };
+            this.hndPointerMovePan = (_event) => {
+                _event.preventDefault();
+                let translation = ƒ.Vector2.DIFFERENCE(this.screenToWorldPoint(_event.offsetX, _event.offsetY), this.posPanStart);
+                if (this.mode == SHEET_MODE.DOPE)
+                    translation.y = 0;
+                this.mtxWorldToScreen.translate(translation);
+                this.draw(true);
+            };
+            this.hndPointerMoveDragKey = (_event) => {
+                _event.preventDefault();
+                let translation = this.screenToWorldPoint(_event.offsetX, _event.offsetY);
+                let pixelPerFrame = 1000 / this.animation.fps;
+                translation.x = Math.max(0, translation.x);
+                translation.x = Math.round(translation.x / pixelPerFrame) * pixelPerFrame;
+                let key = this.selectedKey.data;
+                let sequence = this.sequences.find(_sequence => _sequence.data.getKeys().includes(key)).data;
+                sequence.modifyKey(key, translation.x, this.mode == SHEET_MODE.DOPE || _event.shiftKey ? null : translation.y);
+                this.animation.calculateTotalTime();
+                this.playbackTime = key.time;
+                this.animate();
+            };
+            this.hndPointerMoveDragEvent = (_event) => {
+                _event.preventDefault();
+                let time = this.screenToTime(_event.offsetX);
+                if (this.selectedEvent.type == "event")
+                    this.animation.setEvent(this.selectedEvent.data, time);
+                else
+                    this.animation.labels[this.selectedEvent.data] = time;
+                this.draw();
+            };
+            this.hndPointerUp = (_event) => {
+                _event.preventDefault();
+                if (this.scrollContainer.onscroll)
+                    this.draw(true);
+                this.scrollContainer.onscroll = undefined;
+                this.scrollContainer.onpointermove = undefined;
+            };
+            this.hndWheel = (_event) => {
+                _event.preventDefault();
+                if (_event.buttons != 0)
+                    return;
+                let zoomFactor = _event.deltaY < 0 ? 1.05 : 0.95;
+                let posCursorWorld = this.screenToWorldPoint(_event.offsetX, _event.offsetY);
+                let x = _event.shiftKey ? 1 : zoomFactor;
+                let y = _event.ctrlKey || this.mode == SHEET_MODE.DOPE ? 1 : zoomFactor;
+                this.mtxWorldToScreen.translate(posCursorWorld);
+                this.mtxWorldToScreen.scale(new ƒ.Vector2(x, y));
+                this.mtxWorldToScreen.translate(ƒ.Vector2.SCALE(posCursorWorld, -1));
+                this.draw(true);
+            };
+            this.hndScroll = (_event) => {
+                _event.preventDefault();
+                let translation = this.mtxWorldToScreen.translation;
+                translation.x = -this.scrollContainer.scrollLeft + ViewAnimationSheet.SCALE_WIDTH;
+                this.mtxWorldToScreen.translation = translation;
+                this.draw();
+            };
             // maybe use this solution for all views?
             this.dom.style.position = "absolute";
             this.dom.style.inset = "0";
@@ -3483,38 +3656,6 @@ var Fudge;
             this.resetView();
             this.draw(true);
         }
-        //#region context menu
-        openContextMenuSheet = (_event) => {
-            this.contextMenu.items.forEach(_item => _item.visible = false);
-            if (this.posRightClick.y > ViewAnimationSheet.TIMELINE_HEIGHT && this.posRightClick.y < ViewAnimationSheet.TIMELINE_HEIGHT + ViewAnimationSheet.EVENTS_HEIGHT) { // click on events
-                let deleteEvent = this.events.find(_object => this.crc2.isPointInPath(_object.path2D, this.posRightClick.x, this.posRightClick.y));
-                if (deleteEvent) {
-                    if (deleteEvent.type == "event")
-                        this.contextMenu.getMenuItemById("Delete Event").visible = true;
-                    else
-                        this.contextMenu.getMenuItemById("Delete Label").visible = true;
-                    Reflect.set(this.contextMenu, "targetEvent", deleteEvent);
-                }
-                else {
-                    this.contextMenu.getMenuItemById("Add Label").visible = true;
-                    this.contextMenu.getMenuItemById("Add Event").visible = true;
-                    Reflect.set(this.contextMenu, "targetTime", this.screenToTime(this.posRightClick.x));
-                }
-                this.openContextMenu(_event);
-            }
-            if (this.posRightClick.y > ViewAnimationSheet.TIMELINE_HEIGHT + ViewAnimationSheet.EVENTS_HEIGHT) {
-                let targetKey = this.keys.find(_object => this.crc2.isPointInPath(_object.path2D, this.posRightClick.x, this.posRightClick.y));
-                if (targetKey) {
-                    this.contextMenu.getMenuItemById("Delete Key").visible = true;
-                    Reflect.set(this.contextMenu, "targetKey", targetKey);
-                }
-                else {
-                    this.contextMenu.getMenuItemById(SHEET_MODE.DOPE).visible = this.mode != SHEET_MODE.DOPE;
-                    this.contextMenu.getMenuItemById(SHEET_MODE.CURVES).visible = this.mode != SHEET_MODE.CURVES;
-                }
-                this.openContextMenu(_event);
-            }
-        };
         getContextMenu(_callback) {
             const menu = new Fudge.remote.Menu();
             let item;
@@ -3921,163 +4062,6 @@ var Fudge;
                 this.crc2.fillRect(posScreen.x - ViewAnimationSheet.KEY_SIZE / 2, ViewAnimationSheet.TIMELINE_HEIGHT + ViewAnimationSheet.EVENTS_HEIGHT, ViewAnimationSheet.KEY_SIZE, posScreen.y - ViewAnimationSheet.TIMELINE_HEIGHT - ViewAnimationSheet.EVENTS_HEIGHT);
             }
         }
-        //#endregion
-        //#region event handling
-        hndEvent = (_event) => {
-            switch (_event.type) {
-                case Fudge.EVENT_EDITOR.SELECT:
-                    if (_event.detail.view == this)
-                        break;
-                    if (_event.detail.node != null) {
-                        this.animation = _event.detail.node?.getComponent(ƒ.ComponentAnimation)?.animation;
-                        // this.animation.removeEventListener(ƒ.EVENT.MUTATE, () => this.resetView);
-                        this.animation?.addEventListener("mutate" /* ƒ.EVENT.MUTATE */, () => {
-                            this.resetView();
-                            this.animate();
-                            this.draw(true);
-                        });
-                        this.resetView();
-                        this.draw(true);
-                    }
-                    if (_event.detail.data instanceof ƒ.AnimationKey) {
-                        this.selectedKey = this.keys.find(_key => _key.data == _event.detail.data);
-                        this.draw();
-                        break;
-                    }
-                    if (_event.detail.data != null) {
-                        this.sequences = _event.detail.data;
-                        this.draw();
-                    }
-                    break;
-                case Fudge.EVENT_EDITOR.MODIFY:
-                    this.playbackTime = _event.detail.data;
-                    this.draw();
-                    this.dispatch(Fudge.EVENT_EDITOR.UPDATE, { bubbles: true });
-                    break;
-            }
-        };
-        hndPointerDown = (_event) => {
-            _event.preventDefault();
-            this.canvas.focus();
-            const findObject = _object => this.crc2.isPointInPath(_object.path2D, _event.offsetX, _event.offsetY);
-            switch (_event.buttons) {
-                case 1:
-                    if (_event.offsetY > _event.target.clientHeight) // clicked on scroll bar
-                        this.scrollContainer.onscroll = this.hndScroll;
-                    else if (_event.offsetY <= ViewAnimationSheet.TIMELINE_HEIGHT) {
-                        this.hndPointerMoveTimeline(_event);
-                        this.scrollContainer.onpointermove = this.hndPointerMoveTimeline;
-                    }
-                    else if (this.slopeHooks.some(_hook => this.crc2.isPointInPath(_hook, _event.offsetX, _event.offsetY))) {
-                        this.scrollContainer.onpointermove = this.hndPointerMoveSlope;
-                    }
-                    else {
-                        let selected = this.keys.find(findObject) ||
-                            this.events.find(findObject);
-                        if (!selected) {
-                            this.selectedKey = null;
-                            this.selectedEvent = null;
-                            this.dispatch(Fudge.EVENT_EDITOR.SELECT, { bubbles: true, detail: { data: null } });
-                        }
-                        else
-                            switch (selected.type) {
-                                case "label":
-                                case "event":
-                                    this.selectedEvent = selected;
-                                    this.scrollContainer.onpointermove = this.hndPointerMoveDragEvent;
-                                    break;
-                                case "key":
-                                    this.selectedKey = selected;
-                                    this.scrollContainer.onpointermove = this.hndPointerMoveDragKey;
-                                    this.dispatch(Fudge.EVENT_EDITOR.SELECT, { bubbles: true, detail: { data: this.selectedKey.data } });
-                                    this.playbackTime = this.selectedKey.data.time;
-                                    this.animate();
-                                    break;
-                            }
-                        this.draw();
-                    }
-                    break;
-                case 2:
-                    this.posRightClick.x = _event.offsetX;
-                    this.posRightClick.y = _event.offsetY;
-                    break;
-                case 4:
-                    this.posPanStart = this.screenToWorldPoint(_event.offsetX, _event.offsetY);
-                    this.scrollContainer.onpointermove = this.hndPointerMovePan;
-                    break;
-            }
-        };
-        hndPointerMoveTimeline = (_event) => {
-            _event.preventDefault();
-            this.playbackTime = this.screenToTime(_event.offsetX);
-            this.animate();
-        };
-        hndPointerMoveSlope = (_event) => {
-            _event.preventDefault();
-            let vctDelta = ƒ.Vector2.DIFFERENCE(new ƒ.Vector2(_event.offsetX, _event.offsetY), this.worldToScreenPoint(this.selectedKey.data.time, this.selectedKey.data.value));
-            vctDelta.transform(ƒ.Matrix3x3.SCALING(ƒ.Matrix3x3.INVERSE(this.mtxWorldToScreen).scaling));
-            let slope = vctDelta.y / vctDelta.x;
-            this.selectedKey.data.slopeIn = slope;
-            this.selectedKey.data.slopeOut = slope;
-            this.animate();
-        };
-        hndPointerMovePan = (_event) => {
-            _event.preventDefault();
-            let translation = ƒ.Vector2.DIFFERENCE(this.screenToWorldPoint(_event.offsetX, _event.offsetY), this.posPanStart);
-            if (this.mode == SHEET_MODE.DOPE)
-                translation.y = 0;
-            this.mtxWorldToScreen.translate(translation);
-            this.draw(true);
-        };
-        hndPointerMoveDragKey = (_event) => {
-            _event.preventDefault();
-            let translation = this.screenToWorldPoint(_event.offsetX, _event.offsetY);
-            let pixelPerFrame = 1000 / this.animation.fps;
-            translation.x = Math.max(0, translation.x);
-            translation.x = Math.round(translation.x / pixelPerFrame) * pixelPerFrame;
-            let key = this.selectedKey.data;
-            let sequence = this.sequences.find(_sequence => _sequence.data.getKeys().includes(key)).data;
-            sequence.modifyKey(key, translation.x, this.mode == SHEET_MODE.DOPE || _event.shiftKey ? null : translation.y);
-            this.animation.calculateTotalTime();
-            this.playbackTime = key.time;
-            this.animate();
-        };
-        hndPointerMoveDragEvent = (_event) => {
-            _event.preventDefault();
-            let time = this.screenToTime(_event.offsetX);
-            if (this.selectedEvent.type == "event")
-                this.animation.setEvent(this.selectedEvent.data, time);
-            else
-                this.animation.labels[this.selectedEvent.data] = time;
-            this.draw();
-        };
-        hndPointerUp = (_event) => {
-            _event.preventDefault();
-            if (this.scrollContainer.onscroll)
-                this.draw(true);
-            this.scrollContainer.onscroll = undefined;
-            this.scrollContainer.onpointermove = undefined;
-        };
-        hndWheel = (_event) => {
-            _event.preventDefault();
-            if (_event.buttons != 0)
-                return;
-            let zoomFactor = _event.deltaY < 0 ? 1.05 : 0.95;
-            let posCursorWorld = this.screenToWorldPoint(_event.offsetX, _event.offsetY);
-            let x = _event.shiftKey ? 1 : zoomFactor;
-            let y = _event.ctrlKey || this.mode == SHEET_MODE.DOPE ? 1 : zoomFactor;
-            this.mtxWorldToScreen.translate(posCursorWorld);
-            this.mtxWorldToScreen.scale(new ƒ.Vector2(x, y));
-            this.mtxWorldToScreen.translate(ƒ.Vector2.SCALE(posCursorWorld, -1));
-            this.draw(true);
-        };
-        hndScroll = (_event) => {
-            _event.preventDefault();
-            let translation = this.mtxWorldToScreen.translation;
-            translation.x = -this.scrollContainer.scrollLeft + ViewAnimationSheet.SCALE_WIDTH;
-            this.mtxWorldToScreen.translation = translation;
-            this.draw();
-        };
         animate() {
             this.dispatch(Fudge.EVENT_EDITOR.MODIFY, { bubbles: true, detail: { data: this.playbackTime } });
         }
@@ -4157,13 +4141,143 @@ var Fudge;
      * @author Jirka Dell'Oro-Friedl, HFU, 2020
      */
     class ViewComponents extends Fudge.View {
-        node;
-        expanded = { ComponentTransform: true };
-        selected = "ComponentTransform";
-        historySave = true;
-        historyTime = performance.now();
         constructor(_container, _state) {
             super(_container, _state);
+            this.expanded = { ComponentTransform: true };
+            this.selected = "ComponentTransform";
+            this.historySave = true;
+            this.historyTime = performance.now();
+            //#endregion
+            this.hndDragOver = (_event) => {
+                if (!this.node)
+                    return;
+                if (this.dom != _event.target)
+                    return;
+                for (let source of ƒui.Clipboard.dragDrop.get()) {
+                    if (source instanceof Fudge.ScriptInfo) {
+                        if (!source.isComponent)
+                            return;
+                    }
+                    else if (!this.findComponentType(source))
+                        return;
+                }
+                // if (this.protectGraphInstance())
+                //   return;
+                _event.dataTransfer.dropEffect = "link";
+                _event.preventDefault();
+                _event.stopPropagation();
+            };
+            this.hndDrop = (_event) => {
+                this.addComponentsFromResources(ƒui.Clipboard.dragDrop.get());
+            };
+            this.hndPaste = () => {
+                this.addComponentsFromResources(ƒui.Clipboard.copyPaste.get());
+            };
+            this.hndEvent = (_event) => {
+                switch (_event.type) {
+                    case "componentAdd" /* ƒ.EVENT.COMPONENT_ADD */:
+                        Fudge.History.save(Fudge.HISTORY.ADD, _event.target.getParent(), _event.target);
+                        break;
+                    case "componentRemove" /* ƒ.EVENT.COMPONENT_REMOVE */:
+                        Fudge.History.save(Fudge.HISTORY.REMOVE, _event.target.getParent(), _event.target);
+                        break;
+                    case Fudge.EVENT_EDITOR.SELECT:
+                        this.node = _event.detail.node || _event.detail.graph;
+                    case Fudge.EVENT_EDITOR.MODIFY:
+                        if (!this.node.getParent() && !(this.node instanceof ƒ.Graph))
+                            this.node = null;
+                        // console.log(_event);
+                        this.fillContent();
+                        break;
+                    case "delete" /* ƒui.EVENT.DELETE */:
+                    case Fudge.EVENT_EDITOR.DELETE:
+                        let component = _event.detail?.mutable;
+                        if (this.protectGraphInstance() || !component)
+                            return;
+                        Fudge.History.save(Fudge.HISTORY.REMOVE, this.node, component);
+                        this.node.removeComponent(component);
+                        this.dispatch(Fudge.EVENT_EDITOR.MODIFY, { bubbles: true });
+                        break;
+                    case "keydown" /* ƒui.EVENT.KEY_DOWN */:
+                    case "click" /* ƒui.EVENT.CLICK */:
+                        if (_event instanceof KeyboardEvent && _event.code != ƒ.KEYBOARD_CODE.SPACE)
+                            break;
+                        let target = _event.target;
+                        if (target.tagName == "SUMMARY")
+                            target = target.parentElement;
+                        if (!(_event.target instanceof HTMLDetailsElement || _event.target))
+                            break;
+                        try {
+                            if (this.dom.replaceChild(target, target)) {
+                                if (_event instanceof KeyboardEvent || this.getSelected() != target) {
+                                    target.expand(true);
+                                    _event.preventDefault();
+                                }
+                                this.select(target);
+                            }
+                        }
+                        catch (_e) { /* */ }
+                        break;
+                    case "expand" /* ƒui.EVENT.EXPAND */:
+                    case "collapse" /* ƒui.EVENT.COLLAPSE */:
+                        this.expanded[_event.target.getAttribute("type")] = (_event.type == "expand" /* ƒui.EVENT.EXPAND */);
+                        break;
+                    case "mutate" /* ƒui.EVENT.MUTATE */:
+                        let controller = Reflect.get(_event.target, "controller");
+                        let mutable = controller?.getMutable();
+                        if (mutable instanceof ƒ.ComponentRigidbody) {
+                            // mutable.initialize(); 
+                            mutable.isInitialized = false;
+                            this.dispatch(Fudge.EVENT_EDITOR.UPDATE, { bubbles: true, detail: { node: this.node } }); // TODO: check if this was necessary, EVENT_EDITOR.UPDATE gets broadcasted by project on ƒ.EVENT.GRAPH_MUTATED, so this was causing a double broadcast of EVENT_EDITOR.UPDATE to ALL views on any change to any component
+                        }
+                        break;
+                    // case ƒui.EVENT.REARRANGE_ARRAY: // no listener for this event
+                    //   this.fillContent();
+                    //   break;
+                    default:
+                        break;
+                }
+            };
+            this.hndKeyboard = (_event) => {
+                if (_event.code == ƒ.KEYBOARD_CODE.V && _event.ctrlKey)
+                    this.hndPaste();
+            };
+            this.hndTransform = (_event) => {
+                if (!this.getSelected())
+                    return;
+                let controller = Reflect.get(this.getSelected(), "controller");
+                let component = controller.getMutable();
+                let mtxTransform = Reflect.get(component, "mtxLocal") || Reflect.get(component, "mtxPivot");
+                if (!mtxTransform)
+                    return;
+                if (this.historySave) {
+                    this.historySave = false;
+                    if (performance.now() > this.historyTime)
+                        Fudge.History.save(Fudge.HISTORY.MUTATE, component, component.getMutator());
+                    setTimeout(() => {
+                        Fudge.History.save(Fudge.HISTORY.MUTATE, component, component.getMutator());
+                        component.mutate(component.getMutator());
+                        this.historySave = true;
+                        this.historyTime = performance.now() + 300;
+                    }, 200);
+                }
+                let dtl = _event.detail.transform;
+                let mtxCamera = dtl.camera.node.mtxWorld;
+                let distance = mtxCamera.getTranslationTo(this.node.mtxWorld).magnitude;
+                if (dtl.transform == Fudge.TRANSFORM.ROTATE)
+                    [dtl.x, dtl.y] = [dtl.y, dtl.x];
+                let value = new ƒ.Vector3();
+                value.x = (dtl.restriction == "x" ? !dtl.inverted : dtl.inverted) ? dtl.x : undefined;
+                value.y = (dtl.restriction == "y" ? !dtl.inverted : dtl.inverted) ? -dtl.y : undefined;
+                value.z = (dtl.restriction == "z" ? !dtl.inverted : dtl.inverted) ?
+                    ((value.y == undefined) ? -dtl.y : dtl.x) : undefined;
+                value = value.map((_c) => _c || 0);
+                if (mtxTransform instanceof ƒ.Matrix4x4)
+                    this.transform3(dtl.transform, value, mtxTransform, distance);
+                if (mtxTransform instanceof ƒ.Matrix3x3)
+                    this.transform2(dtl.transform, value.toVector2(), mtxTransform, 1);
+                // component.mutate(component.getMutator());
+            };
             this.fillContent();
             this.dom.addEventListener(Fudge.EVENT_EDITOR.SELECT, this.hndEvent);
             this.dom.addEventListener(Fudge.EVENT_EDITOR.MODIFY, this.hndEvent);
@@ -4209,7 +4323,7 @@ var Fudge;
         }
         contextMenuCallback(_item, _window, _event) {
             ƒ.Debug.fudge(`MenuSelect: Item-id=${Fudge.CONTEXTMENU[_item.id]}`);
-            let iSubclass = _item["iSubclass"];
+            let iSubclass = Fudge.ContextMenu.getSubclassIndex(_item);
             let component;
             if (this.protectGraphInstance())
                 return;
@@ -4260,32 +4374,6 @@ var Fudge;
             Fudge.History.save(Fudge.HISTORY.ADD, this.node, cmpNew);
             this.dispatch(Fudge.EVENT_EDITOR.MODIFY, { bubbles: true });
         }
-        //#endregion
-        hndDragOver = (_event) => {
-            if (!this.node)
-                return;
-            if (this.dom != _event.target)
-                return;
-            for (let source of ƒui.Clipboard.dragDrop.get()) {
-                if (source instanceof Fudge.ScriptInfo) {
-                    if (!source.isComponent)
-                        return;
-                }
-                else if (!this.findComponentType(source))
-                    return;
-            }
-            // if (this.protectGraphInstance())
-            //   return;
-            _event.dataTransfer.dropEffect = "link";
-            _event.preventDefault();
-            _event.stopPropagation();
-        };
-        hndDrop = (_event) => {
-            this.addComponentsFromResources(ƒui.Clipboard.dragDrop.get());
-        };
-        hndPaste = () => {
-            this.addComponentsFromResources(ƒui.Clipboard.copyPaste.get());
-        };
         addComponentsFromResources(_resources) {
             if (this.protectGraphInstance())
                 return;
@@ -4365,111 +4453,6 @@ var Fudge;
                     this.select(details, false);
             }
         }
-        hndEvent = (_event) => {
-            switch (_event.type) {
-                case "componentAdd" /* ƒ.EVENT.COMPONENT_ADD */:
-                    Fudge.History.save(Fudge.HISTORY.ADD, _event.target.getParent(), _event.target);
-                    break;
-                case "componentRemove" /* ƒ.EVENT.COMPONENT_REMOVE */:
-                    Fudge.History.save(Fudge.HISTORY.REMOVE, _event.target.getParent(), _event.target);
-                    break;
-                case Fudge.EVENT_EDITOR.SELECT:
-                    this.node = _event.detail.node || _event.detail.graph;
-                case Fudge.EVENT_EDITOR.MODIFY:
-                    if (!this.node.getParent() && !(this.node instanceof ƒ.Graph))
-                        this.node = null;
-                    // console.log(_event);
-                    this.fillContent();
-                    break;
-                case "delete" /* ƒui.EVENT.DELETE */:
-                case Fudge.EVENT_EDITOR.DELETE:
-                    let component = _event.detail.mutable;
-                    if (this.protectGraphInstance() || !component)
-                        return;
-                    Fudge.History.save(Fudge.HISTORY.REMOVE, this.node, component);
-                    this.node.removeComponent(component);
-                    this.dispatch(Fudge.EVENT_EDITOR.MODIFY, { bubbles: true });
-                    break;
-                case "keydown" /* ƒui.EVENT.KEY_DOWN */:
-                case "click" /* ƒui.EVENT.CLICK */:
-                    if (_event instanceof KeyboardEvent && _event.code != ƒ.KEYBOARD_CODE.SPACE)
-                        break;
-                    let target = _event.target;
-                    if (target.tagName == "SUMMARY")
-                        target = target.parentElement;
-                    if (!(_event.target instanceof HTMLDetailsElement || _event.target))
-                        break;
-                    try {
-                        if (this.dom.replaceChild(target, target)) {
-                            if (_event instanceof KeyboardEvent || this.getSelected() != target) {
-                                target.expand(true);
-                                _event.preventDefault();
-                            }
-                            this.select(target);
-                        }
-                    }
-                    catch (_e) { /* */ }
-                    break;
-                case "expand" /* ƒui.EVENT.EXPAND */:
-                case "collapse" /* ƒui.EVENT.COLLAPSE */:
-                    this.expanded[_event.target.getAttribute("type")] = (_event.type == "expand" /* ƒui.EVENT.EXPAND */);
-                    break;
-                case "mutate" /* ƒui.EVENT.MUTATE */:
-                    let controller = Reflect.get(_event.target, "controller");
-                    let mutable = controller.getMutable();
-                    if (mutable instanceof ƒ.ComponentRigidbody) {
-                        // mutable.initialize(); 
-                        mutable.isInitialized = false;
-                        this.dispatch(Fudge.EVENT_EDITOR.UPDATE, { bubbles: true, detail: { node: this.node } }); // TODO: check if this was necessary, EVENT_EDITOR.UPDATE gets broadcasted by project on ƒ.EVENT.GRAPH_MUTATED, so this was causing a double broadcast of EVENT_EDITOR.UPDATE to ALL views on any change to any component
-                    }
-                    break;
-                // case ƒui.EVENT.REARRANGE_ARRAY: // no listener for this event
-                //   this.fillContent();
-                //   break;
-                default:
-                    break;
-            }
-        };
-        hndKeyboard = (_event) => {
-            if (_event.code == ƒ.KEYBOARD_CODE.V && _event.ctrlKey)
-                this.hndPaste();
-        };
-        hndTransform = (_event) => {
-            if (!this.getSelected())
-                return;
-            let controller = Reflect.get(this.getSelected(), "controller");
-            let component = controller.getMutable();
-            let mtxTransform = Reflect.get(component, "mtxLocal") || Reflect.get(component, "mtxPivot");
-            if (!mtxTransform)
-                return;
-            if (this.historySave) {
-                this.historySave = false;
-                if (performance.now() > this.historyTime)
-                    Fudge.History.save(Fudge.HISTORY.MUTATE, component, component.getMutator());
-                setTimeout(() => {
-                    Fudge.History.save(Fudge.HISTORY.MUTATE, component, component.getMutator());
-                    component.mutate(component.getMutator());
-                    this.historySave = true;
-                    this.historyTime = performance.now() + 300;
-                }, 200);
-            }
-            let dtl = _event.detail.transform;
-            let mtxCamera = dtl.camera.node.mtxWorld;
-            let distance = mtxCamera.getTranslationTo(this.node.mtxWorld).magnitude;
-            if (dtl.transform == Fudge.TRANSFORM.ROTATE)
-                [dtl.x, dtl.y] = [dtl.y, dtl.x];
-            let value = new ƒ.Vector3();
-            value.x = (dtl.restriction == "x" ? !dtl.inverted : dtl.inverted) ? dtl.x : undefined;
-            value.y = (dtl.restriction == "y" ? !dtl.inverted : dtl.inverted) ? -dtl.y : undefined;
-            value.z = (dtl.restriction == "z" ? !dtl.inverted : dtl.inverted) ?
-                ((value.y == undefined) ? -dtl.y : dtl.x) : undefined;
-            value = value.map((_c) => _c || 0);
-            if (mtxTransform instanceof ƒ.Matrix4x4)
-                this.transform3(dtl.transform, value, mtxTransform, distance);
-            if (mtxTransform instanceof ƒ.Matrix3x3)
-                this.transform2(dtl.transform, value.toVector2(), mtxTransform, 1);
-            // component.mutate(component.getMutator());
-        };
         transform3(_transform, _value, _mtxTransform, _distance) {
             switch (_transform) {
                 case Fudge.TRANSFORM.TRANSLATE:
@@ -4555,11 +4538,85 @@ var Fudge;
      * @author Jirka Dell'Oro-Friedl, HFU, 2020
      */
     class ViewHierarchy extends Fudge.View {
-        graph;
-        tree;
-        selectionPrevious = [];
         constructor(_container, _state) {
             super(_container, _state);
+            this.selectionPrevious = [];
+            //#region EventHandlers
+            this.hndTreeEvent = (_event) => {
+                let node = _event.detail?.data;
+                switch (_event.type) {
+                    case "delete" /* ƒui.EVENT.DELETE */:
+                        this.dispatch(Fudge.EVENT_EDITOR.MODIFY, { bubbles: true });
+                        break;
+                    case "rename" /* ƒui.EVENT.RENAME */:
+                        if (_event.detail.data instanceof ƒ.Graph) {
+                            this.dispatch(Fudge.EVENT_EDITOR.UPDATE, { bubbles: true });
+                        }
+                        break;
+                    case "itemselect" /* ƒui.EVENT.SELECT */:
+                        //only dispatch the event to focus the node, if the node is in the current and the previous selection 
+                        if (this.selectionPrevious.includes(node) && this.selection.includes(node))
+                            this.dispatch(Fudge.EVENT_EDITOR.FOCUS, { bubbles: true, detail: { node: node, view: this } });
+                        this.selectionPrevious = this.selection.slice(0);
+                        this.dispatchToParent(Fudge.EVENT_EDITOR.SELECT, { detail: { node: node, view: this } });
+                        break;
+                }
+            };
+            this.hndKeyboardEvent = async (_event) => {
+                switch (_event.code) {
+                    case ƒ.KEYBOARD_CODE.A:
+                        const focussed = document.activeElement;
+                        if (focussed instanceof ƒui.TreeItem && _event.ctrlKey) {
+                            this.tree.clearSelection();
+                            this.tree.selectAll();
+                        }
+                        break;
+                    case ƒ.KEYBOARD_CODE.DELETE:
+                        // this.tree.delete(await this.tree.controller.delete(null));
+                        // this.contextMenu.getMenuItemById(String(CONTEXTMENU.DELETE_NODE)).click();
+                        break;
+                    case ƒ.KEYBOARD_CODE.INSERT:
+                        this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.ADD_NODE)).click();
+                        break;
+                    case ƒ.KEYBOARD_CODE.BACKSPACE:
+                        this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.ACTIVATE_NODE)).click();
+                        break;
+                }
+            };
+            this.hndEvent = (_event) => {
+                switch (_event.type) {
+                    case "childAppend" /* ƒ.EVENT.CHILD_APPEND */:
+                        Fudge.History.save(Fudge.HISTORY.ADD, _event.target.getParent(), _event.target);
+                        break;
+                    case "childRemove" /* ƒ.EVENT.CHILD_REMOVE */:
+                        Fudge.History.save(Fudge.HISTORY.REMOVE, _event.target.getParent(), _event.target);
+                        break;
+                    case Fudge.EVENT_EDITOR.SELECT:
+                        if (_event.detail.graph)
+                            this.setGraph(_event.detail.graph);
+                        if (_event.detail.node) {
+                            let path = _event.detail.node.getPath();
+                            path = path.slice(path.findIndex((_node => _node instanceof ƒ.Graph)));
+                            this.tree.show(path);
+                            this.tree.controller.selection = [_event.detail.node];
+                            this.tree.displaySelection(this.tree.controller.selection);
+                            this.selectionPrevious = this.selection.slice(0);
+                        }
+                        break;
+                    case Fudge.EVENT_EDITOR.UPDATE:
+                        if (_event.detail.view instanceof Fudge.ViewInternal || _event.detail.sender instanceof Fudge.PanelGraph) {
+                            this.setGraph(this.graph);
+                            if (!this.tree)
+                                break;
+                            this.tree.controller.selection = this.selectionPrevious;
+                            this.tree.displaySelection(this.selectionPrevious);
+                        }
+                        break;
+                    case Fudge.EVENT_EDITOR.CLOSE:
+                        if (this.graph)
+                            this.storeExpanded(this.graph.idResource, this.getExpanded());
+                }
+            };
             this.setGraph(null);
             this.dom.addEventListener(Fudge.EVENT_EDITOR.SELECT, this.hndEvent);
             this.dom.addEventListener(Fudge.EVENT_EDITOR.CLOSE, this.hndEvent);
@@ -4657,79 +4714,6 @@ var Fudge;
             state["expanded"] = this.getExpanded();
             return state;
         }
-        //#region EventHandlers
-        hndTreeEvent = (_event) => {
-            let node = _event.detail?.data;
-            switch (_event.type) {
-                case "delete" /* ƒui.EVENT.DELETE */:
-                    this.dispatch(Fudge.EVENT_EDITOR.MODIFY, { bubbles: true });
-                    break;
-                case "rename" /* ƒui.EVENT.RENAME */:
-                    if (_event.detail.data instanceof ƒ.Graph) {
-                        this.dispatch(Fudge.EVENT_EDITOR.UPDATE, { bubbles: true });
-                    }
-                    break;
-                case "itemselect" /* ƒui.EVENT.SELECT */:
-                    //only dispatch the event to focus the node, if the node is in the current and the previous selection 
-                    if (this.selectionPrevious.includes(node) && this.selection.includes(node))
-                        this.dispatch(Fudge.EVENT_EDITOR.FOCUS, { bubbles: true, detail: { node: node, view: this } });
-                    this.selectionPrevious = this.selection.slice(0);
-                    this.dispatchToParent(Fudge.EVENT_EDITOR.SELECT, { detail: { node: node, view: this } });
-                    break;
-            }
-        };
-        hndKeyboardEvent = async (_event) => {
-            switch (_event.code) {
-                case ƒ.KEYBOARD_CODE.A:
-                    if (_event.ctrlKey) {
-                        this.tree.clearSelection();
-                        this.tree.selectAll();
-                    }
-                    break;
-                case ƒ.KEYBOARD_CODE.DELETE:
-                    // this.tree.delete(await this.tree.controller.delete(null));
-                    // this.contextMenu.getMenuItemById(String(CONTEXTMENU.DELETE_NODE)).click();
-                    break;
-                case ƒ.KEYBOARD_CODE.INSERT:
-                    this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.ADD_NODE)).click();
-                    break;
-                case ƒ.KEYBOARD_CODE.BACKSPACE:
-                    this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.ACTIVATE_NODE)).click();
-                    break;
-            }
-        };
-        hndEvent = (_event) => {
-            switch (_event.type) {
-                case "childAppend" /* ƒ.EVENT.CHILD_APPEND */:
-                    Fudge.History.save(Fudge.HISTORY.ADD, _event.target.getParent(), _event.target);
-                    break;
-                case "childRemove" /* ƒ.EVENT.CHILD_REMOVE */:
-                    Fudge.History.save(Fudge.HISTORY.REMOVE, _event.target.getParent(), _event.target);
-                    break;
-                case Fudge.EVENT_EDITOR.SELECT:
-                    if (_event.detail.graph)
-                        this.setGraph(_event.detail.graph);
-                    if (_event.detail.node) {
-                        let path = _event.detail.node.getPath();
-                        path = path.slice(path.findIndex((_node => _node instanceof ƒ.Graph)));
-                        this.tree.show(path);
-                        this.tree.controller.selection = [_event.detail.node];
-                        this.tree.displaySelection(this.tree.controller.selection);
-                        this.selectionPrevious = this.selection.slice(0);
-                    }
-                    break;
-                case Fudge.EVENT_EDITOR.UPDATE:
-                    if (_event.detail.view instanceof Fudge.ViewInternal || _event.detail.sender instanceof Fudge.PanelGraph) {
-                        this.setGraph(this.graph);
-                        this.tree.controller.selection = this.selectionPrevious;
-                        this.tree.displaySelection(this.selectionPrevious);
-                    }
-                    break;
-                case Fudge.EVENT_EDITOR.CLOSE:
-                    if (this.graph)
-                        this.storeExpanded(this.graph.idResource, this.getExpanded());
-            }
-        };
         //#endregion
         storeExpanded(_idGraph, _expanded) {
             sessionStorage.setItem(`${this.id}_${_idGraph}`, JSON.stringify(_expanded));
@@ -4761,20 +4745,177 @@ var Fudge;
      * @author Jirka Dell'Oro-Friedl, HFU, 2020
      */
     class ViewRender extends Fudge.View {
-        cmrOrbit;
-        cmpOutline;
-        viewport;
-        canvas;
-        graph;
-        node;
-        nodeLight = new ƒ.Node("Illumination"); // keeps light components for dark graphs
-        redrawId;
-        transformator;
-        #selection = [];
+        #selection;
         #canvasResizeObserver;
-        #pointerMoved = false;
+        #pointerMoved;
         constructor(_container, _state) {
             super(_container, _state);
+            this.nodeLight = new ƒ.Node("Illumination"); // keeps light components for dark graphs
+            this.#selection = [];
+            this.#pointerMoved = false;
+            this.openContextMenu = (_event) => {
+                if (!this.#pointerMoved) {
+                    for (const gizmo in this.gizmosFilter)
+                        this.contextMenu.getMenuItemById(gizmo).checked = this.gizmosFilter[gizmo];
+                    this.contextMenu.popup();
+                }
+                this.#pointerMoved = false;
+            };
+            //#endregion
+            this.hndDragOver = (_event) => {
+                _event.dataTransfer.dropEffect = "none";
+                let source = ƒui.Clipboard.dragDrop.get()[0];
+                if (source instanceof ƒ.Graph || source instanceof ƒ.ComponentCamera) {
+                    _event.dataTransfer.dropEffect = "link";
+                    _event.preventDefault();
+                    _event.stopPropagation();
+                }
+            };
+            this.hndDrop = (_event) => {
+                let source = ƒui.Clipboard.dragDrop.get()[0];
+                if (source instanceof ƒ.ComponentCamera) {
+                    // this.setCameraOrthographic(false);
+                    this.viewport.camera = source;
+                    this.redraw();
+                    _event.stopPropagation();
+                    return;
+                }
+            };
+            this.hndPrepare = (_event) => {
+                let switchLight = (_event) => {
+                    let lightsPresent = false;
+                    ƒ.Render.lights.forEach((_array) => lightsPresent ||= _array.length > 0);
+                    this.setTitle(`${lightsPresent ? "RENDER" : "Render"} | ${this.graph.name}`);
+                    if (!lightsPresent)
+                        for (let cmpLight of this.nodeLight.getComponents(ƒ.ComponentLight))
+                            ƒ.Render.addLight(cmpLight);
+                    this.graph.removeEventListener("renderPrepareEnd" /* ƒ.EVENT.RENDER_PREPARE_END */, switchLight);
+                };
+                this.graph.addEventListener("renderPrepareEnd" /* ƒ.EVENT.RENDER_PREPARE_END */, switchLight);
+            };
+            this.hndEvent = (_event) => {
+                let detail = _event.detail;
+                switch (_event.type) {
+                    case "startTransform":
+                        Fudge.History.save(Fudge.HISTORY.MUTATE, this.node.cmpTransform, this.node.cmpTransform.getMutator());
+                        break;
+                    case "endTransform":
+                        this.node.cmpTransform.mutate(this.node.cmpTransform.getMutator());
+                        break;
+                    case Fudge.EVENT_EDITOR.SELECT:
+                        this.node = detail.node;
+                        if (detail.graph) {
+                            this.setGraph(detail.graph);
+                            this.dispatch(Fudge.EVENT_EDITOR.FOCUS, { bubbles: false, detail: { node: detail.node || this.graph } });
+                        }
+                        break;
+                    case Fudge.EVENT_EDITOR.FOCUS:
+                        this.cmrOrbit.mtxLocal.translation = detail.node.mtxWorld.translation;
+                        ƒ.Render.prepare(this.cmrOrbit);
+                        break;
+                    case Fudge.EVENT_EDITOR.CLOSE:
+                        this.setRenderContinously(false);
+                        this.viewport.gizmosSelected = null;
+                        break;
+                    case Fudge.EVENT_EDITOR.UPDATE:
+                        if (!this.viewport.camera.isActive)
+                            this.viewport.camera = this.cmrOrbit.cmpCamera;
+                        break;
+                    case Fudge.EVENT_EDITOR.MODIFY:
+                        if (this.node?.getParent() || this.node instanceof ƒ.Graph)
+                            break;
+                        this.node = null; // deselect disconnected nodes
+                        break;
+                }
+                this.#selection.length = 0;
+                if (this.node)
+                    this.#selection[0] = this.node;
+                this.transformator.mtxLocal = this.node?.mtxLocal;
+                this.transformator.mtxWorld = this.node?.mtxWorld;
+                this.redraw();
+            };
+            this.hndKey = (_event) => {
+                switch (_event.code) {
+                    case ƒ.KEYBOARD_CODE.Q:
+                        this.contextMenu.getMenuItemById(Fudge.TRANSFORM.NONE).click();
+                        break;
+                    case ƒ.KEYBOARD_CODE.W:
+                        this.contextMenu.getMenuItemById(Fudge.TRANSFORM.TRANSLATE).click();
+                        break;
+                    case ƒ.KEYBOARD_CODE.E:
+                        this.contextMenu.getMenuItemById(Fudge.TRANSFORM.ROTATE).click();
+                        break;
+                    case ƒ.KEYBOARD_CODE.R:
+                        this.contextMenu.getMenuItemById(Fudge.TRANSFORM.SCALE).click();
+                        break;
+                    case ƒ.KEYBOARD_CODE.G:
+                        this.contextMenu.getMenuItemById(this.transformator.space == Fudge.TRANSFORM.LOCAL ? Fudge.TRANSFORM.WORLD : Fudge.TRANSFORM.LOCAL).click();
+                        break;
+                    case ƒ.KEYBOARD_CODE.F:
+                        this.dispatch(Fudge.EVENT_EDITOR.FOCUS, { bubbles: false, detail: { node: this.node } });
+                        break;
+                    // case ƒ.KEYBOARD_CODE.Y:
+                    //   if (_event.ctrlKey) {
+                    //     this.transformator.undo();
+                    //     this.redraw();
+                    //     break;
+                    //   }
+                }
+            };
+            this.hndPick = (_event) => {
+                if (this.transformator.selected)
+                    return;
+                let pick = _event.detail;
+                //TODO: watch out, two selects
+                this.dispatch(Fudge.EVENT_EDITOR.SELECT, { bubbles: true, detail: { node: pick.node } });
+                // this.dom.dispatchEvent(new CustomEvent(ƒui.EVENT.SELECT, { bubbles: true, detail: { data: picked } }));
+            };
+            // private animate = (_e: Event) => {
+            //   this.viewport.setGraph(this.graph);
+            //   if (this.canvas.clientHeight > 0 && this.canvas.clientWidth > 0)
+            //     this.viewport.draw();
+            // }
+            this.hndPointer = (_event) => {
+                this.#pointerMoved ||= (_event.movementX != 0 || _event.movementY != 0);
+                this.dom.focus({ preventScroll: true });
+                let restriction;
+                if (ƒ.Keyboard.isPressedOne([ƒ.KEYBOARD_CODE.CTRL_LEFT, ƒ.KEYBOARD_CODE.CTRL_RIGHT]))
+                    restriction = null;
+                else if (ƒ.Keyboard.isPressedOne([ƒ.KEYBOARD_CODE.X]))
+                    restriction = "x";
+                else if (ƒ.Keyboard.isPressedOne([ƒ.KEYBOARD_CODE.Y]))
+                    restriction = "z";
+                else if (ƒ.Keyboard.isPressedOne([ƒ.KEYBOARD_CODE.Z]))
+                    restriction = "y";
+                if (!restriction)
+                    return;
+                this.canvas.requestPointerLock();
+                let data = {
+                    transform: Fudge.Page.modeTransform, restriction: restriction, x: _event.movementX, y: _event.movementY, camera: this.viewport.camera, inverted: _event.shiftKey
+                };
+                this.dispatchToParent(Fudge.EVENT_EDITOR.TRANSFORM, { bubbles: true, detail: { transform: data } });
+                this.dispatchToParent(Fudge.EVENT_EDITOR.UPDATE, {});
+                this.redraw();
+            };
+            this.hndPointerDown = (_event) => {
+                ƒ.Physics.activeInstance = Fudge.Page.getPhysics(this.graph);
+                _event.stopPropagation();
+            };
+            this.redraw = () => {
+                if (this.viewport.rectClient.width == 0 || this.viewport.rectClient.height == 0 || !this.graph)
+                    return;
+                try {
+                    ƒ.Physics.activeInstance = Fudge.Page.getPhysics(this.graph);
+                    ƒ.Physics.connectJoints();
+                    this.viewport.draw();
+                }
+                catch (_error) {
+                    this.setRenderContinously(false);
+                    ƒ.Debug.error(_error);
+                    // console.error(_error);
+                    //nop
+                }
+            };
             this.createUserInterface();
             let title = "● Drop a graph from \"Internal\" here.\n";
             title += "● Use mousebuttons and ctrl-, shift- or alt-key to navigate editor camera.\n";
@@ -4821,7 +4962,7 @@ var Fudge;
             item = new Fudge.remote.MenuItem({
                 label: "Transform", submenu: [
                     { label: "None", id: Fudge.TRANSFORM.NONE, type: "radio", click: _callback, accelerator: "Q" },
-                    { label: "Translate", id: Fudge.TRANSFORM.TRANSLATE, type: "radio", click: _callback, accelerator: "W" },
+                    { label: "Translate", id: Fudge.TRANSFORM.TRANSLATE, type: "radio", click: _callback, accelerator: "W", checked: true },
                     { label: "Rotate", id: Fudge.TRANSFORM.ROTATE, type: "radio", click: _callback, accelerator: "E" },
                     { label: "Scale", id: Fudge.TRANSFORM.SCALE, type: "radio", click: _callback, accelerator: "R" },
                     { type: "separator" },
@@ -4890,34 +5031,6 @@ var Fudge;
                     break;
             }
         }
-        openContextMenu = (_event) => {
-            if (!this.#pointerMoved) {
-                for (const gizmo in this.gizmosFilter)
-                    this.contextMenu.getMenuItemById(gizmo).checked = this.gizmosFilter[gizmo];
-                this.contextMenu.popup();
-            }
-            this.#pointerMoved = false;
-        };
-        //#endregion
-        hndDragOver = (_event) => {
-            _event.dataTransfer.dropEffect = "none";
-            let source = ƒui.Clipboard.dragDrop.get()[0];
-            if (source instanceof ƒ.Graph || source instanceof ƒ.ComponentCamera) {
-                _event.dataTransfer.dropEffect = "link";
-                _event.preventDefault();
-                _event.stopPropagation();
-            }
-        };
-        hndDrop = (_event) => {
-            let source = ƒui.Clipboard.dragDrop.get()[0];
-            if (source instanceof ƒ.ComponentCamera) {
-                // this.setCameraOrthographic(false);
-                this.viewport.camera = source;
-                this.redraw();
-                _event.stopPropagation();
-                return;
-            }
-        };
         getState() {
             let state = super.getState();
             state["gizmosFilter"] = this.gizmosFilter;
@@ -4945,7 +5058,7 @@ var Fudge;
             this.cmrOrbit = FudgeAid.Viewport.expandCameraToInteractiveOrbit(this.viewport, false, undefined, undefined, undefined, redraw, translateOnPick);
             this.viewport.physicsDebugMode = ƒ.PHYSICS_DEBUGMODE.JOINTS_AND_COLLIDER;
             this.viewport.addEventListener("renderPrepareStart" /* ƒ.EVENT.RENDER_PREPARE_START */, this.hndPrepare);
-            this.cmpOutline = new ƒ.ComponentOutline([], ƒ.Color.CSS("DeepPink"), ƒ.Color.CSS("DeepPink", 0.3));
+            this.cmpOutline = new ƒ.ComponentOutline([], ƒ.Color.CSS("Gold"), ƒ.Color.CSS("Gold", 0.3));
             this.cmpOutline.selection = this.#selection;
             cmpCamera.node.addComponent(this.cmpOutline);
             this.setGraph(null);
@@ -4984,149 +5097,15 @@ var Fudge;
         setCameraOrthographic(_on = false) {
             this.viewport.camera = this.cmrOrbit.cmpCamera;
             if (_on) {
-                this.cmrOrbit.cmpCamera.projectCentral(2, 1, ƒ.FIELD_OF_VIEW.DIAGONAL, 10, 20000);
-                this.cmrOrbit.maxDistance = 10000;
-                this.cmrOrbit.distance *= 50;
+                this.cmrOrbit.cmpCamera.projectOrthographic(10);
             }
             else {
-                this.cmrOrbit.cmpCamera.projectCentral(1, 45, ƒ.FIELD_OF_VIEW.DIAGONAL, 0.01, 1000);
-                this.cmrOrbit.maxDistance = 1000;
-                this.cmrOrbit.distance /= 50;
+                this.cmrOrbit.cmpCamera.projectCentral();
             }
             this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.ORTHGRAPHIC_CAMERA)).checked = _on;
             ƒ.Render.prepare(this.cmrOrbit);
             this.redraw();
         }
-        hndPrepare = (_event) => {
-            let switchLight = (_event) => {
-                let lightsPresent = false;
-                ƒ.Render.lights.forEach((_array) => lightsPresent ||= _array.length > 0);
-                this.setTitle(`${lightsPresent ? "RENDER" : "Render"} | ${this.graph.name}`);
-                if (!lightsPresent)
-                    ƒ.Render.addLights(this.nodeLight.getComponents(ƒ.ComponentLight));
-                this.graph.removeEventListener("renderPrepareEnd" /* ƒ.EVENT.RENDER_PREPARE_END */, switchLight);
-            };
-            this.graph.addEventListener("renderPrepareEnd" /* ƒ.EVENT.RENDER_PREPARE_END */, switchLight);
-        };
-        hndEvent = (_event) => {
-            let detail = _event.detail;
-            switch (_event.type) {
-                case "startTransform":
-                    Fudge.History.save(Fudge.HISTORY.MUTATE, this.node.cmpTransform, this.node.cmpTransform.getMutator());
-                    break;
-                case "endTransform":
-                    this.node.cmpTransform.mutate(this.node.cmpTransform.getMutator());
-                    break;
-                case Fudge.EVENT_EDITOR.SELECT:
-                    this.node = detail.node;
-                    if (detail.graph) {
-                        this.setGraph(detail.graph);
-                        this.dispatch(Fudge.EVENT_EDITOR.FOCUS, { bubbles: false, detail: { node: detail.node || this.graph } });
-                    }
-                    break;
-                case Fudge.EVENT_EDITOR.FOCUS:
-                    this.cmrOrbit.mtxLocal.translation = detail.node.mtxWorld.translation;
-                    ƒ.Render.prepare(this.cmrOrbit);
-                    break;
-                case Fudge.EVENT_EDITOR.CLOSE:
-                    this.setRenderContinously(false);
-                    this.viewport.gizmosSelected = null;
-                    break;
-                case Fudge.EVENT_EDITOR.UPDATE:
-                    if (!this.viewport.camera.isActive)
-                        this.viewport.camera = this.cmrOrbit.cmpCamera;
-                    break;
-                case Fudge.EVENT_EDITOR.MODIFY:
-                    if (!this.node.getParent() && !(this.node instanceof ƒ.Graph))
-                        this.node = null;
-                    break;
-            }
-            this.#selection.length = 0;
-            if (this.node)
-                this.#selection[0] = this.node;
-            this.transformator.mtxLocal = this.node?.mtxLocal;
-            this.transformator.mtxWorld = this.node?.mtxWorld;
-            this.redraw();
-        };
-        hndKey = (_event) => {
-            switch (_event.code) {
-                case ƒ.KEYBOARD_CODE.Q:
-                    this.contextMenu.getMenuItemById(Fudge.TRANSFORM.NONE).click();
-                    break;
-                case ƒ.KEYBOARD_CODE.W:
-                    this.contextMenu.getMenuItemById(Fudge.TRANSFORM.TRANSLATE).click();
-                    break;
-                case ƒ.KEYBOARD_CODE.E:
-                    this.contextMenu.getMenuItemById(Fudge.TRANSFORM.ROTATE).click();
-                    break;
-                case ƒ.KEYBOARD_CODE.R:
-                    this.contextMenu.getMenuItemById(Fudge.TRANSFORM.SCALE).click();
-                    break;
-                case ƒ.KEYBOARD_CODE.G:
-                    this.contextMenu.getMenuItemById(this.transformator.space == Fudge.TRANSFORM.LOCAL ? Fudge.TRANSFORM.WORLD : Fudge.TRANSFORM.LOCAL).click();
-                    break;
-                // case ƒ.KEYBOARD_CODE.Y:
-                //   if (_event.ctrlKey) {
-                //     this.transformator.undo();
-                //     this.redraw();
-                //     break;
-                //   }
-            }
-        };
-        hndPick = (_event) => {
-            if (this.transformator.selected)
-                return;
-            let pick = _event.detail;
-            //TODO: watch out, two selects
-            this.dispatch(Fudge.EVENT_EDITOR.SELECT, { bubbles: true, detail: { node: pick.node } });
-            // this.dom.dispatchEvent(new CustomEvent(ƒui.EVENT.SELECT, { bubbles: true, detail: { data: picked } }));
-        };
-        // private animate = (_e: Event) => {
-        //   this.viewport.setGraph(this.graph);
-        //   if (this.canvas.clientHeight > 0 && this.canvas.clientWidth > 0)
-        //     this.viewport.draw();
-        // }
-        hndPointer = (_event) => {
-            this.#pointerMoved ||= (_event.movementX != 0 || _event.movementY != 0);
-            this.dom.focus({ preventScroll: true });
-            let restriction;
-            if (ƒ.Keyboard.isPressedOne([ƒ.KEYBOARD_CODE.CTRL_LEFT, ƒ.KEYBOARD_CODE.CTRL_RIGHT]))
-                restriction = null;
-            else if (ƒ.Keyboard.isPressedOne([ƒ.KEYBOARD_CODE.X]))
-                restriction = "x";
-            else if (ƒ.Keyboard.isPressedOne([ƒ.KEYBOARD_CODE.Y]))
-                restriction = "z";
-            else if (ƒ.Keyboard.isPressedOne([ƒ.KEYBOARD_CODE.Z]))
-                restriction = "y";
-            if (!restriction)
-                return;
-            this.canvas.requestPointerLock();
-            let data = {
-                transform: Fudge.Page.modeTransform, restriction: restriction, x: _event.movementX, y: _event.movementY, camera: this.viewport.camera, inverted: _event.shiftKey
-            };
-            this.dispatchToParent(Fudge.EVENT_EDITOR.TRANSFORM, { bubbles: true, detail: { transform: data } });
-            this.dispatchToParent(Fudge.EVENT_EDITOR.UPDATE, {});
-            this.redraw();
-        };
-        hndPointerDown = (_event) => {
-            ƒ.Physics.activeInstance = Fudge.Page.getPhysics(this.graph);
-            _event.stopPropagation();
-        };
-        redraw = () => {
-            if (this.viewport.rectClient.width == 0 || this.viewport.rectClient.height == 0 || !this.graph)
-                return;
-            try {
-                ƒ.Physics.activeInstance = Fudge.Page.getPhysics(this.graph);
-                ƒ.Physics.connectJoints();
-                this.viewport.draw();
-            }
-            catch (_error) {
-                this.setRenderContinously(false);
-                ƒ.Debug.error(_error);
-                // console.error(_error);
-                //nop
-            }
-        };
         setRenderContinously(_on) {
             if (_on) {
                 this.redrawId = window.setInterval(() => {
@@ -5151,19 +5130,116 @@ var Fudge;
      * @authors Jonas Plotzky, HFU, 2022
      */
     class ViewParticleSystem extends Fudge.View {
-        static PROPERTY_KEYS = ["variables", "mtxLocal", "mtxWorld", "color"];
-        cmpParticleSystem;
-        particleSystem;
-        data;
-        toolbar;
-        toolbarIntervalId;
-        timeScalePlay;
-        tree;
-        controller;
-        errors = [];
-        variables;
+        static { this.PROPERTY_KEYS = ["variables", "mtxLocal", "mtxWorld", "color"]; }
         constructor(_container, _state) {
             super(_container, _state);
+            this.errors = [];
+            //#region context menu
+            this.openContextMenu = (_event) => {
+                let focus = this.tree.getFocussed();
+                if (!focus)
+                    return;
+                this.contextMenu.items.forEach(_item => _item.visible = false);
+                let popup = false;
+                if (focus == this.data) {
+                    let item = this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.ADD_PARTICLE_PROPERTY));
+                    item.visible = true;
+                    item.submenu.items.forEach(_subItem => _subItem.visible = false);
+                    ViewParticleSystem.PROPERTY_KEYS
+                        .filter(_value => !Object.keys(focus).includes(_value))
+                        .forEach(_label => item.submenu.items.find(_item => _item.label == _label).visible = true);
+                    popup = true;
+                }
+                if (focus == this.data.variables || focus == this.data.color || ƒ.ParticleData.isFunction(focus) || ƒ.ParticleData.isTransformation(focus)) {
+                    this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.ADD_PARTICLE_CONSTANT)).visible = true;
+                    this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.ADD_PARTICLE_FUNCTION)).visible = true;
+                    this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.ADD_PARTICLE_CODE)).visible = true;
+                    popup = true;
+                }
+                if (focus == this.data.mtxLocal || focus == this.data.mtxWorld) {
+                    this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.ADD_PARTICLE_TRANSFORMATION)).visible = true;
+                    popup = true;
+                }
+                if (focus != this.data) {
+                    this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.DELETE_PARTICLE_DATA)).visible = true;
+                    popup = true;
+                }
+                if (popup)
+                    this.contextMenu.popup();
+            };
+            //#endregion
+            //#region event handling
+            this.hndDragEnter = (_event) => {
+                this.hndDragOver(_event);
+            };
+            this.hndDragOver = (_event) => {
+                _event.stopPropagation();
+                if (Fudge.View.getViewSource(_event) != this)
+                    _event.dataTransfer.dropEffect = "none";
+                let source = ƒui.Clipboard.dragDrop.get()[0];
+                let isParticleSystem = source instanceof ƒ.Node && source.getComponent(ƒ.ComponentParticleSystem)?.particleSystem != null && !this.tree?.contains(_event.target);
+                if (!isParticleSystem)
+                    return;
+                _event.dataTransfer.dropEffect = "link";
+                _event.preventDefault();
+            };
+            this.hndDrop = (_event) => {
+                this.cmpParticleSystem = ƒui.Clipboard.dragDrop.get()[0].getComponent(ƒ.ComponentParticleSystem);
+                this.timeScalePlay = this.cmpParticleSystem.timeScale;
+                this.setTime(0);
+                this.setParticleSystem(this.cmpParticleSystem.particleSystem);
+            };
+            this.hndEvent = async (_event) => {
+                _event.stopPropagation();
+                switch (_event.type) {
+                    case Fudge.EVENT_EDITOR.CLOSE:
+                        window.clearInterval(this.toolbarIntervalId);
+                        document.removeEventListener("keydown" /* ƒui.EVENT.KEY_DOWN */, this.hndEvent);
+                        this.enableSave(true);
+                        break;
+                    case "keydown" /* ƒui.EVENT.KEY_DOWN */:
+                        if (this.errors.length > 0 && _event instanceof KeyboardEvent && _event.code == ƒ.KEYBOARD_CODE.S && _event.ctrlKey)
+                            ƒui.Warning.display(this.errors.map(([_data, _error]) => _error), "Unable to save", `Project can't be saved while having unresolved errors`, "OK");
+                        break;
+                    case Fudge.EVENT_EDITOR.MODIFY:
+                        this.tree.findVisible(_event.detail.data)?.refreshContent();
+                        break;
+                    case Fudge.EVENT_EDITOR.CREATE:
+                    case Fudge.EVENT_EDITOR.DELETE:
+                    case "rename" /* ƒui.EVENT.RENAME */:
+                    case "delete" /* ƒui.EVENT.DELETE */:
+                    case "drop" /* ƒui.EVENT.DROP */:
+                    case "cut" /* ƒui.EVENT.CUT */: // TODO: customs trees cut is async, this should happen after cut is finished
+                    case "paste" /* ƒui.EVENT.PASTE */:
+                        this.refreshVariables();
+                    case "expand" /* ƒui.EVENT.EXPAND */:
+                        let invalid = this.validateData(this.data);
+                        this.errors
+                            .filter(_error => !invalid.includes(_error))
+                            .map(([_data]) => this.tree.findVisible(_data))
+                            .forEach(_item => {
+                            if (!_item)
+                                return;
+                            _item.classList.remove("warning");
+                            _item.title = "";
+                        });
+                        this.errors = invalid;
+                        if (this.errors.length == 0 && _event.type != "expand" /* ƒui.EVENT.EXPAND */) {
+                            this.particleSystem.data = JSON.parse(JSON.stringify(this.data)); // our working copy should only be used if it is valid 
+                        }
+                        else {
+                            this.errors.forEach(([_data, _error]) => {
+                                let item = this.tree.findVisible(_data);
+                                if (!item)
+                                    return;
+                                item.classList.add("warning");
+                                item.title = _error;
+                            });
+                        }
+                        this.enableSave(this.errors.length == 0);
+                        break;
+                }
+            };
             this.createToolbar();
             this.setParticleSystem(null);
             this.dom.addEventListener(Fudge.EVENT_EDITOR.CREATE, this.hndEvent);
@@ -5175,39 +5251,6 @@ var Fudge;
             this.dom.addEventListener("dragover" /* ƒui.EVENT.DRAG_OVER */, this.hndDragOver);
             this.dom.addEventListener("drop" /* ƒui.EVENT.DROP */, this.hndDrop);
         }
-        //#region context menu
-        openContextMenu = (_event) => {
-            let focus = this.tree.getFocussed();
-            if (!focus)
-                return;
-            this.contextMenu.items.forEach(_item => _item.visible = false);
-            let popup = false;
-            if (focus == this.data) {
-                let item = this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.ADD_PARTICLE_PROPERTY));
-                item.visible = true;
-                item.submenu.items.forEach(_subItem => _subItem.visible = false);
-                ViewParticleSystem.PROPERTY_KEYS
-                    .filter(_value => !Object.keys(focus).includes(_value))
-                    .forEach(_label => item.submenu.items.find(_item => _item.label == _label).visible = true);
-                popup = true;
-            }
-            if (focus == this.data.variables || focus == this.data.color || ƒ.ParticleData.isFunction(focus) || ƒ.ParticleData.isTransformation(focus)) {
-                this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.ADD_PARTICLE_CONSTANT)).visible = true;
-                this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.ADD_PARTICLE_FUNCTION)).visible = true;
-                this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.ADD_PARTICLE_CODE)).visible = true;
-                popup = true;
-            }
-            if (focus == this.data.mtxLocal || focus == this.data.mtxWorld) {
-                this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.ADD_PARTICLE_TRANSFORMATION)).visible = true;
-                popup = true;
-            }
-            if (focus != this.data) {
-                this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.DELETE_PARTICLE_DATA)).visible = true;
-                popup = true;
-            }
-            if (popup)
-                this.contextMenu.popup();
-        };
         getContextMenu(_callback) {
             const menu = new Fudge.remote.Menu();
             let item;
@@ -5296,79 +5339,6 @@ var Fudge;
             }
         }
         //#endregion
-        //#region event handling
-        hndDragEnter = (_event) => {
-            this.hndDragOver(_event);
-        };
-        hndDragOver = (_event) => {
-            _event.stopPropagation();
-            if (Fudge.View.getViewSource(_event) != this)
-                _event.dataTransfer.dropEffect = "none";
-            let source = ƒui.Clipboard.dragDrop.get()[0];
-            let isParticleSystem = source instanceof ƒ.Node && source.getComponent(ƒ.ComponentParticleSystem)?.particleSystem != null && !this.tree?.contains(_event.target);
-            if (!isParticleSystem)
-                return;
-            _event.dataTransfer.dropEffect = "link";
-            _event.preventDefault();
-        };
-        hndDrop = (_event) => {
-            this.cmpParticleSystem = ƒui.Clipboard.dragDrop.get()[0].getComponent(ƒ.ComponentParticleSystem);
-            this.timeScalePlay = this.cmpParticleSystem.timeScale;
-            this.setTime(0);
-            this.setParticleSystem(this.cmpParticleSystem.particleSystem);
-        };
-        hndEvent = async (_event) => {
-            _event.stopPropagation();
-            switch (_event.type) {
-                case Fudge.EVENT_EDITOR.CLOSE:
-                    window.clearInterval(this.toolbarIntervalId);
-                    document.removeEventListener("keydown" /* ƒui.EVENT.KEY_DOWN */, this.hndEvent);
-                    this.enableSave(true);
-                    break;
-                case "keydown" /* ƒui.EVENT.KEY_DOWN */:
-                    if (this.errors.length > 0 && _event instanceof KeyboardEvent && _event.code == ƒ.KEYBOARD_CODE.S && _event.ctrlKey)
-                        ƒui.Warning.display(this.errors.map(([_data, _error]) => _error), "Unable to save", `Project can't be saved while having unresolved errors`, "OK");
-                    break;
-                case Fudge.EVENT_EDITOR.MODIFY:
-                    this.tree.findVisible(_event.detail.data)?.refreshContent();
-                    break;
-                case Fudge.EVENT_EDITOR.CREATE:
-                case Fudge.EVENT_EDITOR.DELETE:
-                case "rename" /* ƒui.EVENT.RENAME */:
-                case "delete" /* ƒui.EVENT.DELETE */:
-                case "drop" /* ƒui.EVENT.DROP */:
-                case "cut" /* ƒui.EVENT.CUT */: // TODO: customs trees cut is async, this should happen after cut is finished
-                case "paste" /* ƒui.EVENT.PASTE */:
-                    this.refreshVariables();
-                case "expand" /* ƒui.EVENT.EXPAND */:
-                    let invalid = this.validateData(this.data);
-                    this.errors
-                        .filter(_error => !invalid.includes(_error))
-                        .map(([_data]) => this.tree.findVisible(_data))
-                        .forEach(_item => {
-                        if (!_item)
-                            return;
-                        _item.classList.remove("warning");
-                        _item.title = "";
-                    });
-                    this.errors = invalid;
-                    if (this.errors.length == 0 && _event.type != "expand" /* ƒui.EVENT.EXPAND */) {
-                        this.particleSystem.data = JSON.parse(JSON.stringify(this.data)); // our working copy should only be used if it is valid 
-                    }
-                    else {
-                        this.errors.forEach(([_data, _error]) => {
-                            let item = this.tree.findVisible(_data);
-                            if (!item)
-                                return;
-                            item.classList.add("warning");
-                            item.title = _error;
-                        });
-                    }
-                    this.enableSave(this.errors.length == 0);
-                    break;
-            }
-        };
-        //#endregion
         //#region toolbar
         createToolbar() {
             this.toolbar = document.createElement("div");
@@ -5381,6 +5351,7 @@ var Fudge;
                 let button = document.createElement("button");
                 button.id = _id;
                 button.classList.add("buttonIcon");
+                button.classList.add("buttonPlayback");
                 button.onclick = (_event) => {
                     let timeScale = this.cmpParticleSystem.timeScale;
                     switch (_event.target.id) {
@@ -5531,9 +5502,156 @@ var Fudge;
      * @author Jirka Dell'Oro-Friedl, HFU, 2020
      */
     class ViewInternalTable extends Fudge.ViewInternal {
-        table;
         constructor(_container, _state) {
             super(_container, _state);
+            //#endregion
+            this.hndDragOver = (_event) => {
+                let viewSource = Fudge.View.getViewSource(_event);
+                if (this.dom != _event.target) {
+                    _event.dataTransfer.dropEffect = "none";
+                    return;
+                }
+                if (viewSource instanceof Fudge.ViewInternal) {
+                    _event.dataTransfer.dropEffect = this.table.controller.dragOver(_event);
+                }
+                else if (viewSource instanceof Fudge.ViewExternal) {
+                    let sources = ƒui.Clipboard.dragDrop.get();
+                    if (sources.some(_source => ![Fudge.MIME.AUDIO, Fudge.MIME.IMAGE, Fudge.MIME.MESH, Fudge.MIME.GLTF].includes(_source.getMimeType())))
+                        return;
+                    _event.dataTransfer.dropEffect = "link";
+                }
+                else if (viewSource instanceof Fudge.ViewHierarchy) {
+                    let items = ƒui.Clipboard.dragDrop.get();
+                    if (items.find(_item => _item instanceof ƒ.GraphInstance))
+                        return;
+                    _event.dataTransfer.dropEffect = "link";
+                }
+                else {
+                    _event.dataTransfer.dropEffect = "none";
+                    return;
+                }
+                _event.preventDefault();
+                _event.stopPropagation();
+            };
+            this.hndDrop = async (_event) => {
+                let viewSource = Fudge.View.getViewSource(_event);
+                let newResources = [];
+                if (viewSource instanceof Fudge.ViewInternal) {
+                    let dropEffect = this.table.controller.dragOver(_event);
+                    if (dropEffect == "copy") {
+                        newResources = await this.table.controller.clone(ƒui.Clipboard.dragDrop.get());
+                    }
+                }
+                if (viewSource instanceof Fudge.ViewHierarchy) {
+                    let sources = ƒui.Clipboard.dragDrop.get();
+                    for (let source of sources) {
+                        if (!(source instanceof ƒ.GraphInstance)) {
+                            let newResource = await ƒ.Project.registerAsGraph(source, true);
+                            Fudge.History.save(Fudge.HISTORY.ADD, ƒ.Project, newResource);
+                            Fudge.History.swap();
+                        }
+                    }
+                }
+                else if (viewSource instanceof Fudge.ViewExternal) {
+                    let sources = ƒui.Clipboard.dragDrop.get();
+                    for (let source of sources) {
+                        let newResource;
+                        switch (source.getMimeType()) {
+                            case Fudge.MIME.AUDIO:
+                                newResource = new ƒ.Audio(source.pathRelative);
+                                break;
+                            case Fudge.MIME.IMAGE:
+                                newResource = new ƒ.TextureImage(source.pathRelative);
+                                break;
+                            case Fudge.MIME.MESH:
+                                newResource = await new ƒ.MeshOBJ().load(source.pathRelative);
+                                break;
+                            case Fudge.MIME.GLTF:
+                                let loader = await ƒ.GLTFLoader.LOAD(source.pathRelative);
+                                let load = await ƒui.Dialog.prompt(Fudge.ViewInternal.gltfImportSettings, false, `Select what to import from '${loader.name}'`, "Adjust settings and press OK", "OK", "Cancel");
+                                if (!load)
+                                    break;
+                                for (let type in Fudge.ViewInternal.gltfImportSettings)
+                                    if (Fudge.ViewInternal.gltfImportSettings[type]) {
+                                        let resources = await loader.loadResources(ƒ[type]);
+                                        for (let resource of resources) {
+                                            if (!ƒ.Project.resources[resource.idResource]) {
+                                                ƒ.Project.register(resource);
+                                                newResource = resource;
+                                            }
+                                        }
+                                    }
+                                break;
+                        }
+                        newResources.push(newResource);
+                    }
+                }
+                newResources.forEach(_resource => Fudge.History.save(Fudge.HISTORY.ADD, ƒ.Project, _resource));
+                this.dispatch(Fudge.EVENT_EDITOR.CREATE, { bubbles: true });
+                if (viewSource instanceof Fudge.ViewHierarchy)
+                    // //@ts-ignore
+                    viewSource.dispatch(Fudge.EVENT_EDITOR.UPDATE, { detail: { view: this } });
+            };
+            this.hndKeyboardEvent = async (_event) => {
+                switch (_event.code) {
+                    case ƒ.KEYBOARD_CODE.INSERT:
+                        let clone = await ƒ.Project.cloneResource(this.table.getFocussed());
+                        Fudge.History.save(Fudge.HISTORY.ADD, ƒ.Project, clone);
+                        this.dispatch(Fudge.EVENT_EDITOR.CREATE, { bubbles: true });
+                        break;
+                    case ƒ.KEYBOARD_CODE.F2:
+                        let input = document.activeElement.querySelector("input");
+                        if (!input)
+                            return;
+                        input.readOnly = false;
+                        input.focus();
+                        break;
+                    case ƒ.KEYBOARD_CODE.A:
+                        if (_event.ctrlKey) {
+                            this.table.clearSelection();
+                            this.table.selectAll();
+                        }
+                        break;
+                    case ƒ.KEYBOARD_CODE.DELETE:
+                        // await this.table.controller.delete(null);
+                        // this.dom.dispatchEvent(new Event(ƒui.EVENT.REMOVE_CHILD, { bubbles: true }));
+                        break;
+                    case ƒ.KEYBOARD_CODE.G:
+                        if (!_event.ctrlKey && !(_event.target instanceof HTMLInputElement))
+                            this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.CREATE_GRAPH)).click();
+                        break;
+                }
+            };
+            this.hndEvent = (_event) => {
+                switch (_event.type) {
+                    case Fudge.EVENT_EDITOR.OPEN:
+                    case Fudge.EVENT_EDITOR.CREATE:
+                    case Fudge.EVENT_EDITOR.UPDATE:
+                    case Fudge.EVENT_EDITOR.DELETE:
+                        this.listResources();
+                }
+                if (_event.detail?.sender)
+                    return;
+                switch (_event.type) {
+                    case "mutate" /* ƒui.EVENT.MUTATE */:
+                        _event.stopPropagation();
+                        this.dispatchToParent(Fudge.EVENT_EDITOR.MODIFY, {});
+                        break;
+                    case "removeChild" /* ƒui.EVENT.REMOVE_CHILD */:
+                        _event.stopPropagation();
+                        this.dispatchToParent(Fudge.EVENT_EDITOR.DELETE, {});
+                    case Fudge.EVENT_EDITOR.SELECT: // TODO: is this reachable? Is it still needed?
+                        this.listResources();
+                        break;
+                    case "rename" /* ƒui.EVENT.RENAME */:
+                    case "cut" /* ƒui.EVENT.CUT */:
+                    case "paste" /* ƒui.EVENT.PASTE */:
+                    case "drop" /* ƒui.EVENT.DROP */:
+                        this.listResources();
+                        this.dispatchToParent(Fudge.EVENT_EDITOR.UPDATE, { bubbles: true, detail: _event.detail });
+                        break;
+                }
+            };
             this.dom.addEventListener(Fudge.EVENT_EDITOR.OPEN, this.hndEvent);
             this.dom.addEventListener(Fudge.EVENT_EDITOR.SELECT, this.hndEvent);
             this.dom.addEventListener(Fudge.EVENT_EDITOR.CREATE, this.hndEvent);
@@ -5618,8 +5736,8 @@ var Fudge;
         async contextMenuCallback(_item, _window, _event) {
             let choice = Number(_item.id);
             ƒ.Debug.fudge(`MenuSelect | id: ${Fudge.CONTEXTMENU[_item.id]} | event: ${_event}`);
-            let iSubclass = _item["iSubclass"];
-            if (!iSubclass && (choice == Fudge.CONTEXTMENU.CREATE_MESH || choice == Fudge.CONTEXTMENU.CREATE_MATERIAL)) {
+            let iSubclass = Fudge.ContextMenu.getSubclassIndex(_item);
+            if (iSubclass == null && (choice == Fudge.CONTEXTMENU.CREATE_MESH || choice == Fudge.CONTEXTMENU.CREATE_MATERIAL || choice == Fudge.CONTEXTMENU.CREATE_ANIMATION)) {
                 alert("Funky Electron-Error... please try again");
                 return;
             }
@@ -5659,154 +5777,6 @@ var Fudge;
             this.dispatch(Fudge.EVENT_EDITOR.CREATE, { bubbles: true });
             this.table.selectInterval(newResource, newResource);
         }
-        //#endregion
-        hndDragOver = (_event) => {
-            let viewSource = Fudge.View.getViewSource(_event);
-            if (this.dom != _event.target) {
-                _event.dataTransfer.dropEffect = "none";
-                return;
-            }
-            if (viewSource instanceof Fudge.ViewInternal) {
-                _event.dataTransfer.dropEffect = this.table.controller.dragOver(_event);
-            }
-            else if (viewSource instanceof Fudge.ViewExternal) {
-                let sources = ƒui.Clipboard.dragDrop.get();
-                if (sources.some(_source => ![Fudge.MIME.AUDIO, Fudge.MIME.IMAGE, Fudge.MIME.MESH, Fudge.MIME.GLTF].includes(_source.getMimeType())))
-                    return;
-                _event.dataTransfer.dropEffect = "link";
-            }
-            else if (viewSource instanceof Fudge.ViewHierarchy) {
-                let items = ƒui.Clipboard.dragDrop.get();
-                if (items.find(_item => _item instanceof ƒ.GraphInstance))
-                    return;
-                _event.dataTransfer.dropEffect = "link";
-            }
-            else {
-                _event.dataTransfer.dropEffect = "none";
-                return;
-            }
-            _event.preventDefault();
-            _event.stopPropagation();
-        };
-        hndDrop = async (_event) => {
-            let viewSource = Fudge.View.getViewSource(_event);
-            let newResources = [];
-            if (viewSource instanceof Fudge.ViewInternal) {
-                let dropEffect = this.table.controller.dragOver(_event);
-                if (dropEffect == "copy") {
-                    newResources = await this.table.controller.clone(ƒui.Clipboard.dragDrop.get());
-                }
-            }
-            if (viewSource instanceof Fudge.ViewHierarchy) {
-                let sources = ƒui.Clipboard.dragDrop.get();
-                for (let source of sources) {
-                    if (!(source instanceof ƒ.GraphInstance)) {
-                        let newResource = await ƒ.Project.registerAsGraph(source, true);
-                        Fudge.History.save(Fudge.HISTORY.ADD, ƒ.Project, newResource);
-                        Fudge.History.swap();
-                    }
-                }
-            }
-            else if (viewSource instanceof Fudge.ViewExternal) {
-                let sources = ƒui.Clipboard.dragDrop.get();
-                for (let source of sources) {
-                    let newResource;
-                    switch (source.getMimeType()) {
-                        case Fudge.MIME.AUDIO:
-                            newResource = new ƒ.Audio(source.pathRelative);
-                            break;
-                        case Fudge.MIME.IMAGE:
-                            newResource = new ƒ.TextureImage(source.pathRelative);
-                            break;
-                        case Fudge.MIME.MESH:
-                            newResource = await new ƒ.MeshOBJ().load(source.pathRelative);
-                            break;
-                        case Fudge.MIME.GLTF:
-                            let loader = await ƒ.GLTFLoader.LOAD(source.pathRelative);
-                            let load = await ƒui.Dialog.prompt(Fudge.ViewInternal.gltfImportSettings, false, `Select what to import from '${loader.name}'`, "Adjust settings and press OK", "OK", "Cancel");
-                            if (!load)
-                                break;
-                            for (let type in Fudge.ViewInternal.gltfImportSettings)
-                                if (Fudge.ViewInternal.gltfImportSettings[type]) {
-                                    let resources = await loader.loadResources(ƒ[type]);
-                                    for (let resource of resources) {
-                                        if (!ƒ.Project.resources[resource.idResource]) {
-                                            ƒ.Project.register(resource);
-                                            newResource = resource;
-                                        }
-                                    }
-                                }
-                            break;
-                    }
-                    newResources.push(newResource);
-                }
-            }
-            newResources.forEach(_resource => Fudge.History.save(Fudge.HISTORY.ADD, ƒ.Project, _resource));
-            this.dispatch(Fudge.EVENT_EDITOR.CREATE, { bubbles: true });
-            if (viewSource instanceof Fudge.ViewHierarchy)
-                // //@ts-ignore
-                viewSource.dispatch(Fudge.EVENT_EDITOR.UPDATE, { detail: { view: this } });
-        };
-        hndKeyboardEvent = async (_event) => {
-            switch (_event.code) {
-                case ƒ.KEYBOARD_CODE.INSERT:
-                    let clone = await ƒ.Project.cloneResource(this.table.getFocussed());
-                    Fudge.History.save(Fudge.HISTORY.ADD, ƒ.Project, clone);
-                    this.dispatch(Fudge.EVENT_EDITOR.CREATE, { bubbles: true });
-                    break;
-                case ƒ.KEYBOARD_CODE.F2:
-                    let input = document.activeElement.querySelector("input");
-                    if (!input)
-                        return;
-                    input.readOnly = false;
-                    input.focus();
-                    break;
-                case ƒ.KEYBOARD_CODE.A:
-                    if (_event.ctrlKey) {
-                        this.table.clearSelection();
-                        this.table.selectAll();
-                    }
-                    break;
-                case ƒ.KEYBOARD_CODE.DELETE:
-                    // await this.table.controller.delete(null);
-                    // this.dom.dispatchEvent(new Event(ƒui.EVENT.REMOVE_CHILD, { bubbles: true }));
-                    break;
-                case ƒ.KEYBOARD_CODE.G:
-                    if (!_event.ctrlKey && !(_event.target instanceof HTMLInputElement))
-                        this.contextMenu.getMenuItemById(String(Fudge.CONTEXTMENU.CREATE_GRAPH)).click();
-                    break;
-            }
-        };
-        hndEvent = (_event) => {
-            switch (_event.type) {
-                case Fudge.EVENT_EDITOR.OPEN:
-                case Fudge.EVENT_EDITOR.CREATE:
-                case Fudge.EVENT_EDITOR.UPDATE:
-                case Fudge.EVENT_EDITOR.DELETE:
-                    this.listResources();
-            }
-            if (_event.detail?.sender)
-                return;
-            switch (_event.type) {
-                case "mutate" /* ƒui.EVENT.MUTATE */:
-                    _event.stopPropagation();
-                    this.dispatchToParent(Fudge.EVENT_EDITOR.MODIFY, {});
-                    break;
-                case "removeChild" /* ƒui.EVENT.REMOVE_CHILD */:
-                    _event.stopPropagation();
-                    this.dispatchToParent(Fudge.EVENT_EDITOR.DELETE, {});
-                case Fudge.EVENT_EDITOR.SELECT: // TODO: is this reachable? Is it still needed?
-                    this.listResources();
-                    break;
-                case "rename" /* ƒui.EVENT.RENAME */:
-                case "cut" /* ƒui.EVENT.CUT */:
-                case "paste" /* ƒui.EVENT.PASTE */:
-                case "drop" /* ƒui.EVENT.DROP */:
-                    this.listResources();
-                    this.dispatchToParent(Fudge.EVENT_EDITOR.UPDATE, { bubbles: true, detail: _event.detail });
-                    break;
-            }
-        };
     }
     Fudge.ViewInternalTable = ViewInternalTable;
 })(Fudge || (Fudge = {}));
@@ -5819,16 +5789,72 @@ var Fudge;
      * @author Jirka Dell'Oro-Friedl, HFU, 2020
      */
     class ViewPreview extends Fudge.View {
-        static mtrStandard = ViewPreview.createStandardMaterial();
-        static meshStandard = ViewPreview.createStandardMesh();
-        resource;
-        viewport;
-        cmrOrbit;
-        previewNode;
-        mtxImage = ƒ.Matrix3x3.IDENTITY();
-        timeoutDefer;
+        static { this.mtrStandard = ViewPreview.createStandardMaterial(); }
+        static { this.meshStandard = ViewPreview.createStandardMesh(); }
         constructor(_container, _state) {
             super(_container, _state);
+            this.mtxImage = ƒ.Matrix3x3.IDENTITY();
+            //#endregion
+            this.hndMouse = (_event) => {
+                let div = this.dom.querySelector("div#image");
+                if (!div)
+                    return;
+                _event.preventDefault();
+                switch (_event.type) {
+                    case "mousemove":
+                        if (_event.buttons != 2)
+                            return;
+                        this.mtxImage.translateX(_event.movementX);
+                        this.mtxImage.translateY(_event.movementY);
+                        break;
+                    case "wheel":
+                        let offset = new ƒ.Vector2(_event.offsetX - this.dom.clientWidth, _event.offsetY - this.dom.clientHeight / 2);
+                        let zoom = Math.exp(-_event.deltaY / 1000);
+                        // console.log(offset.toString());
+                        this.mtxImage.scaleX(zoom);
+                        this.mtxImage.scaleY(zoom);
+                        offset.scale(zoom - 1);
+                        this.mtxImage.translateX(-offset.x);
+                        this.mtxImage.translateY(-offset.y);
+                        break;
+                }
+                this.setTransform(div);
+            };
+            this.hndEvent = (_event) => {
+                switch (_event.type) {
+                    case Fudge.EVENT_EDITOR.MODIFY:
+                    case Fudge.EVENT_EDITOR.UPDATE:
+                        // if ([ƒ.Audio, ƒ.Texture, ƒ.AnimationSprite].some((_type) => this.resource instanceof _type)) {
+                        if (this.resource instanceof ƒ.Audio ||
+                            this.resource instanceof ƒ.Texture ||
+                            this.resource instanceof ƒ.AnimationSprite)
+                            this.fillContent();
+                        this.redraw();
+                        break;
+                    default:
+                        if (!_event.detail)
+                            this.resource = undefined;
+                        else if (_event.detail.data instanceof Fudge.ScriptInfo)
+                            this.resource = _event.detail.data.script;
+                        else
+                            this.resource = _event.detail.data;
+                        this.mtxImage.reset();
+                        this.fillContent();
+                        break;
+                }
+            };
+            this.redraw = () => {
+                if (this.viewport.canvas.clientHeight == 0 || this.viewport.canvas.clientHeight == 0)
+                    return;
+                try {
+                    if (this.resource instanceof ƒ.Graph)
+                        ƒ.Physics.activeInstance = Fudge.Page.getPhysics(this.resource);
+                    this.viewport.draw();
+                }
+                catch (_error) {
+                    //nop
+                }
+            };
             // create viewport for 3D-resources
             let cmpCamera = new ƒ.ComponentCamera();
             // cmpCamera.pivot.translate(new ƒ.Vector3(1, 2, 1));
@@ -5876,32 +5902,6 @@ var Fudge;
             //   break;
             // }
         }
-        //#endregion
-        hndMouse = (_event) => {
-            let div = this.dom.querySelector("div#image");
-            if (!div)
-                return;
-            _event.preventDefault();
-            switch (_event.type) {
-                case "mousemove":
-                    if (_event.buttons != 2)
-                        return;
-                    this.mtxImage.translateX(_event.movementX);
-                    this.mtxImage.translateY(_event.movementY);
-                    break;
-                case "wheel":
-                    let offset = new ƒ.Vector2(_event.offsetX - this.dom.clientWidth, _event.offsetY - this.dom.clientHeight / 2);
-                    let zoom = Math.exp(-_event.deltaY / 1000);
-                    // console.log(offset.toString());
-                    this.mtxImage.scaleX(zoom);
-                    this.mtxImage.scaleY(zoom);
-                    offset.scale(zoom - 1);
-                    this.mtxImage.translateX(-offset.x);
-                    this.mtxImage.translateY(-offset.y);
-                    break;
-            }
-            this.setTransform(div);
-        };
         setTransform(_div) {
             let transform = this.mtxImage.toArray(new Array(9));
             transform = transform.copyWithin(5, 6);
@@ -6055,29 +6055,6 @@ var Fudge;
             pre.textContent = code;
             return pre;
         }
-        hndEvent = (_event) => {
-            switch (_event.type) {
-                case Fudge.EVENT_EDITOR.MODIFY:
-                case Fudge.EVENT_EDITOR.UPDATE:
-                    // if ([ƒ.Audio, ƒ.Texture, ƒ.AnimationSprite].some((_type) => this.resource instanceof _type)) {
-                    if (this.resource instanceof ƒ.Audio ||
-                        this.resource instanceof ƒ.Texture ||
-                        this.resource instanceof ƒ.AnimationSprite)
-                        this.fillContent();
-                    this.redraw();
-                    break;
-                default:
-                    if (!_event.detail)
-                        this.resource = undefined;
-                    else if (_event.detail.data instanceof Fudge.ScriptInfo)
-                        this.resource = _event.detail.data.script;
-                    else
-                        this.resource = _event.detail.data;
-                    this.mtxImage.reset();
-                    this.fillContent();
-                    break;
-            }
-        };
         resetCamera() {
             let branch = this.viewport.getBranch();
             ƒ.Render.prepare(branch);
@@ -6089,18 +6066,6 @@ var Fudge;
             this.cmrOrbit.distance = r * 3;
             ƒ.Render.prepare(this.cmrOrbit);
         }
-        redraw = () => {
-            if (this.viewport.canvas.clientHeight == 0 || this.viewport.canvas.clientHeight == 0)
-                return;
-            try {
-                if (this.resource instanceof ƒ.Graph)
-                    ƒ.Physics.activeInstance = Fudge.Page.getPhysics(this.resource);
-                this.viewport.draw();
-            }
-            catch (_error) {
-                //nop
-            }
-        };
         defer(_function) {
             if (this.timeoutDefer)
                 return;
@@ -6117,13 +6082,53 @@ var Fudge;
     var ƒ = FudgeCore;
     var ƒui = FudgeUserInterface;
     /**
+     * List the scripts loaded
+     * @author Jonas Plotzky, HFU, 2026
+     */
+    class ViewProjectSettings extends Fudge.View {
+        constructor(_container, _state) {
+            super(_container, _state);
+            this.settings = ƒ.ProjectSettings.getMutable();
+            const domElement = ƒui.Generator.createInterfaceFromFlatMutable(this.settings);
+            new Fudge.ControllerDetail(this.settings, domElement, this);
+            this.dom.appendChild(domElement);
+        }
+    }
+    Fudge.ViewProjectSettings = ViewProjectSettings;
+})(Fudge || (Fudge = {}));
+var Fudge;
+(function (Fudge) {
+    var ƒ = FudgeCore;
+    var ƒui = FudgeUserInterface;
+    /**
      * View the properties of a resource
      * @author Jirka Dell'Oro-Friedl, HFU, 2020
      */
     class ViewProperties extends Fudge.View {
-        resource;
         constructor(_container, _state) {
             super(_container, _state);
+            this.mapMutableToController = new WeakMap();
+            this.hndEvent = (_event) => {
+                switch (_event.type) {
+                    case Fudge.EVENT_EDITOR.SELECT:
+                    case Fudge.EVENT_EDITOR.DELETE:
+                        this.resource = (_event.detail.data);
+                        this.fillContent();
+                        break;
+                    case Fudge.EVENT_EDITOR.UPDATE:
+                        this.fillContent();
+                        break;
+                    case "mutate" /* ƒui.EVENT.MUTATE */:
+                        this.dispatchToParent(Fudge.EVENT_EDITOR.UPDATE, {});
+                        break;
+                    case Fudge.EVENT_EDITOR.MODIFY:
+                        this.fillContent();
+                        return;
+                    default:
+                        break;
+                }
+                _event.stopPropagation();
+            };
             this.fillContent();
             this.dom.addEventListener("mutate" /* ƒui.EVENT.MUTATE */, this.hndEvent);
             this.dom.addEventListener(Fudge.EVENT_EDITOR.SELECT, this.hndEvent);
@@ -6140,9 +6145,12 @@ var Fudge;
             if (this.resource) {
                 this.setTitle("Properties | " + this.resource.name);
                 if (this.resource instanceof ƒ.Mutable) {
-                    let fieldset = ƒui.Generator.createDetailsFromMutable(this.resource);
-                    let uiMutable = new Fudge.ControllerDetail(this.resource, fieldset, this);
-                    content = uiMutable.domElement;
+                    let controller = this.mapMutableToController.get(this.resource);
+                    if (!controller)
+                        this.mapMutableToController.set(this.resource, controller = new Fudge.ControllerDetail(this.resource, ƒui.Generator.createDetailsFromMutable(this.resource), this));
+                    content = controller.domElement;
+                    if (!controller.isRefreshing)
+                        controller.startRefresh();
                 }
                 else if (this.resource instanceof Fudge.DirectoryEntry && this.resource.stats) {
                     content.innerHTML += "Size: " + (this.resource.stats["size"] / 1024).toFixed(2) + " KiB<br/>";
@@ -6178,27 +6186,6 @@ var Fudge;
             }
             this.dom.append(content);
         }
-        hndEvent = (_event) => {
-            switch (_event.type) {
-                case Fudge.EVENT_EDITOR.SELECT:
-                case Fudge.EVENT_EDITOR.DELETE:
-                    this.resource = (_event.detail.data);
-                    this.fillContent();
-                    break;
-                case Fudge.EVENT_EDITOR.UPDATE:
-                    this.fillContent();
-                    break;
-                case "mutate" /* ƒui.EVENT.MUTATE */:
-                    this.dispatchToParent(Fudge.EVENT_EDITOR.UPDATE, {});
-                    break;
-                case Fudge.EVENT_EDITOR.MODIFY:
-                    this.fillContent();
-                    return;
-                default:
-                    break;
-            }
-            _event.stopPropagation();
-        };
     }
     Fudge.ViewProperties = ViewProperties;
 })(Fudge || (Fudge = {}));
@@ -6211,10 +6198,32 @@ var Fudge;
      * @author Jirka Dell'Oro-Friedl, HFU, 2020-23
      */
     class ViewScript extends Fudge.View {
-        // TODO: consider script namespaces ƒ.ScriptNamespaces to find all scripts not just ComponentScripts
-        table;
         constructor(_container, _state) {
             super(_container, _state);
+            // public getSelection(): ScriptInfo[] {
+            //   return this.table.controller.selection;
+            // }
+            // public getDragDropSources(): ScriptInfo[] {
+            //   return ƒui.Clipboard.dragDrop.get();
+            // }
+            // #region  ContextMenu
+            // protected getContextMenu(_callback: ContextMenuCallback): Electron.Menu {
+            //   const menu: Electron.Menu = new remote.Menu();
+            //   return menu;
+            // }
+            // protected contextMenuCallback(_item: Electron.MenuItem, _window: Electron.BrowserWindow, _event: Electron.Event): void {
+            //   ƒ.Debug.fudge(`MenuSelect | id: ${CONTEXTMENU[_item.id]} | event: ${_event}`);
+            // }
+            //#endregion
+            this.hndEvent = (_event) => {
+                switch (_event.type) {
+                    case Fudge.EVENT_EDITOR.UPDATE:
+                    case Fudge.EVENT_EDITOR.OPEN:
+                        if (!_event.detail.data)
+                            this.listScripts();
+                        break;
+                }
+            };
             this.dom.addEventListener(Fudge.EVENT_EDITOR.OPEN, this.hndEvent);
             this.dom.addEventListener(Fudge.EVENT_EDITOR.UPDATE, this.hndEvent);
             // this.dom.addEventListener(EVENT_EDITOR.SELECT, this.hndEvent);
@@ -6235,30 +6244,6 @@ var Fudge;
             this.table = new ƒui.Table(new Fudge.ControllerTableScript(), scriptinfos);
             this.dom.appendChild(this.table);
         }
-        // public getSelection(): ScriptInfo[] {
-        //   return this.table.controller.selection;
-        // }
-        // public getDragDropSources(): ScriptInfo[] {
-        //   return ƒui.Clipboard.dragDrop.get();
-        // }
-        // #region  ContextMenu
-        // protected getContextMenu(_callback: ContextMenuCallback): Electron.Menu {
-        //   const menu: Electron.Menu = new remote.Menu();
-        //   return menu;
-        // }
-        // protected contextMenuCallback(_item: Electron.MenuItem, _window: Electron.BrowserWindow, _event: Electron.Event): void {
-        //   ƒ.Debug.fudge(`MenuSelect | id: ${CONTEXTMENU[_item.id]} | event: ${_event}`);
-        // }
-        //#endregion
-        hndEvent = (_event) => {
-            switch (_event.type) {
-                case Fudge.EVENT_EDITOR.UPDATE:
-                case Fudge.EVENT_EDITOR.OPEN:
-                    if (!_event.detail.data)
-                        this.listScripts();
-                    break;
-            }
-        };
     }
     Fudge.ViewScript = ViewScript;
 })(Fudge || (Fudge = {}));

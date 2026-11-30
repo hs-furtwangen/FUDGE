@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   id="Camera"
+   viewBox="0 0 16 16"
+   version="1.1"
+   width="16"
+   height="16"
+   xml:space="preserve"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg"><defs
+     id="defs1" /><style
+     id="style1">.s{fill:#fff;stroke:#000;stroke-width:.1px;} </style><g
+     id="g2"
+     transform="matrix(1.0487769,0,0,1.0486612,-0.30867282,0.14725263)"
+     style="stroke:#000000;stroke-width:0.953544;stroke-opacity:1"><circle
+       style="fill:none;stroke:#000000;stroke-width:1.23961;stroke-linecap:square;stroke-dasharray:none;stroke-opacity:1;paint-order:fill markers stroke"
+       id="path1"
+       cx="6.3690538"
+       cy="6.0554109"
+       r="3.3399458" /><path
+       style="fill:none;stroke:#000000;stroke-width:1.90709;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1;paint-order:fill markers stroke"
+       d="M 12.481652,11.927505 8.9883399,8.6505379"
+       id="path2" /></g></svg>

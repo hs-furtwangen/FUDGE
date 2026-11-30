@@ -1,13 +1,20 @@
 namespace FudgeUserInterface {
   /**
-   * A standard text input field with a label to it.
+   * A standard text output field with a label to it.
    */
   export class CustomElementOutput extends CustomElement {
-    // @ts-ignore
-    private static customElement: void = CustomElement.register("fudge-output", CustomElementOutput);
+    public output: HTMLOutputElement;
 
-    public constructor(_attributes: CustomElementAttributes) {
-      super(_attributes);
+    public get value(): string {
+      return this.output?.value ?? "";
+    }
+
+    public set value(_value: string) {
+      if (!this.output)
+        return;
+
+      this.setAttribute("value", _value);
+      this.output.value = _value;
     }
 
     /**
@@ -20,30 +27,32 @@ namespace FudgeUserInterface {
 
       this.appendLabel();
 
-      let output: HTMLOutputElement = document.createElement("output");
-      output.id = CustomElement.nextId;
-      this.appendChild(output);
-      this.setMutatorValue(this.getAttribute("value"));
+      let control: HTMLSpanElement = this.appendControl();
+
+      if (!this.hasAttribute("value"))
+        return;
+
+      this.output = document.createElement("output");
+      this.output.id = CustomElement.nextId;
+      this.output.value = this.getAttribute("value");
+
+      control.appendChild(this.output);
     }
 
     /**
      * Retrieves the content of the input element
      */
-    public getMutatorValue(): string {
+    public getMutatorValue(): null {
       return null;
     }
+
     /**
      * Sets the content of the input element
      */
-    public setMutatorValue(_value: FudgeCore.General): void {
-      let output: HTMLOutputElement = this.querySelector("output");
-      output.value = _value ?? this.getAttribute("placeholder");
-      if (_value)
-        output.classList.remove("placeholder");
-      else
-        output.classList.add("placeholder");
-
-      // this.querySelector("output").value = _value ?? this.getAttribute("placeholder");
+    public setMutatorValue(_value: unknown): void {
+      this.value = String(_value);
     }
   }
+
+  CustomElement.register("fudge-output", CustomElementOutput);
 }

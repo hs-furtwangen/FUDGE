@@ -4,26 +4,23 @@ namespace Fudge {
 
   ƒ.Serializer.registerNamespace(Fudge);
 
-  export class Project extends ƒ.Mutable { // TODO: replace with serilizable
-    // public title: string = "NewProject";
+  export class Project {
     public base: URL;
-    public name: string;
 
     public fileIndex: string = "index.html";
     public fileInternal: string = "Internal.json";
     public fileInternalFolder: string = "InternalFolder.json";
     public fileScript: string = "Script/Build/Script.js";
-    public fileSettings: string = "settings.json";
+    public fileEditorSettings: string = "EditorSettings.json";
+    public fileProjectSettings: string = "ProjectSettings.json";
     public fileStyles: string = "styles.css";
-
-    private graphAutoView: string = "";
-    // private includeAutoViewScript: boolean = true;
 
     #resourceFolder: ResourceFolder;
     #document: Document;
 
     public constructor(_base: URL) {
-      super();
+      ƒ.ProjectSettings.reset();
+
       this.base = _base;
       this.name = _base.toString().split("/").slice(-2, -1)[0];
       this.fileIndex = _base.toString().split("/").pop() || this.fileIndex;
@@ -35,32 +32,23 @@ namespace Fudge {
       );
     }
 
+    public get name(): string {
+      return ƒ.ProjectSettings.get("application/name");
+    }
+
+    public set name(_value: string) {
+      ƒ.ProjectSettings.set("application/name", _value);
+    }
+
     public get resourceFolder(): ResourceFolder {
       if (!this.#resourceFolder)
         this.#resourceFolder = new ResourceFolder("Resources");
       return this.#resourceFolder;
     }
 
-    public async openDialog(): Promise<boolean> {
-      let promise: Promise<boolean> = ƒui.Dialog.prompt(project, false, "Review project settings", "Adjust settings and press OK", "OK", "Cancel");
-
-      ƒui.Dialog.dom.addEventListener(ƒui.EVENT.CHANGE, this.hndChange);
-
-      if (await promise) {
-        let mutator: ƒ.Mutator = ƒui.Controller.getMutator(this, ƒui.Dialog.dom, this.getMutator());
-        this.mutate(mutator);
-        return true;
-      } else
-        return false;
-    }
-
-    public hndChange = (_event: Event): void => {
-      let mutator: ƒ.Mutator = ƒui.Controller.getMutator(this, ƒui.Dialog.dom, this.getMutator());
-      ƒ.Debug.fudge(mutator, this);
-    };
-
     public async load(_htmlContent: string): Promise<void> {
       ƒ.Physics.activeInstance = new ƒ.Physics();
+
       const parser: DOMParser = new DOMParser();
       this.#document = parser.parseFromString(_htmlContent, "text/html");
       const head: HTMLHeadElement = this.#document.querySelector("head");
@@ -78,11 +66,21 @@ namespace Fudge {
         }
       }
 
+      ƒ.Metadata.updatePropertyDefaultValues();
+
       const resourceLink: HTMLLinkElement = head.querySelector("link[type=resources]");
       let resourceFile: string = resourceLink.getAttribute("src");
       project.fileInternal = resourceFile;
       ƒ.Project.baseURL = this.base;
       let reconstruction: ƒ.Resources = await ƒ.Project.loadResources(new URL(resourceFile, this.base).toString());
+
+      try {
+        await ƒ.Project.loadSettingsFromHTML(this.#document, this.base);
+      } catch (_error) {
+        ƒ.Debug.warn(`Failed to load project settings.`, _error);
+        if (!head.querySelector("link[type=projectsettings]"))
+          this.appendProjectSettings(this.#document);
+      }
 
       ƒ.Debug.groupCollapsed("Deserialized");
       ƒ.Debug.info(reconstruction);
@@ -99,18 +97,30 @@ namespace Fudge {
         ƒ.Debug.warn(`Failed to load '${this.fileInternalFolder}'. A new resource folder was created and will be saved.`, _error);
       }
 
-      let settings: HTMLMetaElement = head.querySelector("meta[type=settings]");
-      let projectSettings: string = settings?.getAttribute("project");
-      projectSettings = projectSettings?.replace(/'/g, "\"");
-      await project.mutate(JSON.parse(projectSettings || "{}"));
+      try { // TODO: backwards compatability, remove in future
+        let settings: HTMLMetaElement = head.querySelector("meta[type=settings]");
+        let projectSettingsString: string = settings?.getAttribute("project");
+        projectSettingsString = projectSettingsString?.replace(/'/g, "\"");
+        let projectSettings: ƒ.Serialization = ƒ.Serializer.parse(projectSettingsString || "{}");
+        const projectName: string = projectSettings.name;
+        if (projectName != null)
+          this.name = projectName;
+
+        const graphAutoView: ƒ.Graph = await ƒ.Project.getResource(projectSettings.graphAutoView);
+        if (graphAutoView != null)
+          ƒ.Project.mainGraph = graphAutoView;
+
+      } catch (_error) {
+        ƒ.Debug.log(`Failed to load legacy "graphAutoView".`, _error);
+      }
 
       let config: LayoutConfig;
       try {
-        const settingsContent: string = await (await fetch(new URL(this.fileSettings, this.base).toString())).text();
+        const settingsContent: string = await (await fetch(new URL(this.fileEditorSettings, this.base).toString())).text();
         const panelSettings: ƒ.Serialization = ƒ.Serializer.parse(settingsContent);
         config = Page.goldenLayoutModule.LayoutConfig.fromResolved(panelSettings.layout);
       } catch (_error) {
-        ƒ.Debug.warn(`Failed to load '${this.fileSettings}'. A new settings file was created and will be saved.`, _error);
+        ƒ.Debug.warn(`Failed to load '${this.fileEditorSettings}'. A new settings file was created and will be saved.`, _error);
       }
 
       Page.loadLayout(config);
@@ -126,10 +136,15 @@ namespace Fudge {
       return ƒ.Serializer.stringify(ƒ.Serializer.serialize(this.resourceFolder));
     }
 
-    public getSettingsJSON(): string {
+    public getEditorSettingsJSON(): string {
       let settings: ƒ.Serialization = {};
       settings.layout = Page.getLayout();
 
+      return ƒ.Serializer.stringify(settings);
+    }
+
+    public getProjectSettingsJSON(): string {
+      const settings: ƒ.Serialization = ƒ.ProjectSettings.serialize();
       return ƒ.Serializer.stringify(settings);
     }
 
@@ -149,61 +164,22 @@ namespace Fudge {
 
       this.#document.title = _title;
 
-      let settings: HTMLElement = document.createElement("meta");
-      settings.setAttribute("type", "settings");
-      settings.setAttribute("autoview", this.graphAutoView);
-      settings.setAttribute("project", this.settingsStringify());
-      this.#document.head.querySelector("meta[type=settings]").replaceWith(settings);
-
-      // let autoViewScript: HTMLScriptElement = this.#document.querySelector("script[name=autoView]");
-      // if (this.includeAutoViewScript) {
-      //   if (!autoViewScript)
-      //     this.#document.head.appendChild(this.getAutoViewScript());
-      // }
-      // else
-      //   if (autoViewScript)
-      //     this.#document.head.removeChild(autoViewScript);
-
       return this.stringifyHTML(this.#document);
     }
 
-    public getMutatorAttributeTypes(_mutator: ƒ.Mutator): ƒ.MutatorAttributeTypes {
-      let types: ƒ.MutatorAttributeTypes = super.getMutatorAttributeTypes(_mutator);
-      if (types.graphAutoView)
-        types.graphAutoView = this.getGraphs();
-      return types;
+    public serialize(): ƒ.Serialization {
+      return ƒ.serializeDecorations(this);
     }
 
-    protected reduceMutator(_mutator: ƒ.Mutator): void {
-      delete _mutator.base;
-      delete _mutator.fileIndex;
-      delete _mutator.fileInternal;
-      delete _mutator.fileInternalFolder;
-      delete _mutator.fileScript;
-      delete _mutator.fileSettings;
-      delete _mutator.fileStyles;
-    }
-
-    private getGraphs(): Object {
-      let graphs: ƒ.SerializableResource[] = ƒ.Project.getResourcesByType(ƒ.Graph);
-      let result: Object = {};
-      for (let graph of graphs) {
-        result[graph.name] = graph.idResource;
-      }
-      return result;
+    public async deserialize(_serialization: ƒ.Serialization): Promise<ƒ.Serializable> {
+      return ƒ.deserializeDecorations(this, _serialization);
     }
 
     private createProjectHTML(_title: string): string {
       let html: Document = document.implementation.createHTMLDocument(_title);
 
-      html.head.appendChild(createTag("meta", { charset: "utf-8" }));
-      html.head.appendChild(createTag("link", { rel: "stylesheet", href: this.fileStyles }));
-      html.head.appendChild(html.createComment("CRLF"));
-
-      html.head.appendChild(html.createComment("Editor settings of this project"));
-      html.head.appendChild(createTag("meta", {
-        type: "settings", autoview: this.graphAutoView, project: this.settingsStringify()
-      }));
+      html.head.appendChild(this.createTag("meta", { charset: "utf-8" }));
+      html.head.appendChild(this.createTag("link", { rel: "stylesheet", href: this.fileStyles }));
       html.head.appendChild(html.createComment("CRLF"));
 
       html.head.appendChild(html.createComment("Activate the following line to include the FUDGE-version of Oimo-Physics. You may want to download a local copy to work offline and be independent from future changes!"));
@@ -211,51 +187,52 @@ namespace Fudge {
       html.head.appendChild(html.createComment("CRLF"));
 
       html.head.appendChild(html.createComment("Load FUDGE. You may want to download local copies to work offline and be independent from future changes! Developers working on FUDGE itself may want to create symlinks"));
-      html.head.appendChild(createTag("script", { type: "text/javascript", src: "https://hs-furtwangen.github.io/FUDGE/Distribution/FudgeCore.js" }));
-      html.head.appendChild(createTag("script", { type: "text/javascript", src: "https://hs-furtwangen.github.io/FUDGE/Distribution/FudgeAid.js" }));
+      html.head.appendChild(this.createTag("script", { type: "text/javascript", src: "https://hs-furtwangen.github.io/FUDGE/Distribution/FudgeCore.js" }));
+      html.head.appendChild(this.createTag("script", { type: "text/javascript", src: "https://hs-furtwangen.github.io/FUDGE/Distribution/FudgeAid.js" }));
       html.head.appendChild(html.createComment("CRLF"));
 
+      this.appendProjectSettings(html);
+
       html.head.appendChild(html.createComment("Link internal resources. The editor only loads the first, but at runtime, multiple files can contribute"));
-      html.head.appendChild(createTag("link", { type: "resources", src: this.fileInternal }));
+      html.head.appendChild(this.createTag("link", { type: "resources", src: this.fileInternal }));
       html.head.appendChild(html.createComment("CRLF"));
 
       html.head.appendChild(html.createComment("Load custom scripts"));
-      html.head.appendChild(createTag("script", { type: "text/javascript", src: this.fileScript, editor: "true" }));
+      html.head.appendChild(this.createTag("script", { type: "text/javascript", src: this.fileScript, editor: "true" }));
       html.head.appendChild(html.createComment("CRLF"));
 
       // if (this.includeAutoViewScript)
       //   html.head.appendChild(this.getAutoViewScript());
       html.head.appendChild(html.createComment("Load Autoview script"));
-      html.head.appendChild(createTag("script", { type: "text/javascript", src: "Autoview.js" }));
+      html.head.appendChild(this.createTag("script", { type: "text/javascript", src: "Autoview.js" }));
       html.head.appendChild(html.createComment("CRLF"));
 
       html.body.appendChild(html.createComment("Dialog shown at startup only"));
-      let dialog: HTMLElement = createTag("dialog");
-      dialog.appendChild(createTag("p", {}, "FUDGE Autoview"));
-      dialog.appendChild(createTag("h1", {}, "Title (will be replaced by Autoview)"));
-      dialog.appendChild(createTag("p", {}, "click to start"));
+      let dialog: HTMLElement = this.createTag("dialog");
+      dialog.appendChild(this.createTag("p", {}, "FUDGE Autoview"));
+      dialog.appendChild(this.createTag("h1", {}, "Title (will be replaced by Autoview)"));
+      dialog.appendChild(this.createTag("p", {}, "click to start"));
       html.body.appendChild(dialog);
 
       html.body.appendChild(html.createComment("Canvas for FUDGE to render to"));
-      html.body.appendChild(createTag("canvas", { class: "fullscreen" }));
-
-      function createTag(_tag: string, _attributes: { [key: string]: string } = {}, _content?: string): HTMLElement {
-        let element: HTMLElement = document.createElement(_tag);
-        for (let attribute in _attributes)
-          element.setAttribute(attribute, _attributes[attribute]);
-        if (_content)
-          element.innerHTML = _content;
-        return element;
-      }
+      html.body.appendChild(this.createTag("canvas", { class: "fullscreen" }));
 
       return this.stringifyHTML(html);
     }
 
-    private settingsStringify(): string {
-      let mutator: ƒ.Mutator = project.getMutator(true);
-      let settings: string = JSON.stringify(mutator);
-      settings = settings.replace(/"/g, "'");
-      return settings;
+    private appendProjectSettings(_document: Document): void {
+      _document.head.appendChild(_document.createComment("Project settings of this project"));
+      _document.head.appendChild(this.createTag("link", { type: "projectsettings", src: this.fileProjectSettings }));
+      _document.head.appendChild(_document.createComment("CRLF"));
+    }
+
+    private createTag(_tag: string, _attributes: { [key: string]: string } = {}, _content?: string): HTMLElement {
+      let element: HTMLElement = document.createElement(_tag);
+      for (let attribute in _attributes)
+        element.setAttribute(attribute, _attributes[attribute]);
+      if (_content)
+        element.innerHTML = _content;
+      return element;
     }
 
     private stringifyHTML(_html: Document): string {

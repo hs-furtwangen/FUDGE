@@ -1,9 +1,10 @@
 namespace Fudge {
   import ƒ = FudgeCore;
+  import ƒui = FudgeUserInterface;
 
-  export type historySource = ƒ.Mutable | ƒ.MutableArray<ƒ.Mutable> | ƒ.Node | ƒ.Project;
-  export type historyTarget = ƒ.Mutator | ƒ.Node | ƒ.Component | ƒ.SerializableResource;
-  export enum HISTORY { MUTATE, ADD, REMOVE, LINK };
+  export type historySource = object | ƒ.Node | typeof ƒ.Project;
+  export type historyTarget = ƒ.Mutator | ƒ.Node | ƒ.Component | ƒ.SerializableResource | ƒui.PropertyChangeRecord;
+  export enum HISTORY { MUTATE, ADD, REMOVE, CHANGE_PROPERTY };
   type historyStep = [HISTORY, historySource, historyTarget];
   enum DO { UN, RE };
 
@@ -12,7 +13,7 @@ namespace Fudge {
    * Static class to record the history of manipulations of various entities. Enables undo and redo.
    * A manipulation is recorded as a step with the action taken, the source, which is the entity affected, 
    * and the target, which is the entity being removed or added or a {@link Mutator} describing the manipulation. 
-   * @author Jirka Dell'Oro-Friedl, HFU, 2024  
+   * @author Jirka Dell'Oro-Friedl, HFU, 2024 | Jonas Plotzky, HFU, 2025
    */
   export class History {
     static #steps: historyStep[] = [];
@@ -50,16 +51,15 @@ namespace Fudge {
       if (!step)
         return;
 
-
       History.#block = true;
       let [action, source, target] = step;
 
       if (source instanceof ƒ.Node)
         History.processNode(DO.RE, action, source, target);
       else if (source == ƒ.Project)
-        History.processProject(DO.RE, action, source, target);
-      else
-        History.processMutation(DO.RE, step, <ƒ.Mutable | ƒ.MutableArray<ƒ.Mutable>>source, target);
+        History.processProject(DO.RE, action, <typeof ƒ.Project>source, target);
+      else if (typeof source === "object")
+        History.processMutable(DO.RE, step, source, target);
 
       History.#pointer++;
       History.print();
@@ -85,9 +85,9 @@ namespace Fudge {
         if (source instanceof ƒ.Node)
           History.processNode(DO.UN, action, source, target);
         else if (source == ƒ.Project)
-          History.processProject(DO.UN, action, source, target);
-        else
-          History.processMutation(DO.UN, step, <ƒ.Mutable | ƒ.MutableArray<ƒ.Mutable>>source, target);
+          History.processProject(DO.UN, action, <typeof ƒ.Project>source, target);
+        else if (typeof source === "object")
+          History.processMutable(DO.UN, step, source, target);
 
       } catch (_a) {
         ƒ.Debug.error(_a);
@@ -127,25 +127,37 @@ namespace Fudge {
     }
 
     /**
-     * Process mutation of {@link ƒ.Mutable}s {@link ƒ.MutableArray}s by using a stored mutator. 
-     * Each time, a mutation gets processed, the previous state is stored in the step in order to undo/redo
+     * Process changes to {@link ƒ.Mutable}s, either by mutation or direct property changes.
+     * 
+     * **Mutation:**
+     * Process mutation of {@link ƒ.Mutable}s by using a stored {@link ƒ.Mutator}. 
+     * Each time, a mutation gets processed, the previous state is stored in the step in order to undo/redo.
+     * 
+     * **Property Change:**
+     * Process direct property changes on {@link ƒ.Mutable}s by using a stored {@link ƒui.PropertyChangeRecord}.
+     * Each time, a property change gets processed, the property at the given path is set to either a copy (via {@link ƒui.Controller.copyValue}) of the `from` or `to` value depending on undo or redo.
      */
-    private static async processMutation(_do: DO, _step: historyStep, _source: ƒ.Mutable | ƒ.MutableArray<ƒ.Mutable>, _target: historyTarget): Promise<void> {
+    private static async processMutable(_do: DO, _step: historyStep, _source: object, _target: ƒ.Mutator | ƒui.PropertyChangeRecord): Promise<void> {
       let current: ƒ.Mutator;
-      if (_step[0] == HISTORY.LINK) {
-        let key: string = <string>Reflect.ownKeys(_target)[0];
-        current = { [key]: _source[key] };
-        _source[key] = _target[key];
-      } else {
-        current = JSON.parse(JSON.stringify(_target, (_key: string, _value: ƒ.General) =>
-          (_value === undefined) ? null : _value
-        )); // clone the target
 
-        _source.updateMutator(current); // update the clone to current state
-        await _source.mutate(_target);
+      switch (_step[0]) {
+        case HISTORY.MUTATE:
+          current = ƒ.Mutable.updateMutator(_source, ƒ.Mutable.cloneMutator(_target)); // cache the current state
+          await ƒ.Mutable.mutate(_source, _target);
+          _step[2] = current;
+          break;
+        case HISTORY.CHANGE_PROPERTY:
+          const record: ƒui.PropertyChangeRecord = <ƒui.PropertyChangeRecord>_target;
+          const value: unknown = _do == DO.UN ? record.from : record.to;
+
+          if (ƒ.isSerializableResource(record.to) && record.register)
+            History.processProject(_do, HISTORY.ADD, ƒ.Project, <ƒ.SerializableResource>record.to);
+
+          const valueCopy: unknown = await ƒui.Controller.copyValue(value);
+          
+          ƒ.Mutable.setValue(_source, record.path, valueCopy);
+          break;
       }
-
-      _step[2] = current; // replace target in step with previous state
 
       if (_source instanceof ƒ.ComponentRigidbody) {
         _source.isInitialized = false;
@@ -153,11 +165,10 @@ namespace Fudge {
       }
     }
 
-
     /**
      * Process deletion and addition of {@link ƒ.SerializableResource}s in the {@link ƒ.Project}
      */
-    private static processProject(_do: DO, _action: HISTORY, _source: ƒ.Project, _target: historyTarget): void {
+    private static processProject(_do: DO, _action: HISTORY, _source: typeof ƒ.Project, _target: historyTarget): void {
       let action: HISTORY = _action;
       if (_do == DO.UN) // reverse action
         action = action == HISTORY.ADD ? HISTORY.REMOVE : HISTORY.ADD;
