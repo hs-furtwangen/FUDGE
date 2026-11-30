@@ -388,7 +388,7 @@ button:disabled {
 }
 
 .fudge-button-transparent:hover {
-  color: var(--color-signal);
+  color: var(--color-signal) !important;
 }
 
 /* menu */
