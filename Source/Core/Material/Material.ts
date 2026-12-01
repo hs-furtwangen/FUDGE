@@ -55,6 +55,10 @@ namespace FudgeCore {
      */
     public set shader(_shader: typeof Shader) {
       this.#shader = _shader;
+
+      if (this.coat?.constructor == _shader?.getCoat())
+        return;
+
       const coat: Coat = this.createCoatMatchingShader();
       const mutator: Mutator = this.coat?.getMutator();
       if (coat && mutator)

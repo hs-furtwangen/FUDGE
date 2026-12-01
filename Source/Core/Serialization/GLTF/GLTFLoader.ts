@@ -692,9 +692,8 @@ namespace FudgeCore {
       const material: Material = _materialOut ?? new MaterialGLTF(gltfMaterial.name);
       material.name = gltfMaterial.name;
       material.coat = coat;
+      material.shader = shader;
 
-      Reflect.set(material, "shader", shader);
-      // material.setShader(shader);
       if (material instanceof MaterialGLTF)
         material.url = this.#url;
 
@@ -1081,7 +1080,7 @@ namespace FudgeCore {
       const buffer: ArrayBuffer = await this.getBuffer(_bufferView.buffer);
       const byteOffset: number = (_bufferView.byteOffset ?? 0) + (_byteOffset ?? 0);
       const byteStride: number = _bufferView.byteStride;
-      
+
       const arrayConstructor: TypedArrayConstructor = toArrayConstructor[_componentType];
       const bytesPerComponent: number = arrayConstructor.BYTES_PER_ELEMENT; // e.g. 4 bytes for a float
       const nComponents: number = toNumberOfComponents[_accessorType]; // e.g. 3 for vec3
@@ -1090,16 +1089,16 @@ namespace FudgeCore {
 
       if (byteStride == undefined || byteStride === bytesPerElement)  // tightly packed
         return new arrayConstructor(buffer, byteOffset, nElements);
-        
+
       // interleaved
       const stride: number = byteStride / bytesPerComponent;
       const array: TypedArray = new arrayConstructor(nElements);
       const source: TypedArray = new arrayConstructor(buffer, byteOffset, stride * _count);
-      
+
       for (let i: number = 0; i < _count; i++) {
         const iSource: number = i * stride;
         const iArray: number = i * nComponents;
-        for (let j: number = 0; j < nComponents; j++) 
+        for (let j: number = 0; j < nComponents; j++)
           array[iArray + j] = source[iSource + j];
       }
 
