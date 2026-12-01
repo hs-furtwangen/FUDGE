@@ -262,12 +262,6 @@ details>summary {
   /* user-select: text; */
 }
 
-details>summary>span {
-  flex: 0 1 content;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 details>summary .fudge-label::before {
   content: "►";
   width: 1em;
@@ -437,6 +431,7 @@ option,
   padding: 2px 3px;
   text-align: left;
   overflow: hidden;
+  text-overflow: ellipsis;
   background-color: var(--color-background-content);
   color: var(--color-text);
 
@@ -484,10 +479,12 @@ option:hover,
 .fudge-label,
 .fudge-control {
   display: inline-flex;
+  overflow: hidden;
 }
 
 .fudge-label>label {
   align-content: center;
+  flex: 1;
   padding: 0;
 }
 
@@ -511,8 +508,8 @@ fudge-output,
 custom-vector2 {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  gap: 1ch;
+  grid-auto-columns: minmax(0, 1fr);
+  column-gap: 1ch;
 }
 
 fudge-stepper .fudge-control>span,
@@ -526,15 +523,23 @@ fudge-number .fudge-control input[type="text"] {
   text-align: left;
 }
 
+.fudge-label>label,
 fudge-number input,
 fudge-textinput input,
 fudge-select select,
 fudge-filterselect>.fudge-control>button,
+fudge-filterselect>.fudge-control>button>span,
 fudge-initializer>.fudge-control>button,
 fudge-filterselect-picker input {
   text-align: left;
-  /* text-overflow: ellipsis; */
+  text-overflow: ellipsis;
+  overflow: hidden;
   width: stretch;
+}
+
+fudge-color>.fudge-control>input {
+  flex: 1;
+  min-width: 0;
 }
 
 fudge-filterselect>.fudge-control>button {
@@ -598,8 +603,9 @@ custom-vector2:has(.fudge-property-menu) {
 
 custom-vector3 {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
   grid-template-rows: 1fr 1fr;
+  column-gap: 1ch;
 
   >.fudge-label {
     grid-column: 1 / -1;

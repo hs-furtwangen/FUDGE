@@ -296,6 +296,8 @@ details[key^=shape]>summary label::after {
 .fudge-icon-before::before,
 .fudge-icon-after::after {
   display: inline-block;
+  min-width: 1lh;
+  min-height: 1lh;
   width: 1lh;
   height: 1lh;
 
@@ -365,6 +367,8 @@ select::picker-icon {
   display: block;
   margin-left: auto;
   mask-image: url(../Html/Icon/ChevronDown.svg);
+  min-width: 1lh;
+  min-height: 1lh;
   width: 1lh;
   height: 1lh;
   /* zero width space as empty string causes problems */
