@@ -10,6 +10,5 @@ declare namespace FudgeCore {
     /**
      * @deprecated Use ComponentAnimation instead of ComponentAnimator. Exists only for backwards compatibility. Will be removed in future versions.
      */
-    class ComponentAnimator extends ComponentAnimation {
-    }
+    const ComponentAnimator: typeof ComponentAnimation;
 }

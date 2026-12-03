@@ -263,8 +263,6 @@ namespace FudgeCore {
   /**
    * @deprecated Use ComponentAnimation instead of ComponentAnimator. Exists only for backwards compatibility. Will be removed in future versions.
    */
-  @((_value: Function) => ComponentAnimation) // a decorator that replaces the class/constructor with the new one
-  export class ComponentAnimator extends ComponentAnimation {
-
-  }
+  // eslint-disable-next-line 
+  export const ComponentAnimator = ComponentAnimation;
 }
