@@ -22,7 +22,7 @@ namespace FudgeCore {
 
     public override activate(_on: boolean): void {
       super.activate(_on);
-      this.mtxLocal.modified = true;
+      this.mtxLocal.dirty = true;
     }
 
     //#region Transformations respecting the hierarchy

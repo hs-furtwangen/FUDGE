@@ -36,7 +36,7 @@ namespace FudgeCore {
 
     public set mtxPivot(_mtx: Matrix4x4) {
       this.#mtxPivot = _mtx;
-      this.#mtxPivot.modified = true;
+      this.#mtxPivot.dirty = true;
     }
 
     public get radius(): number {

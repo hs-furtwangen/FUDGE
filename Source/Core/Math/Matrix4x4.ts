@@ -13,8 +13,8 @@ namespace FudgeCore {
   @creatable()
   @editable()
   export class Matrix4x4 extends Mutable implements Serializable, Recycable, ArrayConvertible {
-    /** @internal Indicates whether this matrix was modified since the last call to {@link Render.prepare}. */
-    public modified: boolean;
+    /** @internal Indicates whether this matrix has unprocessed modifications. */
+    public dirty: boolean;
 
     private data: Float32Array = new Float32Array(16); // The data of the matrix.
     private mutator: Mutator = null; // prepared for optimization, keep mutator to reduce redundant calculation and for comparison. Set to null when data changes!
@@ -852,7 +852,7 @@ namespace FudgeCore {
         this.data[14] += _by.z;
         this.mutator = null;
         this.#translationDirty = true;
-        this.modified = true;
+        this.dirty = true;
       }
 
       // const matrix: Matrix4x4 = Matrix4x4.MULTIPLICATION(this, Matrix4x4.TRANSLATION(_by));
@@ -1164,7 +1164,7 @@ namespace FudgeCore {
       }
 
       this.mutator = null;
-      this.modified = true;
+      this.dirty = true;
 
       return this;
     }
@@ -1247,7 +1247,7 @@ namespace FudgeCore {
       }
 
       this.mutator = null;
-      this.modified = true;
+      this.dirty = true;
 
       return this;
     }
@@ -1275,7 +1275,7 @@ namespace FudgeCore {
     public copy(_original: Matrix4x4): Matrix4x4 {
       this.data.set(_original.data);
       this.mutator = null;
-      this.modified = true;
+      this.dirty = true;
       this.#translationDirty = _original.#translationDirty;
       this.#rotationDirty = _original.#rotationDirty;
       this.#scalingDirty = _original.#scalingDirty;
@@ -1481,7 +1481,7 @@ namespace FudgeCore {
       this.#rotationDirty = true;
       this.#quaternionDirty = true;
       this.#scalingDirty = true;
-      this.modified = true;
+      this.dirty = true;
       this.mutator = null;
     }
     //#endregion

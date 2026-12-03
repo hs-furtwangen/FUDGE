@@ -78,10 +78,10 @@ namespace FudgeCore {
      * Returns {@link mtxProjection} * {@link mtxView} yielding the world space to clip space matrix.
      */
     public get mtxViewProjection(): Matrix4x4 {
-      if (this.#mtxProjection.modified || this.mtxView.modified) {
+      if (this.#mtxProjection.dirty || this.mtxView.dirty) {
         Matrix4x4.PRODUCT(this.#mtxProjection, this.mtxView, this.#mtxViewProjection);
-        this.#mtxProjection.modified = false;
-        this.mtxView.modified = false;
+        this.#mtxProjection.dirty = false;
+        this.mtxView.dirty = false;
       }
 
       return this.#mtxViewProjection;
@@ -91,9 +91,9 @@ namespace FudgeCore {
      * Returns the inverse of this cameras world transformation.
      */
     public get mtxView(): Matrix4x4 {
-      if (this.mtxWorld.modified) {
+      if (this.mtxWorld.dirty) {
         Matrix4x4.INVERSE(this.mtxWorld, this.#mtxView);
-        this.mtxWorld.modified = false;
+        this.mtxWorld.dirty = false;
       }
 
       return this.#mtxView;

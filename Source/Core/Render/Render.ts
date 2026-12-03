@@ -125,9 +125,9 @@ namespace FudgeCore {
       const cmpTransform: ComponentTransform = _branch.getComponent(ComponentTransform);
       if (cmpTransform?.active) {
         const mtxLocal: Matrix4x4 = cmpTransform.mtxLocal;
-        if ((_recalculate ||= mtxLocal.modified)) {
+        if ((_recalculate ||= mtxLocal.dirty)) {
           Matrix4x4.PRODUCT(mtxWorldParent, mtxLocal, mtxWorldBranch);
-          mtxLocal.modified = false;
+          mtxLocal.dirty = false;
         }
       } else
         mtxWorldBranch.copy(mtxWorldParent); // overwrite readonly mtxWorld of the current node
@@ -150,9 +150,9 @@ namespace FudgeCore {
         if (!cmpLight.active || !cmpLight.light)
           continue;
 
-        if ((cmpLight.mtxPivot.modified || _recalculate)) {
+        if ((cmpLight.mtxPivot.dirty || _recalculate)) {
           Matrix4x4.PRODUCT(mtxWorldBranch, cmpLight.mtxPivot, cmpLight.mtxWorld);
-          cmpLight.mtxPivot.modified = false;
+          cmpLight.mtxPivot.dirty = false;
         }
 
         Render.addLight(cmpLight);
@@ -163,9 +163,9 @@ namespace FudgeCore {
 
       if (cmpMesh?.active && cmpMesh.mesh && cmpMaterial?.active && cmpMaterial.material) {
 
-        if (cmpMesh.mtxPivot.modified || _recalculate) {
+        if (cmpMesh.mtxPivot.dirty || _recalculate) {
           Matrix4x4.PRODUCT(mtxWorldBranch, cmpMesh.mtxPivot, cmpMesh.mtxWorld);
-          cmpMesh.mtxPivot.modified = false;
+          cmpMesh.mtxPivot.dirty = false;
         }
 
         const cmpFaceCamera: ComponentFaceCamera = _branch.getComponent(ComponentFaceCamera);
@@ -198,9 +198,9 @@ namespace FudgeCore {
       }
 
       const cmpCamera: ComponentCamera = _branch.getComponent(ComponentCamera) ?? _branch.getComponent(ComponentVRDevice); // checking for both of these is rather slow, maybe only update used cameras after all?
-      if (cmpCamera && cmpCamera.active && (cmpCamera.mtxPivot.modified || _recalculate)) {
+      if (cmpCamera && cmpCamera.active && (cmpCamera.mtxPivot.dirty || _recalculate)) {
         Matrix4x4.PRODUCT(mtxWorldBranch, cmpCamera.mtxPivot, cmpCamera.mtxWorld);
-        cmpCamera.mtxPivot.modified = false;
+        cmpCamera.mtxPivot.dirty = false;
       }
 
       const cmpSkeletons: readonly ComponentSkeleton[] = _branch.getComponents(ComponentSkeleton);
