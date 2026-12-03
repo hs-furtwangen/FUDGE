@@ -20,6 +20,11 @@ namespace FudgeCore {
       this.mtxLocal = _mtxInit;
     }
 
+    public override activate(_on: boolean): void {
+      super.activate(_on);
+      this.mtxLocal.modified = true;
+    }
+
     //#region Transformations respecting the hierarchy
     /**
      * recalculates this local matrix to yield the identical world matrix based on the given node.
