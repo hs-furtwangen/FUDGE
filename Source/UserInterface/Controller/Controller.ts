@@ -425,9 +425,6 @@ namespace FudgeUserInterface {
         const assignOptions: HTMLOptGroupElement = Generator.createOptionGroupElement("Assign", Object.keys(descriptor.getAssignOptions?.call(mutable, key) ?? {}));
         if (assignOptions.children.length > 0)
           target.options.append(assignOptions);
-
-        if (!ƒ.getMetadata(descriptor.type).creatable)
-          return;
         
         const createOptions: HTMLOptGroupElement = Generator.createOptionGroupElement("New", Object.keys(descriptor.getCreateOptions?.call(mutable, key) ?? {}));
         if (createOptions.children.length > 0)
@@ -453,27 +450,18 @@ namespace FudgeUserInterface {
         if (!optgroup)
           return;
 
-        const current: unknown = ƒ.Mutable.getValue(this.mutable, path);
-        let incoming: unknown;
-        let register: boolean;
-
         switch (optgroup.label) {
           case "Assign":
-            incoming = descriptor.getAssignOptions?.call(mutable, key)[target.value];
-            target.dispatchEvent(new CustomEvent(EVENT.ASSIGN, { bubbles: true, detail: { value: incoming } }));
+            const value: unknown =  descriptor.getAssignOptions?.call(mutable, key)[target.value]
+            target.dispatchEvent(new CustomEvent(EVENT.ASSIGN, { bubbles: true, detail: { value: value } }));
             break;
           case "New":
-            incoming = Controller.createValue(descriptor.getCreateOptions?.call(mutable, key)[target.value]);
-            register = ƒ.isSerializableResource(incoming) && ƒ.Project.hasResource((<ƒ.SerializableResource>incoming).idResource); // resource registration is a constructor side effect so check if was registered...
-            target.dispatchEvent(new CustomEvent(EVENT.CREATE, { bubbles: true, detail: { type: incoming } }));
+            const type: unknown = descriptor.getCreateOptions?.call(mutable, key)[target.value];
+            target.dispatchEvent(new CustomEvent(EVENT.CREATE, { bubbles: true, detail: { type: type } }));
             break;
           default:
             return;
         }
-
-        this.domElement.dispatchEvent(new CustomEvent(EVENT.SAVE_HISTORY, { bubbles: true, detail: { history: 3, mutable: this.mutable, mutator: <PropertyChangeRecord>{ path: path, from: await Controller.copyValue(current), to: await Controller.copyValue(incoming), register } } }));
-
-        ƒ.Mutable.setValue(this.mutable, path, incoming);
       }
     };
 
