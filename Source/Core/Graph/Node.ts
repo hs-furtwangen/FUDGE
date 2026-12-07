@@ -17,6 +17,9 @@ namespace FudgeCore {
     /** The radius of the bounding sphere in world dimensions enclosing the geometry of this node and all successors in the branch */
     public radius: number = 0;
 
+    /** @internal Indicates whether this node and dependent components need to recalclate their transformations. */
+    public transformDirty: boolean = true;
+
     private parent: Node | null = null; // The parent of this node.
     private children: Node[] = []; // array of child nodes appended to this node.
     private components: MapClassToComponents = {};

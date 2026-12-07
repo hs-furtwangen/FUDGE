@@ -18,11 +18,14 @@ namespace FudgeCore {
     public constructor(_mtxInit: Matrix4x4 = Matrix4x4.IDENTITY()) {
       super();
       this.mtxLocal = _mtxInit;
+
+      this.addEventListener(EVENT.COMPONENT_ADD, this.hndComponentAdd);
+      this.addEventListener(EVENT.COMPONENT_REMOVE, this.hndComponentRemove);
     }
 
     public override activate(_on: boolean): void {
       super.activate(_on);
-      this.mtxLocal.dirty = true;
+      this.invalidate();
     }
 
     //#region Transformations respecting the hierarchy
@@ -93,5 +96,23 @@ namespace FudgeCore {
       if (_dispatchMutate)
         this.dispatchEvent(new CustomEvent(EVENT.MUTATE, { bubbles: true, detail: { mutator: _mutator } }));
     }
+
+    private hndComponentAdd = (): void => {
+      this.node.addEventListener(EVENT.CHILD_APPEND, this.invalidate);
+      this.node.addEventListener(EVENT.CHILD_REMOVE, this.invalidate);
+      this.invalidate();
+    };
+
+    private hndComponentRemove = (): void => {
+      this.node.removeEventListener(EVENT.CHILD_APPEND, this.invalidate);
+      this.node.removeEventListener(EVENT.CHILD_REMOVE, this.invalidate);
+      this.invalidate();
+    };
+
+    private invalidate = (): void => {
+      this.mtxLocal.dirty = true;
+      if (this.node)
+        this.node.transformDirty = true;
+    };
   }
 }

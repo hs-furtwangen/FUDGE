@@ -39,8 +39,6 @@ namespace FudgeCore {
     static readonly #defaultRootNode: Node = new Node("Root");
     static readonly #defaultOptions: RenderPrepareOptions = {};
 
-    static readonly #mapNodeToParent: WeakMap<Node, Node> = new WeakMap<Node, Node>();
-
     /**
      * Recursively iterates over the branch starting with the node given, recalculates all world transforms, 
      * collects all lights and feeds the renderbuffers with the neccessary node and component data to draw a frame. Sorts nodes for different
@@ -116,21 +114,21 @@ namespace FudgeCore {
       const mtxWorldParent: Matrix4x4 = _parent.mtxWorld;
       const mtxWorldBranch: Matrix4x4 = _branch.mtxWorld;
 
-      let previousParent: Node = Render.#mapNodeToParent.get(_branch);
-      if (_parent != previousParent) {
-        Render.#mapNodeToParent.set(_branch, _parent);
+      if (_branch.transformDirty) {
         _recalculate = true;
+        _branch.transformDirty = false;
       }
 
       const cmpTransform: ComponentTransform = _branch.getComponent(ComponentTransform);
-      if (cmpTransform?.active) {
+      if (cmpTransform && cmpTransform.active) {
         const mtxLocal: Matrix4x4 = cmpTransform.mtxLocal;
         if ((_recalculate ||= mtxLocal.dirty)) {
           Matrix4x4.PRODUCT(mtxWorldParent, mtxLocal, mtxWorldBranch);
           mtxLocal.dirty = false;
         }
-      } else
+      } else {
         mtxWorldBranch.copy(mtxWorldParent); // overwrite readonly mtxWorld of the current node
+      }
 
       const cmpRigidbody: ComponentRigidbody = _branch.getComponent(ComponentRigidbody);
       if (cmpRigidbody?.active) { //TODO: support de-/activation throughout
