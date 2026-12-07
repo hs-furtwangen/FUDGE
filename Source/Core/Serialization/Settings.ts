@@ -34,7 +34,7 @@ namespace FudgeCore {
       if (_key in this.#mutable)
         throw new Error(`The project setting "${_key}" is already defined.`);
 
-      const metadata: Metadata = getMetadata(this.#mutable);
+      const metadata: Metadata = Metadata.getOwnMetadata(this.#mutable);
 
       Metadata.setEditable(metadata, _key, _type, _options?.valueType);
       Metadata.setDefaultValue(metadata, _key, _defaultValue);

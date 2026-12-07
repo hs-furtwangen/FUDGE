@@ -223,25 +223,20 @@ namespace FudgeCore {
    */
   export function mutable(_options?: { order?: boolean; defaults?: boolean }): (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext) => void {
     return (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext): void => {
-      const metadata: Metadata = _context.metadata;
+      const ownMetadata: Metadata = Metadata.ensureOwnMetadata(_context.metadata);
 
       if ((_options?.order ?? true) === true) {
-        const descriptors: MetaPropertyDescriptors = metadata.propertyDescriptors;
-        if (!descriptors)
-          return;
-
-        const keys: string[] = getOwnProperty(metadata, "mutableKeys");
-        keys?.sort((_a, _b) => {
-          const orderA: number = descriptors[_a].order ?? Number.POSITIVE_INFINITY;
-          const orderB: number = descriptors[_b].order ?? Number.POSITIVE_INFINITY;
-          return orderA - orderB;
-        });
+        const descriptors: MetaPropertyDescriptors = ownMetadata.propertyDescriptors;
+        if (descriptors) {
+          ownMetadata.mutableKeys?.sort((_a, _b) => {
+            const orderA: number = descriptors[_a].order ?? Number.POSITIVE_INFINITY;
+            const orderB: number = descriptors[_b].order ?? Number.POSITIVE_INFINITY;
+            return orderA - orderB;
+          });
+        }
       }
 
-      if ((_options?.defaults ?? true) === true) {
-        if (Project.mode == MODE.RUNTIME)
-          return;
-
+      if ((_options?.defaults ?? true) === true && Project.mode == MODE.EDITOR) {
         Metadata.registerPropertyDefaultValueCapture(_class);
       }
     };
@@ -251,13 +246,16 @@ namespace FudgeCore {
 
   //#region @creatable
   /**
-   * Class decorator to enable editor instance creation for this class.
+   * Class decorator to enable editor instance creation for this class. Registers it with {@link ClassRegistry} so it can be discovered as a creatable subclass.
+   * 
+   * @author Jonas Plotzky, HFU, 2026
    */
   export function creatable(): (_class: new (...args: General) => General, _context: ClassDecoratorContext) => void {
     return (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext): void => {
-      const metadata: Metadata = _context.metadata;
+      const ownMetadata: Metadata = Metadata.ensureOwnMetadata(_context.metadata);
+      ownMetadata.creatable = true;
 
-      metadata.creatable = true;
+      ClassRegistry.registerSubclass(_class);
     };
   }
   //#endregion

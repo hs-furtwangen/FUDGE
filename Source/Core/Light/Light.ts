@@ -7,9 +7,6 @@ namespace FudgeCore {
   @editable()
   export abstract class Light extends Mutable implements Serializable {
 
-    /** List of all the subclasses derived from this class, if they registered properly. */
-    public static readonly subclasses: typeof Light[] = [];
-
     /** 
      * The color of the light. 
      */
@@ -27,8 +24,6 @@ namespace FudgeCore {
       this.color = _color;
       this.intensity = _intensity;
     }
-
-    protected static registerSubclass(_subClass: typeof Light): number { return this.subclasses.push(_subClass) - 1; }
 
     /**
      * Returns the {@link TypeOfLight} of this light.
@@ -93,9 +88,7 @@ namespace FudgeCore {
    * ```
    */
   @creatable()
-  export class LightAmbient extends Light {
-    public static readonly iSubclass: number = this.registerSubclass(this);
-  }
+  export class LightAmbient extends Light {}
 
   /**
    * Directional light, illuminating everything from a specified direction with its color (like standing in bright sunlight).
@@ -109,7 +102,6 @@ namespace FudgeCore {
   @creatable()
   @editable()
   export class LightDirectional extends LightShadowCasting {
-    public static readonly iSubclass: number = this.registerSubclass(this);
 
     /**
      * Maximum distance from the camera at which directional shadows are displayed. 
@@ -160,9 +152,7 @@ namespace FudgeCore {
    * ```
    */
   @creatable()
-  export class LightPoint extends LightShadowCasting {
-    public static readonly iSubclass: number = this.registerSubclass(this);
-  }
+  export class LightPoint extends LightShadowCasting {}
 
   /**
    * Spot light emitting within a specified angle from its position, illuminating objects depending on their position and distance with its color  
@@ -175,7 +165,5 @@ namespace FudgeCore {
    * ```   
    */
   @creatable()
-  export class LightSpot extends LightShadowCasting {
-    public static readonly iSubclass: number = this.registerSubclass(this);
-  }
+  export class LightSpot extends LightShadowCasting {}
 }

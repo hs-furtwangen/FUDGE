@@ -417,6 +417,27 @@ declare namespace FudgeCore {
     }
 }
 declare namespace FudgeCore {
+    /**
+     * Tracks class inheritance for editor features that discover subclasses.
+     * Classes can be registered via {@link registerSubclass} or the {@link creatable} decorator.
+     *
+     * @author Jonas Plotzky, HFU, 2026
+     */
+    namespace ClassRegistry {
+        /**
+         * Registers a class and its ancestry for subclass lookup.
+         * Called by the {@link creatable} decorator.
+         */
+        function registerSubclass(_class: Function): void;
+        /** Returns the directly registered subclasses of a class. */
+        function getSubclasses(_class: Function): readonly Function[];
+        /** Returns the class and its descendants that satisfy the predicate. */
+        function filterSubclasses(_class: Function, _predicate: (_class: Function) => boolean, _out?: Function[]): Function[];
+        /** Returns whether any registered descendant class satisfies the predicate. */
+        function someSubclass(_class: Function, _predicate: (_subclass: Function) => boolean): boolean;
+    }
+}
+declare namespace FudgeCore {
     /** A record of property keys and property descriptors of an object. */
     type MetaPropertyDescriptors = Record<string, MetaPropertyDescriptor>;
     /** An object describing the configuration of a specific property. */
@@ -481,10 +502,27 @@ declare namespace FudgeCore {
         serializableKeys?: string[];
         /**
          * Whether instances of this class can be created from inside the editors property views.
+         * Access through {@link getOwnMetadata} to avoid inspecting an inherited property.
          */
         creatable?: boolean;
     }
     namespace Metadata {
+        /**
+         * Retrieves the {@link Metadata} of an instance or class. Instance metadata takes precedence over class metadata.
+         * Includes inherited metadata; use {@link getOwnMetadata} to inspect only metadata defined directly on the instance or class.
+         * If none is found, empty metadata is returned.
+         */
+        function getMetadata(_from: Object): Readonly<Metadata>;
+        /**
+         * Retrieves the own {@link Metadata} of an instance or class.
+         * Exposes only {@link Object.hasOwn own properties} of the metadata object.
+         * Use {@link getMetadata} to retrieve effective metadata, including inherited properties.
+         */
+        function getOwnMetadata(_target: Object): Readonly<Metadata>;
+        /**
+         * Returns a cached proxy view on the given metadata object. The proxy exposes only {@link Object.hasOwn own properties} of the object.
+         */
+        function ensureOwnMetadata(_metadata: Metadata): Readonly<Metadata>;
         /**
          * Returns an object describing the meta configuration of a specific property on a given object.
          */
@@ -494,10 +532,9 @@ declare namespace FudgeCore {
          */
         function getPropertyDescriptors(_from: Object): MetaPropertyDescriptors;
         /**
-         * Define metadata on an object/instance. The metadata of the object inherits from the metadata of its class/constructor.
-         * Allows
+         * Define metadata on an object or class. Object metadata inherits from class metadata, which in turn inherits from its superclass metadata.
          */
-        function defineMetadata<T extends object>(_object: T extends Function ? never : T): void;
+        function defineMetadata(_target: object): void;
         /**
          * Define a property of an object as mutable within its metadata.
          */
@@ -523,6 +560,10 @@ declare namespace FudgeCore {
          */
         function setOrder(_metadata: Metadata, _key: string, _value: number): void;
         /**
+         * Checks whether the given target is marked as creatable in its {@link getOwnMetadata own metadata}.
+         */
+        function isCreatable(_target: object): boolean;
+        /**
          * Capture all pending default property values for registered classes and clear the registration list.
          */
         function updatePropertyDefaultValues(): void;
@@ -544,11 +585,6 @@ declare namespace FudgeCore {
          */
         function createPropertyDescriptor(_typePrimary: Function | Record<string, unknown> | typeof Array, _typeSecondary?: Function | Record<string, unknown>, _function?: boolean): MetaPropertyDescriptor;
     }
-    /**
-     * Retrieves the {@link Metadata} of an instance or class. Instance metadata takes precedence over class metadata.
-     * If none is found, empty metadata is returned.
-     */
-    function getMetadata(_from: Object): Readonly<Metadata>;
     /** {@link ClassFieldDecoratorContext} or {@link ClassGetterDecoratorContext} or {@link ClassAccessorDecoratorContext} */
     type ClassPropertyDecoratorContext<This = unknown, Value = unknown> = ClassFieldDecoratorContext<This, Value> | ClassGetterDecoratorContext<This, Value> | ClassAccessorDecoratorContext<This, Value>;
 }
@@ -1092,7 +1128,9 @@ declare namespace FudgeCore {
         defaults?: boolean;
     }): (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext) => void;
     /**
-     * Class decorator to enable editor instance creation for this class.
+     * Class decorator to enable editor instance creation for this class. Registers it with {@link ClassRegistry} so it can be discovered as a creatable subclass.
+     *
+     * @author Jonas Plotzky, HFU, 2026
      */
     function creatable(): (_class: new (...args: General) => General, _context: ClassDecoratorContext) => void;
 }
@@ -5442,8 +5480,6 @@ declare namespace FudgeCore {
      * @authors Jirka Dell'Oro-Friedl, HFU, 2019
      */
     abstract class Light extends Mutable implements Serializable {
-        /** List of all the subclasses derived from this class, if they registered properly. */
-        static readonly subclasses: typeof Light[];
         /**
          * The color of the light.
          */
@@ -5453,7 +5489,6 @@ declare namespace FudgeCore {
          */
         intensity: number;
         constructor(_color?: Color, _intensity?: number);
-        protected static registerSubclass(_subClass: typeof Light): number;
         /**
          * Returns the {@link TypeOfLight} of this light.
          */
@@ -5492,7 +5527,6 @@ declare namespace FudgeCore {
      * ```
      */
     class LightAmbient extends Light {
-        static readonly iSubclass: number;
     }
     /**
      * Directional light, illuminating everything from a specified direction with its color (like standing in bright sunlight).
@@ -5504,7 +5538,6 @@ declare namespace FudgeCore {
      * ```
      */
     class LightDirectional extends LightShadowCasting {
-        static readonly iSubclass: number;
         /**
          * Maximum distance from the camera at which directional shadows are displayed.
          * Increasing this value will make shadows visible from further away, at the cost of lower overall shadow detail and performance.
@@ -5542,7 +5575,6 @@ declare namespace FudgeCore {
      * ```
      */
     class LightPoint extends LightShadowCasting {
-        static readonly iSubclass: number;
     }
     /**
      * Spot light emitting within a specified angle from its position, illuminating objects depending on their position and distance with its color
@@ -5555,7 +5587,6 @@ declare namespace FudgeCore {
      * ```
      */
     class LightSpot extends LightShadowCasting {
-        static readonly iSubclass: number;
     }
 }
 declare namespace FudgeCore {
@@ -5732,6 +5763,7 @@ declare namespace FudgeCore {
         static readonly iSubclass: number;
         mtxLocal: Matrix4x4;
         constructor(_mtxInit?: Matrix4x4);
+        activate(_on: boolean): void;
         /**
          * recalculates this local matrix to yield the identical world matrix based on the given node.
          * Use rebase before appending the container of this component to another node while preserving its transformation in the world.
@@ -5742,6 +5774,9 @@ declare namespace FudgeCore {
          */
         transform(_mtxTransform: Matrix4x4, _base?: BASE, _node?: Node): void;
         mutate(_mutator: Mutator, _dispatchMutate?: boolean): void;
+        private hndComponentAdd;
+        private hndComponentRemove;
+        private invalidate;
     }
 }
 declare namespace FudgeCore {

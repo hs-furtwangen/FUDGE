@@ -8,6 +8,7 @@
 /// <reference path="Recycle/RecycableArray.ts"/>
 /// <reference path="Recycle/Recycler.ts"/>
 
+/// <reference path="Serialization/ClassRegistry.ts"/>
 /// <reference path="Serialization/Metadata.ts"/>
 /// <reference path="Serialization/Serializer.ts"/>
 /// <reference path="Serialization/Settings.ts"/>

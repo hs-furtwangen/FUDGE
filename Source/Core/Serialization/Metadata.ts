@@ -83,14 +83,61 @@ namespace FudgeCore {
     serializableKeys?: string[];
 
     /**
-     * Whether instances of this class can be created from inside the editors property views. 
+     * Whether instances of this class can be created from inside the editors property views.
+     * Access through {@link getOwnMetadata} to avoid inspecting an inherited property.
      */
     creatable?: boolean;
   }
 
   export namespace Metadata {
+    const emptyMetadata: Readonly<Metadata> = Object.freeze({});
 
-    let defaultValueConstructors: Set<abstract new (..._args: General[]) => General>;
+    /**
+     * Retrieves the {@link Metadata} of an instance or class. Instance metadata takes precedence over class metadata.
+     * Includes inherited metadata; use {@link getOwnMetadata} to inspect only metadata defined directly on the instance or class.
+     * If none is found, empty metadata is returned.
+     */
+    export function getMetadata(_from: Object): Readonly<Metadata> {
+      return (<Function>_from)[Symbol.metadata] ?? _from.constructor?.[Symbol.metadata] ?? emptyMetadata;
+    }
+
+    const ownMetadataRegistry: WeakMap<Object, Metadata> = new WeakMap();
+
+    /**
+     * Retrieves the own {@link Metadata} of an instance or class. 
+     * Exposes only {@link Object.hasOwn own properties} of the metadata object.
+     * Use {@link getMetadata} to retrieve effective metadata, including inherited properties.
+     */
+    export function getOwnMetadata(_target: Object): Readonly<Metadata> {
+      const ownMetadata: DecoratorMetadata = getOwnProperty(<General>_target, Symbol.metadata) ?? getOwnProperty(_target.constructor, Symbol.metadata);
+      const ownMetadataProxy: Metadata = ensureOwnMetadata(ownMetadata);
+      return ownMetadataProxy;
+    }
+
+    /**
+     * Returns a cached proxy view on the given metadata object. The proxy exposes only {@link Object.hasOwn own properties} of the object.
+     */
+    export function ensureOwnMetadata(_metadata: Metadata): Readonly<Metadata> {
+      if (!_metadata)
+        return undefined;
+
+      let metadata: Metadata = ownMetadataRegistry.get(_metadata);
+      if (!metadata)
+        ownMetadataRegistry.set(_metadata, metadata = new Proxy(_metadata, ownMetadataProxyHandler));
+
+      return metadata;
+    }
+
+    const ownMetadataProxyHandler: ProxyHandler<Metadata> = {
+      has(_target: Metadata, _property: keyof Metadata) {
+        return Object.hasOwn(_target, _property);
+      },
+      get(_target: Metadata, _property: keyof Metadata) {
+        return getOwnProperty(_target, _property);
+      }
+    };
+
+    let defaultValueConstructors: Set<{ createDefaultInstance?(): General } & (abstract new (..._args: General[]) => General)>;
 
     /**
      * Returns an object describing the meta configuration of a specific property on a given object.
@@ -107,16 +154,18 @@ namespace FudgeCore {
     }
 
     /**
-     * Define metadata on an object/instance. The metadata of the object inherits from the metadata of its class/constructor.
-     * Allows 
+     * Define metadata on an object or class. Object metadata inherits from class metadata, which in turn inherits from its superclass metadata.
      */
-    export function defineMetadata<T extends object>(_object: T extends Function ? never : T): void {
-      if (Object.hasOwn(_object, Symbol.metadata))
-        throw new Error(`Metadata already defined on object ${_object}`);
+    export function defineMetadata(_target: object): void {
+      if (getOwnMetadata(_target))
+        throw new Error(`Metadata already defined on object ${_target}`);
 
-      const superMetadata: Metadata = _object.constructor[Symbol.metadata] ?? null;
+      if (typeof _target === "object" && _target != null)
+        _target = _target.constructor;
+
+      const superMetadata: Metadata = (<Function>_target)[Symbol.metadata] ?? null;
       const metadata: Metadata = Object.create(superMetadata);
-      Object.defineProperty(_object, Symbol.metadata, { value: metadata, configurable: true });
+      Object.defineProperty(_target, Symbol.metadata, { value: metadata, configurable: true });
     }
 
     /**
@@ -217,12 +266,19 @@ namespace FudgeCore {
     }
 
     /**
+     * Checks whether the given target is marked as creatable in its {@link getOwnMetadata own metadata}.
+     */
+    export function isCreatable(_target: object): boolean {
+      return getOwnMetadata(_target)?.creatable ?? false;
+    }
+
+    /**
      * Capture all pending default property values for registered classes and clear the registration list.
      */
     export function updatePropertyDefaultValues(): void {
       if (!defaultValueConstructors)
         return;
-      
+
       for (const constructor of defaultValueConstructors)
         capturePropertyDefaultValues(constructor);
 
@@ -244,21 +300,20 @@ namespace FudgeCore {
      * such as automatic resource registration, that would prevent the temporary instance from being garbage collected after use.
      */
     export function capturePropertyDefaultValues(_constructor: { createDefaultInstance?(): General } & (abstract new (...args: General[]) => General), _createDefaultInstance?: () => General): void {
-      if (!Object.hasOwn(_constructor, Symbol.metadata)) 
-        _constructor[Symbol.metadata] = Object.create(_constructor[Symbol.metadata]); // extend metadata
-
-      const metadata: Metadata = _constructor[Symbol.metadata];
+      if (!getOwnMetadata(_constructor))
+        defineMetadata(_constructor); // extend metadata
 
       let instance: General;
 
-      if (_createDefaultInstance != undefined)
+      if (_createDefaultInstance)
         instance = _createDefaultInstance();
-      else if (_constructor.createDefaultInstance != undefined)
+      else if (_constructor.createDefaultInstance)
         instance = _constructor.createDefaultInstance();
       else
         instance = new (<new (...args: General[]) => General>_constructor)();
 
-      for (const key of metadata.mutableKeys) 
+      const metadata: Metadata = getMetadata(_constructor);
+      for (const key of metadata.mutableKeys)
         Metadata.setDefaultValue(metadata, key, instance[key]);
     }
 
@@ -308,14 +363,8 @@ namespace FudgeCore {
           break;
       }
 
-      if (!_function) {
-        let getCreateOptions: PropertyCreateOptionsGetter;
-        if (getOwnProperty(<General>_typePrimary, "subclasses"))
-          getCreateOptions = getSubclassOptions;
-
-        if (getCreateOptions)
-          descriptor.getCreateOptions = getCreateOptions;
-      }
+      if (!_function && _typePrimary instanceof Function && ClassRegistry.someSubclass(_typePrimary, isCreatable))
+        descriptor.getCreateOptions = getSubclassCreateOptions;
 
       let getAssignOptions: PropertyAssignOptionsGetter | undefined;
       if (_function && getOwnProperty(<General>_typePrimary, "subclasses"))
@@ -328,24 +377,11 @@ namespace FudgeCore {
       if (getAssignOptions)
         descriptor.getAssignOptions = getAssignOptions;
 
-
       if (_typeSecondary)
         descriptor.valueDescriptor = createPropertyDescriptor(_typeSecondary, undefined, _function);
 
       return descriptor;
     }
-  }
-
-  const emptyMetadata: Metadata = Object.freeze(Object.create(null));
-  /**
-   * Retrieves the {@link Metadata} of an instance or class. Instance metadata takes precedence over class metadata.
-   * If none is found, empty metadata is returned.
-   */
-  export function getMetadata(_from: Object): Readonly<Metadata> {
-    if (_from == null)
-      return emptyMetadata;
-
-    return (<Function>_from)[Symbol.metadata] ?? _from.constructor?.[Symbol.metadata] ?? emptyMetadata;
   }
 
   /** {@link ClassFieldDecoratorContext} or {@link ClassGetterDecoratorContext} or {@link ClassAccessorDecoratorContext} */
@@ -367,6 +403,19 @@ namespace FudgeCore {
     const options: Record<string, () => General> = {};
     for (const subclass of subclasses)
       options[subclass.name] = subclass;
+
+    return options;
+  }
+
+  function getSubclassCreateOptions(this: object, _key: string): Record<string, () => General> {
+    const descriptor: MetaPropertyDescriptor = Metadata.getPropertyDescriptor(this, _key);
+    const type: Function | Record<string, unknown> = descriptor.valueDescriptor?.type ?? descriptor.type;
+    const options: Record<string, () => General> = {};
+    if (type instanceof Function) {
+      const subclasses: Function[] = ClassRegistry.filterSubclasses(type, Metadata.isCreatable);
+      for (const subclass of subclasses)
+        options[subclass.name] = <() => General>subclass;
+    }
 
     return options;
   }
