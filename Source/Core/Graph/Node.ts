@@ -83,6 +83,9 @@ namespace FudgeCore {
      * Return the {@link Node} or {@link Component} found at the given path starting from the given node or undefined if not found
      */
     public static FIND<T = Node | Component>(_from: Node | Component, _path: string): T {
+      if (_path == null)
+        return null;
+      
       if (_path == "")
         return <T>_from;
 
