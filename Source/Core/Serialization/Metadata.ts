@@ -87,6 +87,12 @@ namespace FudgeCore {
      * Access through {@link getOwnMetadata} to avoid inspecting an inherited property.
      */
     creatable?: boolean;
+
+    /**
+     * Whether this class is offered as a select option for decorated function properties.
+     * Access through {@link getOwnMetadata} to avoid inspecting an inherited property.
+     */
+    selectable?: boolean;
   }
 
   export namespace Metadata {
@@ -273,6 +279,13 @@ namespace FudgeCore {
     }
 
     /**
+     * Checks whether the given target is marked as selectable in its {@link getOwnMetadata own metadata}.
+     */
+    export function isSelectable(_target: object): boolean {
+      return getOwnMetadata(_target)?.selectable ?? false;
+    }
+
+    /**
      * Capture all pending default property values for registered classes and clear the registration list.
      */
     export function updatePropertyDefaultValues(): void {
@@ -363,20 +376,6 @@ namespace FudgeCore {
           break;
       }
 
-      if (!_function && _typePrimary instanceof Function && ClassRegistry.someSubclass(_typePrimary, isCreatable))
-        descriptor.getCreateOptions = getSubclassCreateOptions;
-
-      let getAssignOptions: PropertyAssignOptionsGetter | undefined;
-      if (_function && getOwnProperty(<General>_typePrimary, "subclasses"))
-        getAssignOptions = getSubclassOptions;
-      else if (_typePrimary === Node)
-        getAssignOptions = getNodeOptions;
-      else if (isSerializableResource(_typePrimary.prototype))
-        getAssignOptions = getResourceOptions;
-
-      if (getAssignOptions)
-        descriptor.getAssignOptions = getAssignOptions;
-
       if (_typeSecondary)
         descriptor.valueDescriptor = createPropertyDescriptor(_typeSecondary, undefined, _function);
 
@@ -395,50 +394,5 @@ namespace FudgeCore {
       return _object[_ownKey];
 
     return undefined;
-  }
-
-  function getSubclassOptions(this: object, _key: string): Record<string, () => General> {
-    const descriptor: MetaPropertyDescriptor = Metadata.getPropertyDescriptor(this, _key);
-    const subclasses: Iterable<() => General> = getOwnProperty(<General>(descriptor.valueDescriptor?.type ?? descriptor.type), "subclasses");
-    const options: Record<string, () => General> = {};
-    for (const subclass of subclasses)
-      options[subclass.name] = subclass;
-
-    return options;
-  }
-
-  function getSubclassCreateOptions(this: object, _key: string): Record<string, () => General> {
-    const descriptor: MetaPropertyDescriptor = Metadata.getPropertyDescriptor(this, _key);
-    const type: Function | Record<string, unknown> = descriptor.valueDescriptor?.type ?? descriptor.type;
-    const options: Record<string, () => General> = {};
-    if (type instanceof Function) {
-      const subclasses: Function[] = ClassRegistry.filterSubclasses(type, Metadata.isCreatable);
-      for (const subclass of subclasses)
-        options[subclass.name] = <() => General>subclass;
-    }
-
-    return options;
-  }
-
-  function getResourceOptions(this: object, _key: string): Record<string, SerializableResource> {
-    let descriptor: MetaPropertyDescriptor = Metadata.getPropertyDescriptor(this, _key);
-    if (descriptor.valueDescriptor)
-      descriptor = descriptor.valueDescriptor;
-
-    const resources: SerializableResource[] = Project.getResourcesByType(<abstract new () => unknown>(descriptor.type));
-    const options: Record<string, SerializableResource> = {};
-    for (const resource of resources)
-      options[resource.name] = resource;
-
-    return options;
-  }
-
-  function getNodeOptions(this: Component): Record<string, Node> {
-    const root: Node = this.node.getAncestor();
-    const options: Record<string, Node> = {};
-    for (const node of root)
-      options[node.name] = node;
-
-    return options;
   }
 }

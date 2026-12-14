@@ -59,7 +59,7 @@ namespace FudgeCore {
      * De- / Activate this component. Inactive components will not be processed by the renderer.
      */
     @order(0)
-    @edit(Boolean) 
+    @edit(Boolean)
     public get active(): boolean {
       return this.#active;
     }
@@ -105,6 +105,22 @@ namespace FudgeCore {
      * See {@link drawGizmos}. Only displayed while the corresponding node is selected.
      */
     public drawGizmosSelected?(_cmpCamera?: ComponentCamera): void;
+
+    public getAssignOptions(_key: string): Record<string, General> {
+      const descriptor: MetaPropertyDescriptor = Metadata.getPropertyDescriptor(this, _key);
+      const type: Function | Record<string, unknown> = descriptor.valueDescriptor?.type ?? descriptor.type;
+
+      if (this.node && (type == Node || Node.isPrototypeOf(type))) {
+        const root: Node = this.node.getAncestor();
+        const options: Record<string, Node> = {};
+        for (const node of root)
+          options[node.name] = node;
+  
+        return options;
+      }
+
+      return super.getAssignOptions(_key);
+    }
 
     public serialize(): Serialization {
       return serializeDecorations(this);

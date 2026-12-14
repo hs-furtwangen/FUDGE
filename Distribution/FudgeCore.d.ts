@@ -419,22 +419,23 @@ declare namespace FudgeCore {
 declare namespace FudgeCore {
     /**
      * Tracks class inheritance for editor features that discover subclasses.
-     * Classes can be registered via {@link registerSubclass} or the {@link creatable} decorator.
+     * Classes can be registered via {@link registerSubclass}, the {@link creatable} decorator,
+     * or the {@link selectable} decorator.
      *
      * @author Jonas Plotzky, HFU, 2026
      */
     namespace ClassRegistry {
         /**
          * Registers a class and its ancestry for subclass lookup.
-         * Called by the {@link creatable} decorator.
+         * Called by the {@link creatable} and {@link selectable} decorators.
          */
         function registerSubclass(_class: Function): void;
         /** Returns the directly registered subclasses of a class. */
-        function getSubclasses(_class: Function): readonly Function[];
+        function getSubclasses<T extends Function>(_class: T): readonly T[];
         /** Returns the class and its descendants that satisfy the predicate. */
-        function filterSubclasses(_class: Function, _predicate: (_class: Function) => boolean, _out?: Function[]): Function[];
+        function filterSubclasses<T extends Function>(_class: T, _predicate: (_class: T) => boolean, _out?: T[]): T[];
         /** Returns whether any registered descendant class satisfies the predicate. */
-        function someSubclass(_class: Function, _predicate: (_subclass: Function) => boolean): boolean;
+        function someSubclass<T extends Function>(_class: T, _predicate: (_subclass: T) => boolean): boolean;
     }
 }
 declare namespace FudgeCore {
@@ -505,6 +506,11 @@ declare namespace FudgeCore {
          * Access through {@link getOwnMetadata} to avoid inspecting an inherited property.
          */
         creatable?: boolean;
+        /**
+         * Whether this class is offered as a select option for decorated function properties.
+         * Access through {@link getOwnMetadata} to avoid inspecting an inherited property.
+         */
+        selectable?: boolean;
     }
     namespace Metadata {
         /**
@@ -563,6 +569,10 @@ declare namespace FudgeCore {
          * Checks whether the given target is marked as creatable in its {@link getOwnMetadata own metadata}.
          */
         function isCreatable(_target: object): boolean;
+        /**
+         * Checks whether the given target is marked as selectable in its {@link getOwnMetadata own metadata}.
+         */
+        function isSelectable(_target: object): boolean;
         /**
          * Capture all pending default property values for registered classes and clear the registration list.
          */
@@ -1041,7 +1051,7 @@ declare namespace FudgeCore {
      * Decorator to mark function properties (typeof `_type`) of a class for mutation.
      * See {@link mutate} for additional information.
      *
-     * If the given `_type` has an iterable property `subclasses`, a combo select containing the subclasses will be displayed in the editor.
+     * Selectable subclasses registered through {@link selectable} are offered as assign options in the editor.
      *
      * **Side effects:**
      * - Invokes the {@link assign} decorator with default options.
@@ -1061,13 +1071,6 @@ declare namespace FudgeCore {
      * @author Jonas Plotzky, HFU, 2025
      */
     function order(_order: number): (_value: unknown, _context: ClassPropertyDecoratorContext<Mutable>) => void;
-    /**
-     * Decorator to provide a list of options for creating new instances of a property.
-     * Similar to {@link assign}, but for creating new objects instead of assigning existing ones.
-     *
-     * @param _getOptions A function returning a map of option names to constructors or factory functions to create new values.
-     */
-    function create<T, V>(_getOptions: PropertyCreateOptionsGetter<T, V>): (_value: unknown, _context: ClassPropertyDecoratorContext<T, V>) => void;
     /**
      * Decorator to provide a list of assignment options for a property of a {@link Mutable}. Displays a combo select element in the editor.
      * The provided function will be executed to retrieve the select options.
@@ -1106,9 +1109,19 @@ declare namespace FudgeCore {
      * ```
      *
      * @param _getOptions A function that returns a map of display names to values.
+     * @see {@link Mutable.getAssignOptions}
      * @author Jonas Plotzky, HFU, 2025
      */
     function assign<T, V>(_getOptions: PropertyAssignOptionsGetter<T, V>): (_value: unknown, _context: ClassPropertyDecoratorContext<T, V>) => void;
+    /**
+     * Decorator to provide a list of options for creating new instances of a property.
+     * Similar to {@link assign}, but for creating new objects instead of assigning existing ones.
+     *
+     * @param _getOptions A function returning a map of option names to constructors or factory functions to create new values.
+     * @see {@link Mutable.getCreateOptions}
+     * @author Jonas Plotzky, HFU, 2025
+     */
+    function create<T, V>(_getOptions: PropertyCreateOptionsGetter<T, V>): (_value: unknown, _context: ClassPropertyDecoratorContext<T, V>) => void;
     /**
      * Decorator to mark a property as clearable, allowing it to be set to `undefined` via the editor.
      *
@@ -1128,11 +1141,21 @@ declare namespace FudgeCore {
         defaults?: boolean;
     }): (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext) => void;
     /**
-     * Class decorator to enable editor instance creation for this class. Registers it with {@link ClassRegistry} so it can be discovered as a creatable subclass.
+     * Class decorator to enable editor instance creation for this class.
+     * Registers the class with {@link ClassRegistry} for subclass lookup.
      *
+     * @see {@link Mutable.getCreateOptions}
      * @author Jonas Plotzky, HFU, 2026
      */
     function creatable(): (_class: new (...args: General) => General, _context: ClassDecoratorContext) => void;
+    /**
+     * Class decorator to offer this class as a assign option for decorated function properties.
+     * Registers the class with {@link ClassRegistry} for subclass lookup.
+     *
+     * @see {@link Mutable.getAssignOptions}
+     * @author Jonas Plotzky, HFU, 2026
+     */
+    function selectable(): (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext) => void;
 }
 declare namespace FudgeCore {
     /**
@@ -1282,7 +1305,7 @@ declare namespace FudgeCore {
     function edit<E extends Record<keyof E, P>, P extends Number | String>(_collectionType: typeof Array, _valueType: E): (_value: unknown, _context: ClassPropertyDecoratorContext<object, Array<P> | ArrayLike<P> | Iterable<P>>) => void;
     /**
      * Decorator to mark callable properties (functions, typeof `_type`) of a class for mutation and serialization.
-     * See {@link mutateFunction} and {@link serializeF} decorators for more information.
+     * See {@link mutateFunction} and {@link serializeFunction} decorators for more information.
      *
      * **Example:**
      * ```typescript
@@ -1290,12 +1313,12 @@ declare namespace FudgeCore {
      * import editFunction = f.editFunction;
      *
      * export class MyClass {
-     *   public static subclasses: typeof MyClass[] = [];
      * }
      *
+     * @f.selectable()
      * export class MySubClassA extends MyClass { }
+     * @f.selectable()
      * export class MySubClassB extends MyClass { }
-     * MyClass.subclasses.push(MySubClassA, MySubClassB); // add subclasses
      *
      * export class MyScript extends f.ComponentScript {
      *   public static readonly iSubclass: number = f.Component.registerSubclass(MyScript);
@@ -1415,6 +1438,18 @@ declare namespace FudgeCore {
          */
         static cloneMutator(_mutator: Mutator): Mutator | null;
         /**
+         * Gets the assignment options for a property from the target object, if available.
+         *
+         * @see {@link Mutable.getAssignOptions}
+         */
+        static getAssignOptions(_target: object, _key: string): Record<string, General>;
+        /**
+         * Gets the creation options for a property from the target object, if available.
+         *
+         * @see {@link Mutable.getCreateOptions}
+         */
+        static getCreateOptions(_target: object, _key: string): Record<string, (new () => General) | (() => General)>;
+        /**
          * Used by the editor to create a temporary instance of this class in order to capture its default property values.
          * Can be overridden to avoid constructor side effects, such as automatic resource registration, that would prevent the temporary instance from being garbage collected after use.
          */
@@ -1429,6 +1464,18 @@ declare namespace FudgeCore {
          * @returns The type of the mutable
          */
         get type(): string;
+        /**
+         * Gets the values that can be assigned to the given property.
+         * Options may be provided by {@link assign} or classes marked {@link selectable}.
+         * Subclasses may override this method to provide or customize options.
+         */
+        getAssignOptions(_key: string): Record<string, General>;
+        /**
+         * Gets the constructors or factory functions that can create a value for the given property.
+         * Options may be provided by {@link create} or classes marked {@link creatable}.
+         * Subclasses may override this method to provide or customize options.
+         */
+        getCreateOptions(_key: string): Record<string, (new () => General) | (() => General)>;
         /**
          * Collect applicable attributes of the instance and copies of their values in a Mutator-object.
          * By default, a mutator cannot be extended, since extensions are not available in the object the mutator belongs to.
@@ -3762,6 +3809,7 @@ declare namespace FudgeCore {
          * See {@link drawGizmos}. Only displayed while the corresponding node is selected.
          */
         drawGizmosSelected?(_cmpCamera?: ComponentCamera): void;
+        getAssignOptions(_key: string): Record<string, General>;
         serialize(): Serialization;
         deserialize(_serialization: Serialization): Promise<Serializable>;
     }
@@ -4192,50 +4240,29 @@ declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
     /**
-     * Interface to access data from a WebGl shaderprogram.
-     * This should always mirror the (static) interface of {@link Shader}. It exposes the static members of Shader in an instance-based way. e.g.:
-     * ```typescript
-     * let shader: ShaderInterface;
-     * ```
-     * can take values of type
-     * ```typescript
-     * typeof Shader | ShaderInteface
-     * ```
-     */
-    interface ShaderInterface {
-        define: string[];
-        program: WebGLProgram;
-        uniforms: {
-            [name: string]: WebGLUniformLocation;
-        };
-        /** Returns the vertex shader source code for the render engine */
-        getVertexShaderSource(): string;
-        /** Returns the fragment shader source code for the render engine */
-        getFragmentShaderSource(): string;
-    }
-    /**
      * Static superclass for the representation of WebGl shaderprograms.
      * @authors Jascha Karagöl, HFU, 2019 | Jirka Dell'Oro-Friedl, HFU, 2019
      */
     abstract class Shader {
         /** refers back to this class from any subclass e.g. in order to find compatible other resources*/
         static readonly baseClass: typeof Shader;
-        /** list of all the subclasses derived from this class, if they registered properly*/
-        static readonly subclasses: typeof Shader[];
         static define: string[];
         static program: WebGLProgram;
         static uniforms: {
             [name: string]: WebGLUniformLocation;
         };
+        /** Get a list of all the subclasses derived from this class, that can be selected inside the editor. */
+        static get subclasses(): Array<typeof Shader>;
         /** The type of coat that can be used with this shader to create a material */
         static getCoat(): typeof Coat;
         /** Returns the vertex shader source code for the render engine */
         static getVertexShaderSource(): string;
         /** Returns the fragment shader source code for the render engine */
         static getFragmentShaderSource(): string;
-        protected static registerSubclass(_subclass: typeof Shader): number;
         protected static insertDefines(_shader: string, _defines: string[]): string;
     }
+    /** Interface to access data from a WebGl shaderprogram. */
+    type ShaderInterface = Omit<typeof Shader, "prototype" | "baseClass" | "subclasses" | "getCoat">;
 }
 declare namespace FudgeCore {
     /**
@@ -7188,6 +7215,8 @@ declare namespace FudgeCore {
             getPointInverse(_point: Vector2, _rect: Rectangle): Vector2;
             getRect(_rectFrame: Rectangle, _rectOut?: Rectangle): Rectangle;
             get type(): string;
+            getAssignOptions(_key: string): Record<string, General>;
+            getCreateOptions(_key: string): Record<string, (new () => General) | (() => General)>;
             getMutator(_extendable?: boolean): Mutator;
             mutate(_mutator: Mutator, _dispatchMutate?: boolean): void | Promise<void>;
             animate(_mutator: AnimationMutator): void;
@@ -7207,6 +7236,8 @@ declare namespace FudgeCore {
             getPointInverse(_point: Vector2, _rect: Rectangle): Vector2;
             getRect(_rectFrame: Rectangle, _rectOut?: Rectangle): Rectangle;
             get type(): string;
+            getAssignOptions(_key: string): Record<string, General>;
+            getCreateOptions(_key: string): Record<string, (new () => General) | (() => General)>;
             getMutator(_extendable?: boolean): Mutator;
             mutate(_mutator: Mutator, _dispatchMutate?: boolean): void | Promise<void>;
             animate(_mutator: AnimationMutator): void;
@@ -10505,7 +10536,6 @@ declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
     abstract class ShaderFlat extends Shader {
-        static readonly iSubclass: number;
         static define: string[];
         static getCoat(): typeof Coat;
     }
@@ -10518,7 +10548,6 @@ declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
     abstract class ShaderFlatTextured extends Shader {
-        static readonly iSubclass: number;
         static define: string[];
         static getCoat(): typeof Coat;
     }
@@ -10545,7 +10574,6 @@ declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
     abstract class ShaderGouraud extends Shader {
-        static readonly iSubclass: number;
         static define: string[];
         static getCoat(): typeof Coat;
     }
@@ -10558,7 +10586,6 @@ declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
     abstract class ShaderGouraudTextured extends Shader {
-        static readonly iSubclass: number;
         static define: string[];
         static getCoat(): typeof Coat;
     }
@@ -10571,7 +10598,6 @@ declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
     abstract class ShaderLit extends Shader {
-        static readonly iSubclass: number;
         static define: string[];
     }
 }
@@ -10592,7 +10618,6 @@ declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
     abstract class ShaderLitTextured extends Shader {
-        static readonly iSubclass: number;
         static define: string[];
         static getCoat(): typeof Coat;
     }
@@ -10605,7 +10630,6 @@ declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
     abstract class ShaderMatCap extends Shader {
-        static readonly iSubclass: number;
         static define: string[];
         static getCoat(): typeof Coat;
     }
@@ -10619,7 +10643,6 @@ declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
     abstract class ShaderPhong extends Shader {
-        static readonly iSubclass: number;
         static define: string[];
         static getCoat(): typeof Coat;
     }
@@ -10632,14 +10655,12 @@ declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
     abstract class ShaderPhongTextured extends Shader {
-        static readonly iSubclass: number;
         static define: string[];
         static getCoat(): typeof Coat;
     }
 }
 declare namespace FudgeCore {
     abstract class ShaderPhongTexturedNormals extends Shader {
-        static readonly iSubclass: number;
         static define: string[];
         static getCoat(): typeof Coat;
     }
@@ -10672,22 +10693,18 @@ declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
     abstract class ShaderToon extends Shader {
-        static readonly iSubclass: number;
         static define: string[];
         static getCoat(): typeof Coat;
     }
     abstract class ShaderToonSkin extends Shader {
-        static readonly iSubclass: number;
         static define: string[];
         static getCoat(): typeof Coat;
     }
     abstract class ShaderToonTextured extends Shader {
-        static readonly iSubclass: number;
         static define: string[];
         static getCoat(): typeof Coat;
     }
     abstract class ShaderToonTexturedSkin extends Shader {
-        static readonly iSubclass: number;
         static define: string[];
         static getCoat(): typeof Coat;
     }

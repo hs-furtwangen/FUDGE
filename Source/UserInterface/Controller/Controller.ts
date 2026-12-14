@@ -411,7 +411,7 @@ namespace FudgeUserInterface {
       let target: EventTarget = _event.target;
       if (target instanceof CustomElementFilterSelect && _event.newState == "open") {
         const path: string[] = this.getMutatorPath(_event); // TODO: this is duplicate code with hndChange, unify
-        let mutable: unknown = ƒ.Mutable.getValue(this.mutable, path.slice(0, -1));
+        let mutable: ƒ.General = ƒ.Mutable.getValue(this.mutable, path.slice(0, -1));
         let key: string = path[path.length - 1];
         let descriptor: ƒ.MetaPropertyDescriptor = ƒ.Metadata.getPropertyDescriptor(mutable, key);
         if (!descriptor) { // must be a collection type, adjust to parent mutable
@@ -422,13 +422,13 @@ namespace FudgeUserInterface {
         }
 
         target.clear();
-        const assignOptions: HTMLOptGroupElement = Generator.createOptionGroupElement("Assign", Object.keys(descriptor.getAssignOptions?.call(mutable, key) ?? {}));
-        if (assignOptions.children.length > 0)
-          target.options.append(assignOptions);
-        
-        const createOptions: HTMLOptGroupElement = Generator.createOptionGroupElement("New", Object.keys(descriptor.getCreateOptions?.call(mutable, key) ?? {}));
-        if (createOptions.children.length > 0)
-          target.options.append(createOptions);
+        const assignOptions: unknown = ƒ.Mutable.getAssignOptions(mutable, key);
+        if (assignOptions)
+          target.options.append(Generator.createOptionGroupElement("Assign", Object.keys(assignOptions)));
+
+        const createOptions: unknown = ƒ.Mutable.getCreateOptions(mutable, key);
+        if (createOptions)
+          target.options.append(Generator.createOptionGroupElement("New", Object.keys(createOptions)));
       }
     };
 
@@ -436,7 +436,7 @@ namespace FudgeUserInterface {
       let target: EventTarget = _event.target;
       if (target instanceof CustomElementFilterSelect) {
         const path: string[] = this.getMutatorPath(_event);
-        let mutable: unknown = ƒ.Mutable.getValue(this.mutable, path.slice(0, -1));
+        let mutable: ƒ.General = ƒ.Mutable.getValue(this.mutable, path.slice(0, -1));
         let key: string = path[path.length - 1];
         let descriptor: ƒ.MetaPropertyDescriptor = ƒ.Metadata.getPropertyDescriptor(mutable, key);
         if (!descriptor) { // must be a collection type, adjust to parent mutable
@@ -446,17 +446,18 @@ namespace FudgeUserInterface {
           descriptor = descriptor.valueDescriptor;
         }
 
+
         const optgroup: HTMLOptGroupElement = target.selectedOptions[0]?.closest("optgroup");
         if (!optgroup)
           return;
 
         switch (optgroup.label) {
           case "Assign":
-            const value: unknown =  descriptor.getAssignOptions?.call(mutable, key)[target.value]
+            const value: unknown = ƒ.Mutable.getAssignOptions(mutable, key)[target.value];
             target.dispatchEvent(new CustomEvent(EVENT.ASSIGN, { bubbles: true, detail: { value: value } }));
             break;
           case "New":
-            const type: unknown = descriptor.getCreateOptions?.call(mutable, key)[target.value];
+            const type: unknown = ƒ.Mutable.getCreateOptions(mutable, key)[target.value];
             target.dispatchEvent(new CustomEvent(EVENT.CREATE, { bubbles: true, detail: { type: type } }));
             break;
           default:

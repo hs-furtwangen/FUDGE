@@ -1,7 +1,8 @@
 namespace FudgeCore {
   /**
    * Tracks class inheritance for editor features that discover subclasses.
-   * Classes can be registered via {@link registerSubclass} or the {@link creatable} decorator.
+   * Classes can be registered via {@link registerSubclass}, the {@link creatable} decorator,
+   * or the {@link selectable} decorator.
    * 
    * @author Jonas Plotzky, HFU, 2026
    */
@@ -10,7 +11,7 @@ namespace FudgeCore {
 
     /**
      * Registers a class and its ancestry for subclass lookup.
-     * Called by the {@link creatable} decorator.
+     * Called by the {@link creatable} and {@link selectable} decorators.
      */
     export function registerSubclass(_class: Function): void {
       const superclass: Function = Object.getPrototypeOf(_class);
@@ -31,12 +32,12 @@ namespace FudgeCore {
     const emptySubclasses: readonly Function[] = Object.freeze([]);
 
     /** Returns the directly registered subclasses of a class. */
-    export function getSubclasses(_class: Function): readonly Function[] {
-      return subclasses.get(_class) ?? emptySubclasses;
+    export function getSubclasses<T extends Function>(_class: T): readonly T[] {
+      return <T[]>(subclasses.get(_class) ?? emptySubclasses);
     }
 
     /** Returns the class and its descendants that satisfy the predicate. */
-    export function filterSubclasses(_class: Function, _predicate: (_class: Function) => boolean, _out: Function[] = []): Function[] {
+    export function filterSubclasses<T extends Function>(_class: T, _predicate: (_class: T) => boolean, _out: T[] = []): T[] {
       if (_predicate(_class))
         _out.push(_class);
 
@@ -47,7 +48,7 @@ namespace FudgeCore {
     }
 
     /** Returns whether any registered descendant class satisfies the predicate. */
-    export function someSubclass(_class: Function, _predicate: (_subclass: Function) => boolean): boolean {
+    export function someSubclass<T extends Function>(_class: T, _predicate: (_subclass: T) => boolean): boolean {
       for (const subclass of getSubclasses(_class))
         if (_predicate(subclass) || someSubclass(subclass, _predicate))
           return true;

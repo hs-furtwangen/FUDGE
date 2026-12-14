@@ -1,6 +1,6 @@
 namespace FudgeCore {
+  @selectable()
   export abstract class ShaderLitTextured extends Shader {
-    public static readonly iSubclass: number = Shader.registerSubclass(ShaderLitTextured);
 
     public static define: string[] = [
       "TEXTURE"

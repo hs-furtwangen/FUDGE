@@ -57,7 +57,7 @@ namespace FudgeCore {
 
   /**
    * Decorator to mark callable properties (functions, typeof `_type`) of a class for mutation and serialization.
-   * See {@link mutateFunction} and {@link serializeF} decorators for more information.
+   * See {@link mutateFunction} and {@link serializeFunction} decorators for more information.
    * 
    * **Example:**
    * ```typescript
@@ -65,12 +65,12 @@ namespace FudgeCore {
    * import editFunction = f.editFunction;
    *
    * export class MyClass {
-   *   public static subclasses: typeof MyClass[] = [];
    * }
    *
+   * @f.selectable()
    * export class MySubClassA extends MyClass { }
+   * @f.selectable()
    * export class MySubClassB extends MyClass { }
-   * MyClass.subclasses.push(MySubClassA, MySubClassB); // add subclasses
    *
    * export class MyScript extends f.ComponentScript {
    *   public static readonly iSubclass: number = f.Component.registerSubclass(MyScript);

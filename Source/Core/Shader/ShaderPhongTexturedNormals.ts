@@ -1,6 +1,6 @@
 namespace FudgeCore {
+  @selectable()
   export abstract class ShaderPhongTexturedNormals extends Shader {
-    public static readonly iSubclass: number = Shader.registerSubclass(ShaderPhongTexturedNormals);
 
     public static define: string[] = [
       "PHONG",

@@ -1,9 +1,9 @@
 declare namespace Fudge {
     export type ContextMenuCallback = (menuItem: Electron.MenuItem, browserWindow: Electron.BrowserWindow, event: Electron.KeyboardEvent) => void;
     type Subclass<T> = {
-        subclasses: T[];
+        subclasses?: T[];
         name: string;
-    };
+    } & Function;
     export class ContextMenu {
         static appendCopyPaste(_menu: Electron.Menu): void;
         static getSubclassMenu<T extends Subclass<T>>(_id: CONTEXTMENU, _class: T, _callback: ContextMenuCallback): Electron.Menu;

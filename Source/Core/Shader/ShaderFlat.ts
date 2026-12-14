@@ -1,6 +1,6 @@
 namespace FudgeCore {
+  @selectable()
   export abstract class ShaderFlat extends Shader {
-    public static readonly iSubclass: number = Shader.registerSubclass(ShaderFlat);
 
     public static define: string[] = [
       "FLAT",

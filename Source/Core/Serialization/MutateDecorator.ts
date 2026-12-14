@@ -51,7 +51,7 @@ namespace FudgeCore {
    * Decorator to mark function properties (typeof `_type`) of a class for mutation.
    * See {@link mutate} for additional information.
    *
-   * If the given `_type` has an iterable property `subclasses`, a combo select containing the subclasses will be displayed in the editor.
+   * Selectable subclasses registered through {@link selectable} are offered as assign options in the editor.
    *
    * **Side effects:**
    * - Invokes the {@link assign} decorator with default options.
@@ -108,32 +108,6 @@ namespace FudgeCore {
   }
   //#endregion
 
-  //#region @create
-  /**
-   * Decorator to provide a list of options for creating new instances of a property.
-   * Similar to {@link assign}, but for creating new objects instead of assigning existing ones.
-   *
-   * @param _getOptions A function returning a map of option names to constructors or factory functions to create new values.
-   */
-  export function create<T, V>(_getOptions: PropertyCreateOptionsGetter<T, V>): (_value: unknown, _context: ClassPropertyDecoratorContext<T, V>) => void {
-    return function (_value: unknown, _context: ClassPropertyDecoratorContext): void {
-      const key: PropertyKey = _context.name;
-      if (typeof key === "symbol") return;
-
-      const metadata: Metadata = _context.metadata;
-      const descriptors: MetaPropertyDescriptors = Metadata.ensurePropertyDescriptors(metadata);
-      const descriptor: MetaPropertyDescriptor = descriptors[key];
-      if (!descriptor)
-        throw new Error(`@create requires an existing meta property descriptor for property for '${key}'. Add @mutate/@edit before @create.`);
-
-      if (descriptor.type == Array)
-        descriptor.valueDescriptor.getCreateOptions = _getOptions;
-      else
-        descriptor.getCreateOptions = _getOptions;
-    };
-  }
-  //#endregion
-
   //#region @assign
   /**
    * Decorator to provide a list of assignment options for a property of a {@link Mutable}. Displays a combo select element in the editor.
@@ -173,6 +147,7 @@ namespace FudgeCore {
    * ```
    *
    * @param _getOptions A function that returns a map of display names to values.
+   * @see {@link Mutable.getAssignOptions}
    * @author Jonas Plotzky, HFU, 2025
    */
   export function assign<T, V>(_getOptions: PropertyAssignOptionsGetter<T, V>): (_value: unknown, _context: ClassPropertyDecoratorContext<T, V>) => void {
@@ -191,6 +166,34 @@ namespace FudgeCore {
         descriptor.valueDescriptor.getAssignOptions = _getOptions;
       else
         descriptor.getAssignOptions = _getOptions;
+    };
+  }
+  //#endregion
+
+  //#region @create
+  /**
+   * Decorator to provide a list of options for creating new instances of a property.
+   * Similar to {@link assign}, but for creating new objects instead of assigning existing ones.
+   *
+   * @param _getOptions A function returning a map of option names to constructors or factory functions to create new values.
+   * @see {@link Mutable.getCreateOptions}
+   * @author Jonas Plotzky, HFU, 2025
+   */
+  export function create<T, V>(_getOptions: PropertyCreateOptionsGetter<T, V>): (_value: unknown, _context: ClassPropertyDecoratorContext<T, V>) => void {
+    return function (_value: unknown, _context: ClassPropertyDecoratorContext): void {
+      const key: PropertyKey = _context.name;
+      if (typeof key === "symbol") return;
+
+      const metadata: Metadata = _context.metadata;
+      const descriptors: MetaPropertyDescriptors = Metadata.ensurePropertyDescriptors(metadata);
+      const descriptor: MetaPropertyDescriptor = descriptors[key];
+      if (!descriptor)
+        throw new Error(`@create requires an existing meta property descriptor for property for '${key}'. Add @mutate/@edit before @create.`);
+
+      if (descriptor.type == Array)
+        descriptor.valueDescriptor.getCreateOptions = _getOptions;
+      else
+        descriptor.getCreateOptions = _getOptions;
     };
   }
   //#endregion
@@ -246,14 +249,34 @@ namespace FudgeCore {
 
   //#region @creatable
   /**
-   * Class decorator to enable editor instance creation for this class. Registers it with {@link ClassRegistry} so it can be discovered as a creatable subclass.
+   * Class decorator to enable editor instance creation for this class.
+   * Registers the class with {@link ClassRegistry} for subclass lookup.
    * 
+   * @see {@link Mutable.getCreateOptions}
    * @author Jonas Plotzky, HFU, 2026
    */
   export function creatable(): (_class: new (...args: General) => General, _context: ClassDecoratorContext) => void {
     return (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext): void => {
       const ownMetadata: Metadata = Metadata.ensureOwnMetadata(_context.metadata);
       ownMetadata.creatable = true;
+
+      ClassRegistry.registerSubclass(_class);
+    };
+  }
+  //#endregion
+
+  //#region @selectable
+  /**
+   * Class decorator to offer this class as a assign option for decorated function properties.
+   * Registers the class with {@link ClassRegistry} for subclass lookup.
+   * 
+   * @see {@link Mutable.getAssignOptions}
+   * @author Jonas Plotzky, HFU, 2026
+   */
+  export function selectable(): (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext) => void {
+    return (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext): void => {
+      const ownMetadata: Metadata = Metadata.ensureOwnMetadata(_context.metadata);
+      ownMetadata.selectable = true;
 
       ClassRegistry.registerSubclass(_class);
     };

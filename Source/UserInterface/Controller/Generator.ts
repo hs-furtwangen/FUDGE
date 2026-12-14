@@ -124,21 +124,24 @@ namespace FudgeUserInterface {
 
       let element: CustomElement | Details;
 
-      if (Array.isArray(mutant))
+      if (Array.isArray(mutant)) 
         element = Generator.createDetailsFromArray(mutant, _key, <ƒ.Mutator>value, _parentMutable ?? _mutable, _parentKey ?? _key);
-
+    
       if (!element)
         element = Generator.createMutatorElement(_key, type, value);
 
+      const hasAssignOptions: boolean = !!ƒ.Mutable.getAssignOptions(_parentMutable ?? _mutable, _parentKey ?? _key);
+      const hasCreateOptions: boolean = !!ƒ.Mutable.getCreateOptions(_parentMutable ?? _mutable, _parentKey ?? _key);
+
       if (!element) {
         element = Generator.createDetailsFromMutable(<ƒ.Mutable>mutant, _key, <ƒ.Mutator>value);
-        if (element &&_descriptor && (_descriptor.getAssignOptions || _descriptor.getCreateOptions))
+
+        if (element && (hasAssignOptions || hasCreateOptions))
           element.setSummary(new CustomElementFilterSelect({ label: _key, value: <string>_type.name, type: typeName }));
       }
 
-      if (!element && _descriptor && (_descriptor.getAssignOptions || _descriptor.getCreateOptions)) {
+      if (!element && (hasAssignOptions || hasCreateOptions)) 
         element = new CustomElementFilterSelect({ key: _key, label: _key, type: typeName, value: String(value ?? typeName) });
-      }
 
       const creatable: boolean = _descriptor && (ƒ.Metadata.isCreatable(type) || _descriptor.kind == "primitive" || _descriptor.kind == "enum" || _descriptor.kind == "collection");
       if (!element && _descriptor && creatable)
@@ -154,8 +157,6 @@ namespace FudgeUserInterface {
         const deletable: boolean = !!_parentMutable;
         const revertable: boolean = Reflect.has(_descriptor, "defaultValue");
         const defaultValue: ƒ.CloneableValue = _descriptor.defaultValue;
-        const hasCreateOptions: boolean = !!_descriptor.getCreateOptions;
-        const hasAssignOptions: boolean = !!_descriptor.getAssignOptions;
 
         const menu: Menu = Generator.createInterfaceElementMenu(typeName, hasCreateOptions, hasAssignOptions, mutant == null && creatable, clearable, deletable, revertable, defaultValue);
         if (menu.items.length > 0)
