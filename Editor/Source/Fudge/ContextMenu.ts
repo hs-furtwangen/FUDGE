@@ -2,7 +2,7 @@ namespace Fudge {
   // import ƒui = FudgeUserInterface;
   import ƒ = FudgeCore;
 
-  export type ContextMenuCallback = (menuItem: Electron.MenuItem, browserWindow: Electron.BrowserWindow, event: Electron.KeyboardEvent) => void;
+  export type ContextMenuCallback = (menuItem: Electron.MenuItem, window: (Electron.BaseWindow) | (undefined), event: Electron.KeyboardEvent) => void;
 
   type Subclass<T> = {
     subclasses?: T[];

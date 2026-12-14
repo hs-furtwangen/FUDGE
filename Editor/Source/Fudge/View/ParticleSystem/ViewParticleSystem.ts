@@ -177,11 +177,11 @@ namespace Fudge {
     //#endregion
 
     //#region event handling
-    protected hndDragEnter = (_event: DragEvent): void =>  { // prevents dropEffect flickering
+    protected hndDragEnter = (_event: DragEvent): void => { // prevents dropEffect flickering
       this.hndDragOver(_event);
     };
 
-    protected hndDragOver = (_event: DragEvent): void =>  {
+    protected hndDragOver = (_event: DragEvent): void => {
       _event.stopPropagation();
       if (View.getViewSource(_event) != this)
         _event.dataTransfer.dropEffect = "none";
@@ -196,14 +196,14 @@ namespace Fudge {
       _event.preventDefault();
     };
 
-    protected hndDrop = (_event: DragEvent): void =>  {
+    protected hndDrop = (_event: DragEvent): void => {
       this.cmpParticleSystem = <ƒ.ComponentParticleSystem>(<ƒ.Node>ƒui.Clipboard.dragDrop.get()[0]).getComponent(ƒ.ComponentParticleSystem);
       this.timeScalePlay = this.cmpParticleSystem.timeScale;
       this.setTime(0);
       this.setParticleSystem(this.cmpParticleSystem.particleSystem);
     };
 
-    private hndEvent = async (_event: EditorEvent): Promise<void> => {
+    private hndEvent = async (_event: CustomEvent | KeyboardEvent | DragEvent | ClipboardEvent): Promise<void> => {
       _event.stopPropagation();
       switch (_event.type) {
         case EVENT_EDITOR.CLOSE:
@@ -216,7 +216,8 @@ namespace Fudge {
             ƒui.Warning.display(this.errors.map(([_data, _error]) => _error), "Unable to save", `Project can't be saved while having unresolved errors`, "OK");
           break;
         case EVENT_EDITOR.MODIFY:
-          this.tree.findVisible(_event.detail.data)?.refreshContent();
+
+          this.tree.findVisible((<CustomEvent>_event).detail.data)?.refreshContent();
           break;
         case EVENT_EDITOR.CREATE:
         case EVENT_EDITOR.DELETE:

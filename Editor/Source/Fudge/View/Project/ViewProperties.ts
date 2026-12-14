@@ -8,8 +8,6 @@ namespace Fudge {
    */
   export class ViewProperties extends View {
     private resource: ƒ.SerializableResource;
-    private details: ƒui.Details;
-    private controller: ControllerDetail;
 
     private mapMutableToController: WeakMap<ƒ.Mutable, ControllerDetail> = new WeakMap();
 

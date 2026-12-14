@@ -193,15 +193,16 @@ namespace Fudge {
       this.toolbar.appendChild(this.frameInput);
     }
 
-    private hndEvent = (_event: EditorEvent): void => {
+    private hndEvent = (_event: EditorEvent | InputEvent | FocusEvent): void => {
+      const detail: EventDetail = <EventDetail>_event.detail;
       switch (_event.type) {
         case EVENT_EDITOR.SELECT:
-          if (_event.detail.data instanceof ƒ.AnimationKey) {
-            this.keySelected = _event.detail.data;
+          if (detail.data instanceof ƒ.AnimationKey) {
+            this.keySelected = detail.data;
             break;
           }
-          if (_event.detail.node != null) {
-            this.node = _event.detail.node;
+          if (detail.node != null) {
+            this.node = detail.node;
             this.cmpAnimation = this.node.getComponent(ƒ.ComponentAnimation);
             this.contextMenu = this.getContextMenu(this.contextMenuCallback.bind(this));
             if (this.cmpAnimation?.animation != this.animation)
@@ -211,20 +212,20 @@ namespace Fudge {
           }
           break;
         case EVENT_EDITOR.MODIFY:
-          if (_event.detail.mutable instanceof ƒ.ComponentAnimation) {
+          if (detail.mutable instanceof ƒ.ComponentAnimation) {
             // switched animation in a ComponentAnimation
-            if (this.node == _event.detail.mutable.node)
-              this.dispatch(EVENT_EDITOR.SELECT, { detail: { node: _event.detail.mutable.node } });
+            if (this.node == detail.mutable.node)
+              this.dispatch(EVENT_EDITOR.SELECT, { detail: { node: detail.mutable.node } });
             break;
           }
 
-          if (!(_event.detail.view instanceof ViewAnimation || _event.detail.view instanceof ViewAnimationSheet))
+          if (!(detail.view instanceof ViewAnimation || detail.view instanceof ViewAnimationSheet))
             break;
 
-          if (_event.detail.view instanceof ViewAnimationSheet)
+          if (detail.view instanceof ViewAnimationSheet)
             this.pause();
 
-          this.playbackTime = _event.detail.data;
+          this.playbackTime = detail.data;
 
           if (!this.animation)
             break;

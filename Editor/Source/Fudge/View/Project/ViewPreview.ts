@@ -59,7 +59,7 @@ namespace Fudge {
     // #region  ContextMenu
     protected getContextMenu(_callback: ContextMenuCallback): Electron.Menu {
       const menu: Electron.Menu = new remote.Menu();
-      let item: Electron.MenuItem;
+      // let item: Electron.MenuItem;
 
       // item = new remote.MenuItem({ label: "Illuminate Graph", id: CONTEXTMENU[CONTEXTMENU.ILLUMINATE], checked: true, type: "checkbox", click: _callback });
       // menu.append(item);
@@ -77,7 +77,7 @@ namespace Fudge {
     }
     //#endregion
 
-    private hndMouse = (_event: WheelEvent): void => {
+    private hndMouse = (_event: WheelEvent | MouseEvent ): void => {
       let div: HTMLDivElement = this.dom.querySelector("div#image");
       if (!div)
         return;
@@ -92,7 +92,7 @@ namespace Fudge {
         case "wheel":
           let offset: ƒ.Vector2 = new ƒ.Vector2(
             _event.offsetX - this.dom.clientWidth, _event.offsetY - this.dom.clientHeight / 2);
-          let zoom: number = Math.exp(-_event.deltaY / 1000);
+          let zoom: number = Math.exp(-(<WheelEvent>_event).deltaY / 1000);
           // console.log(offset.toString());
           this.mtxImage.scaleX(zoom);
           this.mtxImage.scaleY(zoom);

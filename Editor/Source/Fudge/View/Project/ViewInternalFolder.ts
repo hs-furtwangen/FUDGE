@@ -373,8 +373,8 @@ namespace Fudge {
         .forEach(_path => this.tree.show(_path));
     };
 
-    private hndEvent = (_event: CustomEvent): void => {
-      if (_event.detail?.sender)
+    private hndEvent = (_event: CustomEvent | ClipboardEvent): void => {
+      if (!(_event instanceof CustomEvent) || _event.detail?.sender)
         return;
 
       switch (_event.type) {

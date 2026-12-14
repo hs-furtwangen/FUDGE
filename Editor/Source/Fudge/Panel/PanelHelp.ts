@@ -1,6 +1,5 @@
 namespace Fudge {
   import ƒ = FudgeCore;
-  import ƒui = FudgeUserInterface;
 
   /**
   * Shows a help and documentation

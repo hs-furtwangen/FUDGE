@@ -294,7 +294,7 @@ namespace Fudge {
       }
     };
 
-    private hndEvent = (_event: CustomEvent): void => {
+    private hndEvent = (_event: CustomEvent | ClipboardEvent | DragEvent): void => {
       switch (_event.type) {
         case EVENT_EDITOR.OPEN:
         case EVENT_EDITOR.CREATE:
@@ -303,7 +303,7 @@ namespace Fudge {
           this.listResources();
       }
 
-      if (_event.detail?.sender)
+      if (!(_event instanceof CustomEvent) || _event.detail?.sender)
         return;
 
       switch (_event.type) {

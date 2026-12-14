@@ -141,6 +141,8 @@ namespace Fudge {
         _data.code = _element.value;
         return true;
       }
+
+      return false;
     }
 
     public hasChildren(_data: ƒ.ParticleData.Recursive): boolean {

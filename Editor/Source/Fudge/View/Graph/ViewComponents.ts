@@ -2,10 +2,6 @@ namespace Fudge {
   import ƒ = FudgeCore;
   import ƒui = FudgeUserInterface;
 
-  enum MENU {
-    COMPONENTMENU = "Add Components"
-  }
-
   // TODO: examin problem with ƒ.Material when using "typeof ƒ.Mutable" as key to the map
   let resourceToComponent: Map<Function, typeof ƒ.Component> = new Map<Function, typeof ƒ.Component>([
     [ƒ.Audio, ƒ.ComponentAudio],
@@ -255,7 +251,8 @@ namespace Fudge {
       }
     }
 
-    private hndEvent = (_event: EditorEvent): void => {
+    private hndEvent = (_event: EditorEvent | PointerEvent | KeyboardEvent): void => {
+      const detail: EventDetail = <EventDetail>_event.detail;
       switch (_event.type) {
         case ƒ.EVENT.COMPONENT_ADD:
           History.save(HISTORY.ADD, (<ƒ.Node>_event.target).getParent(), _event.target);
@@ -264,7 +261,7 @@ namespace Fudge {
           History.save(HISTORY.REMOVE, (<ƒ.Node>_event.target).getParent(), _event.target);
           break;
         case EVENT_EDITOR.SELECT:
-          this.node = _event.detail.node || _event.detail.graph;
+          this.node = detail.node || detail.graph;
         case EVENT_EDITOR.MODIFY:
           if (!this.node.getParent() && !(this.node instanceof ƒ.Graph)) 
             this.node = null;
@@ -274,7 +271,7 @@ namespace Fudge {
           break;
         case ƒui.EVENT.DELETE:
         case EVENT_EDITOR.DELETE:
-          let component: ƒ.Component = <ƒ.Component>_event.detail?.mutable;
+          let component: ƒ.Component = <ƒ.Component>detail?.mutable;
           if (this.protectGraphInstance() || !component)
             return;
           History.save(HISTORY.REMOVE, this.node, component);
@@ -435,6 +432,7 @@ namespace Fudge {
       for (let child of this.dom.children)
         if (child.classList.contains("selected"))
           return <ƒui.Details>child;
+      return null;
     }
 
     private createComponent(_resource: Object): ƒ.Component {
@@ -450,6 +448,7 @@ namespace Fudge {
       for (let entry of resourceToComponent)
         if (_resource instanceof entry[0])
           return entry[1];
+      return null;
     }
 
     // private storeSelected(): void {

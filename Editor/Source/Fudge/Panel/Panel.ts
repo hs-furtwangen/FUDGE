@@ -35,7 +35,7 @@ namespace Fudge {
       this.goldenLayout = new Page.goldenLayoutModule.GoldenLayout(this.dom);
 
       for (const key in _viewConstructors)
-        this.goldenLayout.registerComponentFactoryFunction(key, (_container, _viewState: ViewState) => new _viewConstructors[key](_container, { ..._panelState, ..._viewState }));
+        this.goldenLayout.registerComponentFactoryFunction(key, (_container, _viewState: ViewState) => new _viewConstructors[key](_container, { ...<object>_panelState, ...<object>_viewState }));
 
       this.goldenLayout.on("stateChanged", () => this.goldenLayout.updateRootSize());
       this.goldenLayout.on("itemCreated", this.addViewComponent);

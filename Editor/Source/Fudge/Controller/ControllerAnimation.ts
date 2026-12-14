@@ -170,7 +170,7 @@ namespace Fudge {
       }
     }
 
-    private hndEvent = (_event: CustomEvent): void => {
+    private hndEvent = (_event: CustomEvent | PointerEvent): void => {
       switch (_event.type) {
         case ƒui.EVENT.CLICK:
         case EVENT_EDITOR.MODIFY:

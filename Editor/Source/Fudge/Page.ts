@@ -57,7 +57,7 @@ namespace Fudge {
       return Page.physics[_graph.idResource] || (Page.physics[_graph.idResource] = new ƒ.Physics());
     }
 
-    // called by windows load-listener
+    // @ts-expect-error: flagged as unused, but called by windows load-listener
     private static async start(): Promise<void> {
       // ƒ.Debug.setFilter(ƒ.DebugConsole, ƒ.DEBUG_FILTER.ALL | ƒ.DEBUG_FILTER.SOURCE);
 
@@ -111,11 +111,11 @@ namespace Fudge {
       Page.goldenLayout.addItemAtLocation(panelConfig, [{ typeId: LayoutManager.LocationSelector.TypeId.Root }]);
     }
 
-    private static find(_type: typeof Panel): Panel[] {
-      let result: Panel[] = [];
-      result = Page.panels.filter(_panel => _panel instanceof _type);
-      return result;
-    }
+    // private static find(_type: typeof Panel): Panel[] {
+    //   let result: Panel[] = [];
+    //   result = Page.panels.filter(_panel => _panel instanceof _type);
+    //   return result;
+    // }
 
     private static generateID(_name: string): string {
       let i: number = 0;

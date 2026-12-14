@@ -61,10 +61,10 @@ namespace Fudge {
             this.gizmosFilter[gizmo] = gizmosFilter[gizmo];
       }
 
-      if (Reflect.has(_state, "renderContinuously"))
+      if (_state["renderContinuously"]) 
         this.setRenderContinously(_state["renderContinuously"]);
 
-      if (Reflect.has(_state, "selectionOutline")) {
+      if (_state["selectionOutline"]) {
         this.contextMenu.getMenuItemById(String(CONTEXTMENU.SELECTION_OUTLINE)).checked = _state["selectionOutline"];
         this.cmpOutline.activate(_state["selectionOutline"]);
       }
@@ -293,7 +293,7 @@ namespace Fudge {
       this.graph.addEventListener(ƒ.EVENT.RENDER_PREPARE_END, switchLight);
     };
 
-    private hndEvent = (_event: EditorEvent): void => {
+    private hndEvent = (_event: CustomEvent): void => {
       let detail: EventDetail = <EventDetail>_event.detail;
       switch (_event.type) {
         case "startTransform":
@@ -366,7 +366,7 @@ namespace Fudge {
       }
     };
 
-    private hndPick = (_event: EditorEvent): void => {
+    private hndPick = (_event: CustomEvent): void => {
       if (this.transformator.selected)
         return;
 
