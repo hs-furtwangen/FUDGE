@@ -127,7 +127,41 @@ namespace FudgeCore {
 
       const metadata: Metadata = _context.metadata;
 
-      Metadata.setSerializable(metadata, key, _typePrimary, _typeSecondary, _function);
+      const descriptors: MetaPropertyDescriptors = Metadata.ensurePropertyDescriptors(metadata);
+      const descriptor: MetaPropertyDescriptor = descriptors[key] ??= Metadata.createPropertyDescriptor(_typePrimary, _typeSecondary, _function);
+
+      let strategy: PropertySerializationStrategy;
+
+      const type: Function | Record<string, unknown> = _typeSecondary ?? _typePrimary;
+      switch (type) {
+        case Boolean: case Number: case String: case Object:
+          strategy = "primitive";
+          break;
+        case Node:
+          strategy = "node";
+          break;
+        default:
+          if (_function)
+            strategy = "function";
+          else if (isSerializableResource(type.prototype))
+            strategy = "resource";
+          else if (isSerializable(type.prototype))
+            strategy = "serializable";
+          else if (typeof type == "object")
+            strategy = "primitive";
+          break;
+      }
+
+      if (_typeSecondary)
+        strategy += _typePrimary.name;
+
+      if (!strategy)
+        return;
+
+      descriptor.serializationStrategy = strategy;
+
+      const keys: string[] = getOwnProperty(metadata, "serializableKeys") ?? (metadata.serializableKeys = metadata.serializableKeys ? [...metadata.serializableKeys] : []);
+      keys.push(key);
     };
 
   }

@@ -175,103 +175,6 @@ namespace FudgeCore {
     }
 
     /**
-     * Define a property of an object as mutable within its metadata.
-     */
-    export function setMutable(_metadata: Metadata, _key: string, _typePrimary: Function | Record<string, unknown> | typeof Array, _typeSecondary?: Function | Record<string, unknown>, _function?: boolean): void {
-      const descriptors: MetaPropertyDescriptors = ensurePropertyDescriptors(_metadata);
-      descriptors[_key] ??= createPropertyDescriptor(_typePrimary, _typeSecondary, _function);
-
-      const keys: string[] = getOwnProperty(_metadata, "mutableKeys") ?? (_metadata.mutableKeys = _metadata.mutableKeys ? [..._metadata.mutableKeys] : []);
-      keys.push(_key);
-    }
-
-    /**
-     * Define a property of an object as serializable within its metadata.
-     */
-    export function setSerializable(_metadata: Metadata, _key: string, _typePrimary: Function | Record<string, unknown> | typeof Array, _typeSecondary?: Function | Record<string, unknown>, _function?: boolean): void {
-      const descriptors: MetaPropertyDescriptors = ensurePropertyDescriptors(_metadata);
-      const descriptor: MetaPropertyDescriptor = descriptors[_key] ??= createPropertyDescriptor(_typePrimary, _typeSecondary, _function);
-
-      // determine serialization strategy
-      let strategy: PropertySerializationStrategy;
-
-      const type: Function | Record<string, unknown> = _typeSecondary ?? _typePrimary;
-      switch (type) {
-        case Boolean: case Number: case String: case Object:
-          strategy = "primitive";
-          break;
-        case Node:
-          strategy = "node";
-          break;
-        default:
-          if (_function)
-            strategy = "function";
-          else if (isSerializableResource(type.prototype))
-            strategy = "resource";
-          else if (isSerializable(type.prototype))
-            strategy = "serializable";
-          else if (typeof type == "object")
-            strategy = "primitive";
-          break;
-      }
-
-      if (_typeSecondary)
-        strategy += _typePrimary.name;
-
-      if (!strategy)
-        return;
-
-      descriptor.serializationStrategy = strategy;
-
-      const keys: string[] = getOwnProperty(_metadata, "serializableKeys") ?? (_metadata.serializableKeys = _metadata.serializableKeys ? [..._metadata.serializableKeys] : []);
-      keys.push(_key);
-    }
-
-    /**
-     * Define a property of an object as mutable and serializable, and add meta configuration for it.
-     */
-    export function setEditable(_metadata: Metadata, _key: string, _typePrimary: Function | Record<string, unknown> | typeof Array, _typeSecondary?: Function | Record<string, unknown>, _function?: boolean): void {
-      setMutable(_metadata, _key, _typePrimary, _typeSecondary, _function);
-      setSerializable(_metadata, _key, _typePrimary, _typeSecondary, _function);
-    }
-
-    /**
-     * Set a mutable property of an object as clearable, and add meta configuration for it.
-     */
-    export function setClearable(_metadata: Metadata, _key: string, _value: boolean): void {
-      const descriptors: MetaPropertyDescriptors = Metadata.ensurePropertyDescriptors(_metadata);
-      const descriptor: MetaPropertyDescriptor = descriptors[_key];
-      if (!descriptor)
-        throw new Error(`@clearable requires an existing meta property descriptor for property '${_key}'. Add @mutate/@edit before @clearable.`);
-
-      descriptor.clearable = _value;
-    }
-
-    /**
-     * Set the default value of a mutable property of an object, and add meta configuration for it.
-     */
-    export function setDefaultValue(_metadata: Metadata, _key: string, _value: PropertyDefaultValue): void {
-      const descriptors: MetaPropertyDescriptors = Metadata.ensurePropertyDescriptors(_metadata);
-      const descriptor: MetaPropertyDescriptor = Metadata.ensurePropertyDescriptor(descriptors, _key);
-      if (!descriptor)
-        throw new Error(`@reset requires an existing meta property descriptor for property '${_key}'. Add @mutate/@edit before @reset.`);
-
-      descriptor.defaultValue = clone(_value);
-    };
-
-    /**
-     * Set the order of a mutable property of an object, and add meta configuration. 
-     */
-    export function setOrder(_metadata: Metadata, _key: string, _value: number): void {
-      const descriptors: MetaPropertyDescriptors = Metadata.ensurePropertyDescriptors(_metadata);
-      const descriptor: MetaPropertyDescriptor = descriptors[_key];
-      if (!descriptor)
-        throw new Error(`@order requires an existing meta property descriptor for property '${_key}'. Add @mutate/@edit before @order.`);
-
-      descriptor.order = _value;
-    }
-
-    /**
      * Checks whether the given target is marked as creatable in its {@link getOwnMetadata own metadata}.
      */
     export function isCreatable(_target: object): boolean {
@@ -326,8 +229,11 @@ namespace FudgeCore {
         instance = new (<new (...args: General[]) => General>_constructor)();
 
       const metadata: Metadata = getMetadata(_constructor);
-      for (const key of metadata.mutableKeys)
-        Metadata.setDefaultValue(metadata, key, instance[key]);
+      const descriptors: MetaPropertyDescriptors = ensurePropertyDescriptors(metadata);
+      for (const key of metadata.mutableKeys) {
+        const descriptor: MetaPropertyDescriptor = ensurePropertyDescriptor(descriptors, key);
+        descriptor.defaultValue = clone(instance[key]);
+      }
     }
 
     /**

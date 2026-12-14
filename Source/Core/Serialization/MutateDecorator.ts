@@ -76,7 +76,11 @@ namespace FudgeCore {
 
       const metadata: Metadata = _context.metadata;
 
-      Metadata.setMutable(metadata, key, _typePrimary, _typeSecondary, _function);
+      const descriptors: MetaPropertyDescriptors = Metadata.ensurePropertyDescriptors(metadata);
+      descriptors[key] ??= Metadata.createPropertyDescriptor(_typePrimary, _typeSecondary, _function);
+
+      const keys: string[] = getOwnProperty(metadata, "mutableKeys") ?? (metadata.mutableKeys = metadata.mutableKeys ? [...metadata.mutableKeys] : []);
+      keys.push(key);
     };
   }
   //#endregion
@@ -103,7 +107,12 @@ namespace FudgeCore {
 
       const metadata: Metadata = _context.metadata;
 
-      Metadata.setOrder(metadata, key, _order);
+      const descriptors: MetaPropertyDescriptors = Metadata.ensurePropertyDescriptors(metadata);
+      const descriptor: MetaPropertyDescriptor = descriptors[key];
+      if (!descriptor)
+        throw new Error(`@order requires an existing meta property descriptor for property '${key}'. Add @mutate/@edit before @order.`);
+
+      descriptor.order = _order;
     };
   }
   //#endregion
@@ -211,7 +220,12 @@ namespace FudgeCore {
 
     const metadata: Metadata = _context.metadata;
 
-    Metadata.setClearable(metadata, key, true);
+    const descriptors: MetaPropertyDescriptors = Metadata.ensurePropertyDescriptors(metadata);
+    const descriptor: MetaPropertyDescriptor = descriptors[key];
+    if (!descriptor)
+      throw new Error(`@clearable requires an existing meta property descriptor for property '${key}'. Add @mutate/@edit before @clearable.`);
+
+    descriptor.clearable = true;
   }
   //#endregion
 
