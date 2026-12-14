@@ -42,7 +42,7 @@ namespace FudgeUserInterface {
     public static createInterfaceFromMutable(_mutable: object, _mutator?: ƒ.Mutator): HTMLDivElement {
       const mutator: ƒ.Mutator = _mutator ?? ƒ.Mutable.getMutator(_mutable);
       const types: ƒ.MutatorAttributeTypes = ƒ.Mutable.getMutatorTypes(_mutable, mutator);
-      const descriptors: ƒ.MetaPropertyDescriptors = ƒ.Metadata.getPropertyDescriptors(_mutable);
+      const descriptors: ƒ.MetaPropertyDescriptors = ƒ.getPropertyDescriptors(_mutable);
       const div: HTMLDivElement = document.createElement("div");
 
       for (const key in mutator) {
@@ -59,7 +59,7 @@ namespace FudgeUserInterface {
     public static createInterfaceFromArray(_mutable: object, _mutator: ƒ.Mutator, _parentMutable: object, _parentKey: string): HTMLDivElement {
       const mutator: ƒ.Mutator = _mutator ?? ƒ.Mutable.getMutator(_mutable);
       const types: ƒ.MutatorAttributeTypes = ƒ.Mutable.getMutatorTypes(_mutable, mutator);
-      const descriptor: ƒ.MetaPropertyDescriptor = ƒ.Metadata.getPropertyDescriptor(_parentMutable, _parentKey)?.valueDescriptor;
+      const descriptor: ƒ.MetaPropertyDescriptor = ƒ.getPropertyDescriptor(_parentMutable, _parentKey)?.valueDescriptor;
       const div: HTMLDivElement = document.createElement("div");
 
       for (const key in mutator) {
@@ -80,7 +80,7 @@ namespace FudgeUserInterface {
     public static createInterfaceFromFlatMutable(_mutable: object): HTMLDivElement {
       const mutator: ƒ.Mutator = ƒ.Mutable.getMutator(_mutable);
       const types: ƒ.MutatorAttributeTypes = ƒ.Mutable.getMutatorTypes(_mutable, mutator);
-      const descriptors: ƒ.MetaPropertyDescriptors = ƒ.Metadata.getPropertyDescriptors(_mutable);
+      const descriptors: ƒ.MetaPropertyDescriptors = ƒ.getPropertyDescriptors(_mutable);
       const div: HTMLDivElement = document.createElement("div");
 
       for (const key in mutator) {

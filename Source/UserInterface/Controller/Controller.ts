@@ -95,7 +95,7 @@ namespace FudgeUserInterface {
      */
     public static updateUserInterface(_mutable: object, _domElement: HTMLElement, _mutator?: ƒ.Mutator, _parentMutable?: object, _parentKey?: string): void {
       const mutator: ƒ.Mutator = _mutator ?? ƒ.Mutable.getMutator(_mutable);
-      const propertyDescriptors: ƒ.MetaPropertyDescriptors = ƒ.Metadata.getPropertyDescriptors(_mutable);
+      const propertyDescriptors: ƒ.MetaPropertyDescriptors = ƒ.getPropertyDescriptors(_mutable);
 
       if ((_domElement instanceof Details)) {
         Controller.updateUserInterfaceStructure(_mutable, _domElement, mutator, _parentMutable, _parentKey);
@@ -362,11 +362,11 @@ namespace FudgeUserInterface {
       const key: string = path[path.length - 1];
 
       let type: Function = (<CustomEvent>_event).detail?.type;
-      let descriptor: ƒ.MetaPropertyDescriptor = ƒ.Metadata.getPropertyDescriptor(mutable, key);
+      let descriptor: ƒ.MetaPropertyDescriptor = ƒ.getPropertyDescriptor(mutable, key);
       if (!descriptor) {
         const parent: object = ƒ.Mutable.getValue(this.mutable, path.slice(0, -2));
         const parentKey: string = path[path.length - 2];
-        descriptor = ƒ.Metadata.getPropertyDescriptor(parent, parentKey).valueDescriptor;
+        descriptor = ƒ.getPropertyDescriptor(parent, parentKey);
       }
 
       if (descriptor.kind == "function")
@@ -413,11 +413,11 @@ namespace FudgeUserInterface {
         const path: string[] = this.getMutatorPath(_event); // TODO: this is duplicate code with hndChange, unify
         let mutable: ƒ.General = ƒ.Mutable.getValue(this.mutable, path.slice(0, -1));
         let key: string = path[path.length - 1];
-        let descriptor: ƒ.MetaPropertyDescriptor = ƒ.Metadata.getPropertyDescriptor(mutable, key);
+        let descriptor: ƒ.MetaPropertyDescriptor = ƒ.getPropertyDescriptor(mutable, key);
         if (!descriptor) { // must be a collection type, adjust to parent mutable
           mutable = ƒ.Mutable.getValue(this.mutable, path.slice(0, -2));
           key = path[path.length - 2];
-          descriptor = ƒ.Metadata.getPropertyDescriptor(mutable, key);
+          descriptor = ƒ.getPropertyDescriptor(mutable, key);
           descriptor = descriptor.valueDescriptor;
         }
 
@@ -438,11 +438,11 @@ namespace FudgeUserInterface {
         const path: string[] = this.getMutatorPath(_event);
         let mutable: ƒ.General = ƒ.Mutable.getValue(this.mutable, path.slice(0, -1));
         let key: string = path[path.length - 1];
-        let descriptor: ƒ.MetaPropertyDescriptor = ƒ.Metadata.getPropertyDescriptor(mutable, key);
+        let descriptor: ƒ.MetaPropertyDescriptor = ƒ.getPropertyDescriptor(mutable, key);
         if (!descriptor) { // must be a collection type, adjust to parent mutable
           mutable = ƒ.Mutable.getValue(this.mutable, path.slice(0, -2));
           key = path[path.length - 2];
-          descriptor = ƒ.Metadata.getPropertyDescriptor(mutable, key);
+          descriptor = ƒ.getPropertyDescriptor(mutable, key);
           descriptor = descriptor.valueDescriptor;
         }
 

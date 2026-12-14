@@ -243,7 +243,7 @@ namespace FudgeCore {
     /**
      * Gets the assignment options for a property from the target object, if available.
      *
-     * @see {@link Mutable.getAssignOptions}
+     * @see {@link Mutable.prototype.getAssignOptions}
      */
     public static getAssignOptions(_target: object, _key: string): Record<string, General> {
       return (<Mutable>_target).getAssignOptions?.(_key);
@@ -252,7 +252,7 @@ namespace FudgeCore {
     /**
      * Gets the creation options for a property from the target object, if available.
      *
-     * @see {@link Mutable.getCreateOptions}
+     * @see {@link Mutable.prototype.getCreateOptions}
      */
     public static getCreateOptions(_target: object, _key: string): Record<string, (new () => General) | (() => General)> {
       return (<Mutable>_target).getCreateOptions?.(_key);
@@ -296,64 +296,6 @@ namespace FudgeCore {
     }
 
     /**
-     * Gets the values that can be assigned to the given property.
-     * Options may be provided by {@link assign} or classes marked {@link selectable}.
-     * Subclasses may override this method to provide or customize options.
-     */
-    public getAssignOptions(_key: string): Record<string, General> {
-      const descriptor: MetaPropertyDescriptor = Metadata.getPropertyDescriptor(this, _key);
-      if (descriptor?.getAssignOptions)
-        return descriptor.getAssignOptions.call(this, _key);
-
-      const type: Function | Record<string, unknown> = descriptor.valueDescriptor?.type ?? descriptor.type;
-      const options: Record<string, General> = {};
-
-      switch (descriptor.kind) {
-        case "object":
-          if (!isSerializableResource(type.prototype))
-            break;
-
-          const resources: SerializableResource[] = Project.getResourcesByType(<abstract new () => unknown>(descriptor.type));
-          for (const resource of resources)
-            options[resource.name] = resource;
-
-          return options;
-        case "function":
-          const subclasses: Function[] = ClassRegistry.filterSubclasses(<Function>type, Metadata.isSelectable);
-          for (const subclass of subclasses)
-            options[subclass.name] = <() => General>subclass;
-
-          return options;
-      }
-
-      return null;
-    }
-
-    /**
-     * Gets the constructors or factory functions that can create a value for the given property.
-     * Options may be provided by {@link create} or classes marked {@link creatable}.
-     * Subclasses may override this method to provide or customize options.
-     */
-    public getCreateOptions(_key: string): Record<string, (new () => General) | (() => General)> {
-      const descriptor: MetaPropertyDescriptor = Metadata.getPropertyDescriptor(this, _key);
-      if (descriptor?.getCreateOptions)
-        return descriptor.getCreateOptions.call(this, _key);
-
-      const type: Function | Record<string, unknown> = descriptor.valueDescriptor?.type ?? descriptor.type;
-
-      if (type instanceof Function && ClassRegistry.someSubclass(type, Metadata.isCreatable)) {
-        const options: Record<string, () => General> = {};
-        const subclasses: Function[] = ClassRegistry.filterSubclasses(type, Metadata.isCreatable);
-        for (const subclass of subclasses)
-          options[subclass.name] = <() => General>subclass;
-
-        return options;
-      }
-
-      return null;
-    }
-
-    /**
      * Collect applicable attributes of the instance and copies of their values in a Mutator-object.
      * By default, a mutator cannot be extended, since extensions are not available in the object the mutator belongs to.
      * A mutator may be reduced by the descendants of {@link Mutable} to contain only the properties needed.
@@ -391,6 +333,79 @@ namespace FudgeCore {
         else
           (<General>this)[key].setArray(valueArray);
       }
+    }
+
+    /**
+     * Returns an object describing the meta configuration of a specific property.
+     */
+    public getPropertyDescriptor(_key: string): MetaPropertyDescriptor {
+      return this.getPropertyDescriptors()?.[_key];
+    }
+
+    /**
+     * Returns all meta property descriptors.
+     * Subclasses may override this method to provide additional or different descriptors.
+     */
+    public getPropertyDescriptors(): MetaPropertyDescriptors {
+      return Metadata.getPropertyDescriptors(this);
+    }
+
+    /**
+     * Gets the values that can be assigned to the given property.
+     * Options may be provided by {@link assign} or classes marked {@link selectable}.
+     * Subclasses may override this method to provide or customize options.
+     */
+    public getAssignOptions(_key: string): Record<string, General> {
+      const descriptor: MetaPropertyDescriptor = this.getPropertyDescriptor(_key);
+      if (descriptor?.getAssignOptions)
+        return descriptor.getAssignOptions.call(this, _key);
+
+      const type: Function | Record<string, unknown> = descriptor.valueDescriptor?.type ?? descriptor.type;
+      const options: Record<string, General> = {};
+
+      switch (descriptor.kind) {
+        case "object":
+          if (!isSerializableResource(type.prototype))
+            break;
+
+          const resources: SerializableResource[] = Project.getResourcesByType(<abstract new () => unknown>(descriptor.type));
+          for (const resource of resources)
+            options[resource.name] = resource;
+
+          return options;
+        case "function":
+          const subclasses: Function[] = ClassRegistry.filterSubclasses(<Function>type, Metadata.isSelectable);
+          for (const subclass of subclasses)
+            options[subclass.name] = <() => General>subclass;
+
+          return options;
+      }
+
+      return null;
+    }
+
+    /**
+     * Gets the constructors or factory functions that can create a value for the given property.
+     * Options may be provided by {@link create} or classes marked {@link creatable}.
+     * Subclasses may override this method to provide or customize options.
+     */
+    public getCreateOptions(_key: string): Record<string, (new () => General) | (() => General)> {
+      const descriptor: MetaPropertyDescriptor = this.getPropertyDescriptor(_key);
+      if (descriptor?.getCreateOptions)
+        return descriptor.getCreateOptions.call(this, _key);
+
+      const type: Function | Record<string, unknown> = descriptor.valueDescriptor?.type ?? descriptor.type;
+
+      if (type instanceof Function && ClassRegistry.someSubclass(type, Metadata.isCreatable)) {
+        const options: Record<string, () => General> = {};
+        const subclasses: Function[] = ClassRegistry.filterSubclasses(type, Metadata.isCreatable);
+        for (const subclass of subclasses)
+          options[subclass.name] = <() => General>subclass;
+
+        return options;
+      }
+
+      return null;
     }
   }
 }

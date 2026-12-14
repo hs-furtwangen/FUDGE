@@ -107,7 +107,7 @@ namespace FudgeCore {
     public drawGizmosSelected?(_cmpCamera?: ComponentCamera): void;
 
     public getAssignOptions(_key: string): Record<string, General> {
-      const descriptor: MetaPropertyDescriptor = Metadata.getPropertyDescriptor(this, _key);
+      const descriptor: MetaPropertyDescriptor = getPropertyDescriptor(this, _key);
       const type: Function | Record<string, unknown> = descriptor.valueDescriptor?.type ?? descriptor.type;
 
       if (this.node && (type == Node || Node.isPrototypeOf(type))) {

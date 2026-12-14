@@ -171,7 +171,7 @@ namespace FudgeCore {
    */
   export function serializeDecorations(_instance: object, _serialization: Serialization = {}): Serialization {
     const metadata: Metadata = Metadata.getMetadata(_instance);
-    const descriptors: MetaPropertyDescriptors = metadata.propertyDescriptors;
+    const descriptors: MetaPropertyDescriptors = getPropertyDescriptors(_instance);
 
     for (const key of metadata.serializableKeys) {
       const value: unknown = Reflect.get(_instance, key);
@@ -232,7 +232,7 @@ namespace FudgeCore {
    */
   export async function deserializeDecorations<T extends object>(_instance: T, _serialization: Serialization): Promise<T> {
     const metadata: Metadata = Metadata.getMetadata(_instance);
-    const descriptors: MetaPropertyDescriptors = metadata.propertyDescriptors;
+    const descriptors: MetaPropertyDescriptors = getPropertyDescriptors(_instance);
 
     let nodePaths: Serialization;
     for (const key of metadata.serializableKeys) {

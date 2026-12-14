@@ -301,4 +301,18 @@ namespace FudgeCore {
 
     return undefined;
   }
+
+  /**
+   * Gets the meta property descriptors exposed by the target object, falling back to its decorator metadata.
+   */
+  export function getPropertyDescriptors(_target: object): MetaPropertyDescriptors {
+    return (<Mutable>_target).getPropertyDescriptors?.() ?? Metadata.getPropertyDescriptors(_target);
+  }
+
+  /**
+   * Gets the meta property descriptor for a property exposed by the target object, falling back to its decorator metadata.
+   */
+  export function getPropertyDescriptor(_target: object, _key: string): MetaPropertyDescriptor {
+    return (<Mutable>_target).getPropertyDescriptor?.(_key) ?? Metadata.getPropertyDescriptor(_target, _key);
+  }
 }

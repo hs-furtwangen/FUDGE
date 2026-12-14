@@ -34,11 +34,11 @@ namespace FudgeCore {
       if (_key in this.#mutable)
         throw new Error(`The project setting "${_key}" is already defined.`);
 
-      const metadata: Metadata = Metadata.getOwnMetadata(this.#mutable);
+      // const metadata: Metadata = Metadata.getOwnMetadata(this.#mutable);
 
-      Metadata.setEditable(metadata, _key, _type, _options?.valueType);
-      Metadata.setDefaultValue(metadata, _key, _defaultValue);
-      Metadata.setClearable(metadata, _key, !!_options?.clearable);
+      // Metadata.setEditable(metadata, _key, _type, _options?.valueType);
+      // Metadata.setDefaultValue(metadata, _key, _defaultValue);
+      // Metadata.setClearable(metadata, _key, !!_options?.clearable);
 
       this.#mutable[_key] = _defaultValue;
     }
@@ -71,7 +71,7 @@ namespace FudgeCore {
      * Reset all settings to their default values.
      */
     public reset(): void {
-      const descriptors: MetaPropertyDescriptors = Metadata.getPropertyDescriptors(this.#mutable);
+      const descriptors: MetaPropertyDescriptors = getPropertyDescriptors(this.#mutable);
 
       for (const key in descriptors)
         this.#mutable[key] = clone(descriptors[key].defaultValue);
@@ -98,11 +98,11 @@ namespace FudgeCore {
     }
 
     public serialize(): Serialization {
-      return serializeDecorations(this.#mutable);
+      return null;// serializeDecorations(this.#mutable);
     }
 
     public async deserialize(_serialization: Serialization): Promise<Serializable> {
-      await deserializeDecorations(this.#mutable, _serialization);
+      // await deserializeDecorations(this.#mutable, _serialization);
       return this;
     }
 
