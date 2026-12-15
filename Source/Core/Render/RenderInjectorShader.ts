@@ -6,7 +6,7 @@ namespace FudgeCore {
    */
   export class RenderInjectorShader {
 
-    /** The currently active program, used to prevent redundant calls to `useProgram` on the WebGL context. */ 
+    /** The currently active program, used to prevent redundant calls to `useProgram` on the WebGL context. */
     private static activeProgram: WebGLProgram = null;
 
     /**
@@ -52,6 +52,9 @@ namespace FudgeCore {
     public static deleteProgram(this: typeof Shader): void {
       let crc3: WebGL2RenderingContext = RenderWebGL.getRenderingContext();
       if (this.program) {
+        if (RenderInjectorShader.activeProgram == this.program)
+          RenderInjectorShader.activeProgram = null;
+
         crc3.deleteProgram(this.program);
         delete this.uniforms;
         delete this.program;
