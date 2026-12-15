@@ -50,10 +50,6 @@ namespace FudgeCore {
     [namespace: string]: ComponentScript[];
   }
 
-  interface GraphInstancesToResync {
-    [idResource: string]: GraphInstance[];
-  }
-
   /** 
    * The project settings store globally accessible configuration values in a {@link Settings} object.
    * 
@@ -73,7 +69,6 @@ namespace FudgeCore {
     public static scriptNamespaces: ScriptNamespaces = {};
     public static baseURL: URL = new URL(location.toString());
     public static mode: MODE = Reflect.get(globalThis, "@isFudge") ? MODE.EDITOR : MODE.RUNTIME; // "@isFudge" is defined in editor html file. Allows environment to be known before the editor script is loaded.
-    public static graphInstancesToResync: GraphInstancesToResync = {};
 
     /**
      * The main graph (`"application/mainGraph"`) specified in the {@link ProjectSettings}.
@@ -245,27 +240,6 @@ namespace FudgeCore {
       let instance: GraphInstance = new GraphInstance(_graph); // TODO: cleanup since creation moved here
       await instance.connectToGraph();
       return instance;
-    }
-
-    /**
-     * Register the given {@link GraphInstance} to be resynced
-     */
-    public static registerGraphInstanceForResync(_instance: GraphInstance): void {
-      let instances: GraphInstance[] = Project.graphInstancesToResync[_instance.idSource] || [];
-      instances.push(_instance);
-      Project.graphInstancesToResync[_instance.idSource] = instances;
-    }
-
-    /**
-     * Resync all {@link GraphInstance} registered to the given {@link Graph}
-     */
-    public static async resyncGraphInstances(_graph: Graph): Promise<void> {
-      let instances: GraphInstance[] = Project.graphInstancesToResync[_graph.idResource];
-      if (!instances)
-        return;
-      for (let instance of instances)
-        await instance.connectToGraph();
-      delete (Project.graphInstancesToResync[_graph.idResource]);
     }
 
     /**

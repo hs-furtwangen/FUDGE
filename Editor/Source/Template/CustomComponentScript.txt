@@ -2,18 +2,20 @@ namespace Script {
   import ƒ = FudgeCore;
   ƒ.Project.registerScriptNamespace(Script);  // Register the namespace to FUDGE for serialization
 
+  @ƒ.editable()
   export class CustomComponentScript extends ƒ.ComponentScript {
     // Register the script as component for use in the editor via drag&drop
     public static readonly iSubclass: number = ƒ.Component.registerSubclass(CustomComponentScript);
-    // Properties may be mutated by users in the editor via the automatically created user interface
-    public message: string = "CustomComponentScript added to ";
 
+    // Decorated properties (@ƒ.edit) may be mutated by users in the editor via the automatically created user interface
+    @ƒ.edit(String)
+    public message: string = "CustomComponentScript added to ";
 
     constructor() {
       super();
 
       // Don't start when running in editor
-      if (ƒ.Project.mode == ƒ.MODE.EDITOR)
+      if (ƒ.Project.mode == ƒ.MODE.EDITOR)Node.FIND(_component, _path)
         return;
 
       // Listen to this component being added to or removed from a node
@@ -38,9 +40,5 @@ namespace Script {
       }
     }
 
-    // protected reduceMutator(_mutator: ƒ.Mutator): void {
-    //   // delete properties that should not be mutated
-    //   // undefined properties and private fields (#) will not be included by default
-    // }
   }
 }

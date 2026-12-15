@@ -975,11 +975,11 @@ declare namespace FudgeCore {
     }
 }
 declare namespace FudgeCore {
-    export enum MODE {
+    enum MODE {
         EDITOR = 0,
         RUNTIME = 1
     }
-    export enum RESOURCE_STATUS {
+    enum RESOURCE_STATUS {
         PENDING = 0,
         READY = 1,
         ERROR = 2
@@ -987,7 +987,7 @@ declare namespace FudgeCore {
     /**
      * A serializable implementing an id and a name so it can be managed by the {@link Project}.
      */
-    export interface SerializableResource extends Serializable {
+    interface SerializableResource extends Serializable {
         name: string;
         idResource: string;
         readonly type: string;
@@ -997,46 +997,42 @@ declare namespace FudgeCore {
          */
         get isResource(): true;
     }
-    export function isSerializableResource(_object: Object): _object is SerializableResource;
+    function isSerializableResource(_object: Object): _object is SerializableResource;
     /** A serializable resource that is loaded from an external source (e.g. from a glTF-file) */
-    export interface SerializableResourceExternal extends SerializableResource {
+    interface SerializableResourceExternal extends SerializableResource {
         url: RequestInfo;
         status: RESOURCE_STATUS;
         load(): Promise<SerializableResourceExternal>;
     }
-    export interface Resources {
+    interface Resources {
         [idResource: string]: SerializableResource;
     }
-    export interface SerializationOfResources {
+    interface SerializationOfResources {
         [idResource: string]: Serialization;
     }
-    export interface ScriptNamespaces {
+    interface ScriptNamespaces {
         [name: string]: Object;
     }
-    export interface ComponentScripts {
+    interface ComponentScripts {
         [namespace: string]: ComponentScript[];
-    }
-    interface GraphInstancesToResync {
-        [idResource: string]: GraphInstance[];
     }
     /**
      * The project settings store globally accessible configuration values in a {@link Settings} object.
      *
      * Settings are identified by full path strings (e.g. "application/name" for the project name).
      */
-    export const ProjectSettings: Settings;
+    const ProjectSettings: Settings;
     /**
      * Static class handling the resources used with the current FUDGE-instance.
      * Keeps a list of the resources and generates ids to retrieve them.
      * Resources are objects referenced multiple times but supposed to be stored only once
      */
-    export abstract class Project extends EventTargetStatic {
+    abstract class Project extends EventTargetStatic {
         static resources: Resources;
         static serialization: SerializationOfResources;
         static scriptNamespaces: ScriptNamespaces;
         static baseURL: URL;
         static mode: MODE;
-        static graphInstancesToResync: GraphInstancesToResync;
         /**
          * The main graph (`"application/mainGraph"`) specified in the {@link ProjectSettings}.
          */
@@ -1095,14 +1091,6 @@ declare namespace FudgeCore {
          */
         static createGraphInstance(_graph: Graph): Promise<GraphInstance>;
         /**
-         * Register the given {@link GraphInstance} to be resynced
-         */
-        static registerGraphInstanceForResync(_instance: GraphInstance): void;
-        /**
-         * Resync all {@link GraphInstance} registered to the given {@link Graph}
-         */
-        static resyncGraphInstances(_graph: Graph): Promise<void>;
-        /**
          * Register the given namespace to the list of script-namespaces.
          */
         static registerScriptNamespace(_namespace: Object): void;
@@ -1153,7 +1141,6 @@ declare namespace FudgeCore {
         private static deserializeResource;
         private static reregister;
     }
-    export {};
 }
 declare namespace FudgeCore {
     /**
@@ -1182,6 +1169,7 @@ declare namespace FudgeCore {
     function mutate<T extends P, P>(_collectionType: typeof Array, _valueType: abstract new (...args: General[]) => T): (_value: unknown, _context: ClassPropertyDecoratorContext<object, Array<P> | ArrayLike<P> | Iterable<P>>) => void;
     function mutate<E extends Record<keyof E, P>, P extends Number | String>(_type: E): (_value: unknown, _context: ClassPropertyDecoratorContext<object, P>) => void;
     function mutate<E extends Record<keyof E, P>, P extends Number | String>(_collectionType: typeof Array, _valueType: E): (_value: unknown, _context: ClassPropertyDecoratorContext<object, Array<P> | ArrayLike<P> | Iterable<P>>) => void;
+    function mutate(_type: typeof Array): never;
     /**
      * Decorator to mark function properties (typeof `_type`) of a class for mutation.
      * See {@link mutate} for additional information.
@@ -1192,6 +1180,7 @@ declare namespace FudgeCore {
      */
     function mutateFunction<T extends Function>(_type: T): (_value: unknown, _context: ClassPropertyDecoratorContext<object, T>) => void;
     function mutateFunction<T extends Function>(_collectionType: typeof Array, _valueType: T): (_value: unknown, _context: ClassPropertyDecoratorContext<object, T[]>) => void;
+    function mutateFunction(_type: typeof Array): never;
     /**
      * Decorator to specify the property order in the {@link Mutator} of a class. Use to order the displayed properties within the editor.
      *
@@ -1338,6 +1327,7 @@ declare namespace FudgeCore {
     function serialize<T extends P, P>(_collectionType: typeof Array, _valueType: abstract new (...args: General[]) => T): (_value: unknown, _context: ClassPropertyDecoratorContext<object, Array<P> | ArrayLike<P> | Iterable<P>>) => void;
     function serialize<E extends Record<keyof E, P>, P extends Number | String>(_type: E): (_value: unknown, _context: ClassPropertyDecoratorContext<object, P>) => void;
     function serialize<E extends Record<keyof E, P>, P extends Number | String>(_collectionType: typeof Array, _valueType: E): (_value: unknown, _context: ClassPropertyDecoratorContext<object, Array<P> | ArrayLike<P> | Iterable<P>>) => void;
+    function serialize(_type: typeof Array): never;
     /**
      * Decorator to mark function properties (typeof `_type`) of a {@link Serializable} for serialization.
      * See {@link serialize} decorator for additional information.
@@ -1364,6 +1354,7 @@ declare namespace FudgeCore {
      */
     function serializeFunction<T extends Function>(_type: T): (_value: unknown, _context: ClassPropertyDecoratorContext<object, T>) => void;
     function serializeFunction<T extends Function>(_collectionType: typeof Array, _valueType: T): (_value: unknown, _context: ClassPropertyDecoratorContext<object, T[]>) => void;
+    function serializeFunction(_type: typeof Array): never;
     /**
      * Serialize the {@link serialize decorated properties} of an instance into a {@link Serialization} object.
      */
@@ -1416,6 +1407,7 @@ declare namespace FudgeCore {
     function edit<T extends P, P>(_collectionType: typeof Array, _valueType: abstract new (...args: General[]) => T): (_value: unknown, _context: ClassPropertyDecoratorContext<object, Array<P> | ArrayLike<P> | Iterable<P>>) => void;
     function edit<E extends Record<keyof E, P>, P extends Number | String>(_type: E): (_value: unknown, _context: ClassPropertyDecoratorContext<object, P>) => void;
     function edit<E extends Record<keyof E, P>, P extends Number | String>(_collectionType: typeof Array, _valueType: E): (_value: unknown, _context: ClassPropertyDecoratorContext<object, Array<P> | ArrayLike<P> | Iterable<P>>) => void;
+    function edit(_type: typeof Array): never;
     /**
      * Decorator to mark callable properties (functions, typeof `_type`) of a class for mutation and serialization.
      * See {@link mutateFunction} and {@link serializeFunction} decorators for more information.
@@ -1446,6 +1438,7 @@ declare namespace FudgeCore {
      */
     function editFunction<T extends Function>(_type: T): (_value: unknown, _context: ClassPropertyDecoratorContext<object, T>) => void;
     function editFunction<T extends Function>(_collectionType: typeof Array, _valueType: T): (_value: unknown, _context: ClassPropertyDecoratorContext<object, T[]>) => void;
+    function editFunction(_type: typeof Array): never;
     /**
      * See {@link mutable} decorator for more information.
      * @author Jonas Plotzky, HFU, 2026

@@ -1122,7 +1122,6 @@ var FudgeCore;
         static { this.scriptNamespaces = {}; }
         static { this.baseURL = new URL(location.toString()); }
         static { this.mode = Reflect.get(globalThis, "@isFudge") ? MODE.EDITOR : MODE.RUNTIME; }
-        static { this.graphInstancesToResync = {}; }
         static get mainGraph() {
             return FudgeCore.ProjectSettings.get("application/mainGraph");
         }
@@ -1221,19 +1220,6 @@ var FudgeCore;
             let instance = new FudgeCore.GraphInstance(_graph);
             await instance.connectToGraph();
             return instance;
-        }
-        static registerGraphInstanceForResync(_instance) {
-            let instances = Project.graphInstancesToResync[_instance.idSource] || [];
-            instances.push(_instance);
-            Project.graphInstancesToResync[_instance.idSource] = instances;
-        }
-        static async resyncGraphInstances(_graph) {
-            let instances = Project.graphInstancesToResync[_graph.idResource];
-            if (!instances)
-                return;
-            for (let instance of instances)
-                await instance.connectToGraph();
-            delete (Project.graphInstancesToResync[_graph.idResource]);
         }
         static registerScriptNamespace(_namespace) {
             let name = FudgeCore.Serializer.registerNamespace(_namespace);
@@ -1587,13 +1573,33 @@ var FudgeCore;
         const { promise, resolve } = Promise.withResolvers();
         const hndNodeDeserialized = () => {
             const node = _component.node;
-            const hndGraphDeserialized = (_event) => {
-                resolve(FudgeCore.Node.FIND(_component, _path));
-                node.removeEventListener("graphDeserialized", hndGraphDeserialized, true);
-                node.removeEventListener("graphInstantiated", hndGraphDeserialized, true);
-            };
-            node.addEventListener("graphDeserialized", hndGraphDeserialized, true);
-            node.addEventListener("graphInstantiated", hndGraphDeserialized, true);
+            const target = FudgeCore.Node.FIND(_component, _path);
+            if (target) {
+                resolve(target);
+            }
+            else {
+                const hndChildAppend = () => {
+                    const target = FudgeCore.Node.FIND(_component, _path);
+                    if (target) {
+                        resolve(target);
+                    }
+                    else {
+                        const hndGraphDeserialized = (_event) => {
+                            const target = FudgeCore.Node.FIND(_component, _path);
+                            if (target)
+                                resolve(target);
+                            else
+                                FudgeCore.Debug.error(`Could not resolve node path "${_path}" for component "${_component.constructor.name}".`, _component);
+                            node.removeEventListener("graphDeserialized", hndGraphDeserialized, true);
+                            node.removeEventListener("graphInstantiated", hndGraphDeserialized, true);
+                        };
+                        node.addEventListener("graphDeserialized", hndGraphDeserialized, true);
+                        node.addEventListener("graphInstantiated", hndGraphDeserialized, true);
+                    }
+                    node.removeEventListener("childAppend", hndChildAppend);
+                };
+                node.addEventListener("childAppend", hndChildAppend);
+            }
             _component.removeEventListener("nodeDeserialized", hndNodeDeserialized);
         };
         _component.addEventListener("nodeDeserialized", hndNodeDeserialized);
@@ -5782,7 +5788,6 @@ var FudgeCore;
         }
         async deserialize(_serialization) {
             await super.deserialize(_serialization);
-            await FudgeCore.Project.resyncGraphInstances(this);
             this.broadcastEvent(new Event("graphDeserialized"));
             FudgeCore.Debug.log("Deserialized", this.name);
             return this;
@@ -15180,13 +15185,8 @@ var FudgeCore;
                 await super.deserialize(_serialization);
                 this.#deserializeFromSource = false;
             }
-            let graph = this.get();
-            if (graph)
+            if (await FudgeCore.Project.getResource(this.#idSource))
                 await this.connectToGraph();
-            else {
-                FudgeCore.Debug.log("Register for resync", _serialization.name, this.name);
-                FudgeCore.Project.registerGraphInstanceForResync(this);
-            }
             return this;
         }
         async connectToGraph() {

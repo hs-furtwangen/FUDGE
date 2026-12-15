@@ -55,6 +55,9 @@ namespace FudgeCore {
   // enum type array
   export function serialize<E extends Record<keyof E, P>, P extends Number | String>(_collectionType: typeof Array, _valueType: E): (_value: unknown, _context: ClassPropertyDecoratorContext<object, Array<P> | ArrayLike<P> | Iterable<P>>) => void;
 
+  // reject untyped array
+  export function serialize(_type: typeof Array): never;
+
   export function serialize(_typePrimary: General, _typeSecondary?: General): (_value: unknown, _context: ClassPropertyDecoratorContext<General, General>) => void {
     return serializeFactory(_typePrimary, _typeSecondary, false);
   }
@@ -85,6 +88,9 @@ namespace FudgeCore {
    */
   export function serializeFunction<T extends Function>(_type: T): (_value: unknown, _context: ClassPropertyDecoratorContext<object, T>) => void;
   export function serializeFunction<T extends Function>(_collectionType: typeof Array, _valueType: T): (_value: unknown, _context: ClassPropertyDecoratorContext<object, T[]>) => void;
+
+  // reject untyped array
+  export function serializeFunction(_type: typeof Array): never;
 
   export function serializeFunction(_typePrimary: General, _typeSecondary?: General): (_value: unknown, _context: ClassPropertyDecoratorContext) => void {
     return serializeFactory(_typePrimary, _typeSecondary, true);
@@ -207,7 +213,7 @@ namespace FudgeCore {
         const valueDescriptor: MetaPropertyDescriptor = _descriptor.valueDescriptor;
         const serializables: General[] = new Array(value.length);
         switch (valueDescriptor.serializationStrategy) {
-          case "node": 
+          case "node":
             for (let i: number = 0; i < value.length; i++)
               serializables[i] = deserializeNode(<Component>_instance, value[i]);
 
@@ -227,23 +233,65 @@ namespace FudgeCore {
 
   function deserializeNode(_component: Component, _path: string): Promise<Node> {
     const { promise, resolve } = Promise.withResolvers<Node>();
+    // const hndNodeDeserialized: EventListenerUnified = () => {
+    //   const node: Node = _component.node;
+
+    //   const hndGraphDeserialized: EventListenerUnified = (_event: Event) => {
+    //     resolve(Node.FIND(_component, _path));
+
+    //     node.removeEventListener(EVENT.GRAPH_DESERIALIZED, hndGraphDeserialized, true);
+    //     node.removeEventListener(EVENT.GRAPH_INSTANTIATED, hndGraphDeserialized, true);
+    //   };
+
+    //   node.addEventListener(EVENT.GRAPH_DESERIALIZED, hndGraphDeserialized, true);
+    //   node.addEventListener(EVENT.GRAPH_INSTANTIATED, hndGraphDeserialized, true);
+
+    //   _component.removeEventListener(EVENT.NODE_DESERIALIZED, hndNodeDeserialized);
+    // };
+
+    // _component.addEventListener(EVENT.NODE_DESERIALIZED, hndNodeDeserialized);
+
     const hndNodeDeserialized: EventListenerUnified = () => {
       const node: Node = _component.node;
 
-      const hndGraphDeserialized: EventListenerUnified = (_event: Event) => {
-        resolve(Node.FIND(_component, _path));
+      // try to resolve on node deserialized, only works for descendants
+      const target: Node = Node.FIND(_component, _path);
+      if (target) {
+        resolve(target);
+      } else {
+        // try to resolve on node append, only works if target is available
+        const hndChildAppend: EventListenerUnified = () => {
+          const target: Node = Node.FIND(_component, _path);
+          if (target) {
+            resolve(target);
+          } else {
+            // try to resolve on graph deserialized
+            const hndGraphDeserialized: EventListenerUnified = (_event: Event) => {
+              const target: Node = Node.FIND(_component, _path);
+              if (target)
+                resolve(target);
+              else
+                Debug.error(`Could not resolve node path "${_path}" for component "${_component.constructor.name}".`, _component);
 
-        node.removeEventListener(EVENT.GRAPH_DESERIALIZED, hndGraphDeserialized, true);
-        node.removeEventListener(EVENT.GRAPH_INSTANTIATED, hndGraphDeserialized, true);
-      };
+              node.removeEventListener(EVENT.GRAPH_DESERIALIZED, hndGraphDeserialized, true);
+              node.removeEventListener(EVENT.GRAPH_INSTANTIATED, hndGraphDeserialized, true);
+            };
 
-      node.addEventListener(EVENT.GRAPH_DESERIALIZED, hndGraphDeserialized, true);
-      node.addEventListener(EVENT.GRAPH_INSTANTIATED, hndGraphDeserialized, true);
+            node.addEventListener(EVENT.GRAPH_DESERIALIZED, hndGraphDeserialized, true);
+            node.addEventListener(EVENT.GRAPH_INSTANTIATED, hndGraphDeserialized, true);
+          }
+
+          node.removeEventListener(EVENT.CHILD_APPEND, hndChildAppend);
+        };
+
+        node.addEventListener(EVENT.CHILD_APPEND, hndChildAppend);
+      }
 
       _component.removeEventListener(EVENT.NODE_DESERIALIZED, hndNodeDeserialized);
     };
 
     _component.addEventListener(EVENT.NODE_DESERIALIZED, hndNodeDeserialized);
+
     return promise;
   }
 }
