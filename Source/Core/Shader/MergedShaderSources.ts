@@ -784,7 +784,7 @@ layout(location = 2) out vec4 vctFragNormal;
   #define MAX_LIGHTS_DIRECTIONAL 15u
   #define MAX_LIGHTS_POINT 100u
   #define MAX_LIGHTS_SPOT 100u
-  #define MAX_SHADOW_SLOTS 20u // dir/spot = 1 slot, point = 6 slots
+  #define SHADOW_TEXTURE_LAYERS 20u // dir/spot = 1 slot, point = 6 slots
 
   layout(std140) uniform Lights { // TODO: put ambient color in header
     uint u_nLightsDirectional;
@@ -810,8 +810,8 @@ layout(location = 2) out vec4 vctFragNormal;
     uint u_iShadowSampleCount; // used for pcf sampling
     vec4 u_fShadowKernel[32];
 
-    mat4 u_mtxShadows[MAX_SHADOW_SLOTS]; // light space view projection matrices
-    ShadowParameters u_shadowParameters[MAX_SHADOW_SLOTS];
+    mat4 u_mtxShadows[SHADOW_TEXTURE_LAYERS]; // light space view projection matrices
+    ShadowParameters u_shadowParameters[SHADOW_TEXTURE_LAYERS];
   };
 
   /**
