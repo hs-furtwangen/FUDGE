@@ -1,10 +1,19 @@
 namespace FudgeCore {
 
+  /**
+   * Determines how a {@link Material} is composited with the previously rendered pixels.
+   * Alpha clipping is controlled separately through {@link Coat.alphaClip}.
+   */
   export enum BLEND_MODE {
+    /** Replaces the destination color without blending. */
     OPAQUE,
+    /** Blends the source color over the destination color based on source alpha. */
     ALPHA,
-    ADDITIVE,
-    SUBTRACTIVE,
+    /** Adds the source color to the destination color. */
+    ADD,
+    /** Subtracts the source color from the destination color. */
+    SUBTRACT,
+    /** Multiplies the source color by the destination color. */
     MULTIPLY
   }
 

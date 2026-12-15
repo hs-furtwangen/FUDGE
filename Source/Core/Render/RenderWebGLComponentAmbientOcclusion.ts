@@ -54,7 +54,7 @@ namespace FudgeCore {
       crc3.uniform4f(ShaderAmbientOcclusion.uniforms["u_vctViewport"], rectViewport.x, rectViewport.y, rectViewport.width, rectViewport.height);
 
       crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentAmbientOcclusion.fboOut);
-      RenderWebGL.setBlendMode(BLEND_MODE.SUBTRACTIVE);
+      RenderWebGL.setBlendMode(BLEND_MODE.SUBTRACT);
       crc3.drawArrays(WebGL2RenderingContext.TRIANGLES, 0, 3);
       RenderWebGL.setBlendMode(BLEND_MODE.ALPHA);
     }
