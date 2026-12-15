@@ -368,16 +368,16 @@ namespace FudgeCore {
      * Subclasses may override this method to provide or customize options.
      */
     public getAssignOptions(_key: string): Record<string, General> {
-      const descriptor: MetaPropertyDescriptor = this.getPropertyDescriptor(_key);
+      let descriptor: MetaPropertyDescriptor = this.getPropertyDescriptor(_key);
       if (descriptor?.getAssignOptions)
         return descriptor.getAssignOptions.call(this, _key);
 
-      const type: Function | Record<string, unknown> = descriptor.valueDescriptor?.type ?? descriptor.type;
-      const options: Record<string, General> = {};
+      descriptor = descriptor.kind == "collection" ? descriptor.valueDescriptor : descriptor;
 
+      const options: Record<string, General> = {};
       switch (descriptor.kind) {
         case "object":
-          if (!isSerializableResource(type.prototype))
+          if (!isSerializableResource(descriptor.type.prototype))
             break;
 
           const resources: SerializableResource[] = Project.getResourcesByType(<abstract new () => unknown>(descriptor.type));
@@ -386,11 +386,12 @@ namespace FudgeCore {
 
           return options;
         case "function":
-          const subclasses: Function[] = ClassRegistry.filterSubclasses(<Function>type, Metadata.isSelectable);
+          const subclasses: Function[] = ClassRegistry.filterSubclasses(<Function>descriptor.type, Metadata.isSelectable);
           for (const subclass of subclasses)
             options[subclass.name] = <() => General>subclass;
 
           return options;
+        
       }
 
       return null;
