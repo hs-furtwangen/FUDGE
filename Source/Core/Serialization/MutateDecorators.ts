@@ -145,6 +145,8 @@ namespace FudgeCore {
    *
    * @f.mutable()
    * export class MyScript extends f.ComponentScript {
+   *   public static readonly iSubclass: number = f.Component.registerSubclass(MyScript);
+   * 
    *   @f.assign(getOptions) // display a combo select with the options returned by getOptions
    *   @f.mutate(MyClass) // no default select options for MyClass
    *   public myOption: MyClass;

@@ -14,6 +14,8 @@ namespace FudgeCore {
    *
    * @f.editable()
    * export class MyScript extends f.ComponentScript {
+   *   public static readonly iSubclass: number = f.Component.registerSubclass(MyScript);
+   * 
    *   @f.edit(String) // edit and serialize a string
    *   public info: string;
    *
@@ -73,6 +75,8 @@ namespace FudgeCore {
    *
    * @f.editable()
    * export class MyScript extends f.ComponentScript {
+   *   public static readonly iSubclass: number = f.Component.registerSubclass(MyScript);
+   * 
    *   @editFunction(MyClass)
    *   public myClass: typeof MyClass;
    * }

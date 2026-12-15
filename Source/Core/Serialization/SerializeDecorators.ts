@@ -17,6 +17,8 @@ namespace FudgeCore {
    * import f = FudgeCore;
    *
    * export class MyScript extends f.ComponentScript {
+   *   public static readonly iSubclass: number = f.Component.registerSubclass(MyScript);
+   * 
    *   @f.serialize(String) // serialize a string
    *   public info: string;
    *
