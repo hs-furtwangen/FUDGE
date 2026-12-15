@@ -70,10 +70,6 @@ namespace FudgeCore {
     static readonly #LIGHT_STRUCT_SIZE: number = RenderWebGLComponentLight.#VECTOR4_SIZE + 16 + 16 + RenderWebGLComponentLight.#VECTOR4_SIZE; // vec4 color, mat4 mtxShape, mat4 mtxShapeInverse, float fShadowLayer + 3 float padding
     static readonly #LIGHT_HEADER_SIZE: number = 4;
 
-    static {
-      this.initialize();
-    }
-
     public static get shadowTexelSize(): number {
       return 1 / RenderWebGLComponentLight.#shadowTextureSize;
     }

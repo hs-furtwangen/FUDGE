@@ -2,7 +2,7 @@
 
 namespace FudgeCore {
   
-  const buffer: WebGLCoatUniformBuffer = new WebGLCoatUniformBuffer(128);
+  let buffer: WebGLCoatUniformBuffer;
 
   /**
    * Manages {@link Coat} data to be transmitted during rendering.
@@ -10,6 +10,10 @@ namespace FudgeCore {
    * @authors Jonas Plotzky, HFU, 2025
    */
   export class RenderInjectorCoat {
+    public static initialize(): void {
+      buffer = new WebGLCoatUniformBuffer(128);
+    }
+
     /** @internal Replaces the decorated method with the manager’s implementation of the same name. */
     public static decorate<M extends (this: General, ...args: General) => General>(_method: M, _context: ClassMethodDecoratorContext<General, M>): M {
       const method: M = Reflect.get(this, _context.name);

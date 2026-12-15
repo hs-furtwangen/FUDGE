@@ -9,10 +9,6 @@ namespace FudgeCore {
     static #buffer: WebGLBuffer;
     static #data: Float32Array;
 
-    static {
-      this.initialize();
-    }
-
     /**
      * Initialize the camera uniform buffer.
      */

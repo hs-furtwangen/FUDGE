@@ -1,5 +1,6 @@
 /// <reference path="MaterialProperty.ts"/>
 /// <reference path="../Shader/ShaderFeature.ts"/>
+/// <reference path="../Render/RenderInjectorMaterial.ts"/>
 
 namespace FudgeCore {
   export namespace Experimental {

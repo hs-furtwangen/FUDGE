@@ -2,7 +2,7 @@
 
 namespace FudgeCore {
 
-  const buffer: WebGLObjectUniformBuffer = new WebGLObjectUniformBuffer(256);
+  let buffer: WebGLObjectUniformBuffer;
 
   /**
    * Manages {@link Node} data (data that is unique for each node, i.e. {@link Component} data) to be transmitted during rendering.
@@ -10,6 +10,10 @@ namespace FudgeCore {
    * @authors Jonas Plotzky, HFU, 2025
    */
   export abstract class RenderInjectorNode {
+
+    public static initialize(): void {
+      buffer = new WebGLObjectUniformBuffer(256);
+    }
 
     /** @internal Replaces the decorated method with the manager’s implementation of the same name. */
     public static decorate<M extends (this: General, ...args: General) => General>(_method: M, _context: ClassMethodDecoratorContext<General, M>): M {

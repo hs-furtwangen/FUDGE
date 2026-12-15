@@ -108,7 +108,7 @@ namespace FudgeCore {
     public static texDepthStencil: WebGLTexture; // stores the depth of each pixel
 
     private static canvas: HTMLCanvasElement;
-    private static crc3: WebGL2RenderingContext = RenderWebGL.initialize();
+    private static crc3: WebGL2RenderingContext;
 
     /** The area on the offscreen-canvas to render to. */
     private static rectViewport: Rectangle;
@@ -122,7 +122,7 @@ namespace FudgeCore {
     /**
      * Initializes offscreen-canvas, renderingcontext and hardware viewport. Call once before creating any resources like meshes or shaders
      */
-    public static initialize(_antialias?: boolean, _alpha?: boolean): WebGL2RenderingContext {
+    public static initialize(_antialias?: boolean, _alpha?: boolean): void {
       let fudgeConfig: General = Reflect.get(globalThis, "fudgeConfig") || {};
       const antialias: boolean = (_antialias != undefined) ? _antialias : fudgeConfig.antialias || false;
       if (antialias)
@@ -151,6 +151,11 @@ namespace FudgeCore {
       RenderWebGL.setBlendMode(BLEND.TRANSPARENT);
 
       RenderWebGL.initializeAttachments();
+      RenderInjectorNode.initialize();
+      RenderInjectorCoat.initialize();
+      RenderWebGLComponentLight.initialize();
+      RenderWebGLComponentCamera.initialize();
+      RenderWebGLComponentFog.initialize();
 
       // Set initial size to full screen resolution
       const pixelRatio: number = window.devicePixelRatio ?? 1;
@@ -158,8 +163,6 @@ namespace FudgeCore {
       const height: number = Math.floor(screen.height * pixelRatio);
       RenderWebGL.rectViewport = Rectangle.GET(0, 0, width, height);
       RenderWebGL.setCanvasSize(width, height);
-
-      return crc3;
     }
 
     /**
@@ -612,4 +615,6 @@ namespace FudgeCore {
       return _mtxMeshToWorld;
     }
   }
+
+  RenderWebGL.initialize();
 }

@@ -19,7 +19,7 @@ namespace FudgeCore {
 
   }
 
-  const buffer: WebGLMaterialUniformBuffer = new WebGLMaterialUniformBuffer(128);
+  let buffer: WebGLMaterialUniformBuffer;
 
   /**
   * Manages {@link Experimental.Material} data to be transmitted during rendering.
@@ -27,6 +27,10 @@ namespace FudgeCore {
   * @authors Jonas Plotzky, HFU, 2025
   */
   export abstract class RenderInjectorMaterial {
+
+    public static initialize(): void {
+      buffer = new WebGLMaterialUniformBuffer(128);
+    }
 
     /** @internal Replaces the decorated method with the manager’s implementation of the same name. */
     public static decorate<M extends (this: General, ...args: General) => General>(_method: M, _context: ClassMethodDecoratorContext<General, M>): M {
