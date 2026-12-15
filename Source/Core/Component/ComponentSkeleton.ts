@@ -7,9 +7,13 @@ namespace FudgeCore {
    */
   @RenderWebGLComponentSkeleton.decorate
   export class ComponentSkeleton extends Component {
+    public static readonly iSubclass: number = Component.registerSubclass(ComponentSkeleton);
+
     /** The bones used for skinning */
+    @edit(Array, Node)
     public bones: Node[];
     /** When applied to vertices, it moves them from object/model space to bone-local space as if the bone were at its initial pose */
+    @edit(Array, Matrix4x4)
     public mtxBindInverses: Matrix4x4[]; // TODO: think about serializing this separately to make it shareable between skeleton serializations
 
     protected singleton: boolean = false;
@@ -74,32 +78,5 @@ namespace FudgeCore {
       for (let i: number = 0; i < this.bones.length; i++)
         this.bones[i].mtxLocal.copy(Matrix4x4.INVERSE(this.mtxBindInverses[i]));
     }
-
-    public serialize(): Serialization {
-      const serialization: Serialization = {};
-      serialization[super.constructor.name] = super.serialize();
-      serialization.bones = this.bones.map(_bone => Node.PATH_FROM_TO(this, _bone));
-      serialization.mtxBindInverses = Serializer.serializeArray(this.mtxBindInverses, Matrix4x4);
-      return serialization;
-    }
-
-    public async deserialize(_serialization: Serialization): Promise<ComponentSkeleton> {
-      await super.deserialize(_serialization[super.constructor.name]);
-
-      const hndNodeDeserialized: EventListenerUnified = () => {
-        this.bones = _serialization.bones.map((_path: string) => {
-          let bone: Node = Node.FIND(this, _path);
-          if (!bone)
-            throw new Error(`${Node.name} "${this.node.name}" ${ComponentSkeleton.name}: Could not find bone ${_path}`);
-          return bone;
-        });
-        this.removeEventListener(EVENT.NODE_DESERIALIZED, hndNodeDeserialized);
-      };
-      this.addEventListener(EVENT.NODE_DESERIALIZED, hndNodeDeserialized);
-
-      this.mtxBindInverses = await Serializer.deserializeArray(_serialization.mtxBindInverses, Matrix4x4);
-      return this;
-    }
   }
-
 }

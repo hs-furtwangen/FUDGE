@@ -76,14 +76,14 @@ namespace FudgeCore {
     }
 
     /**
-     * Copy the properties of the given instance into a {@link Mutator} object. See {@link getKeys} for information on which properties are copied.
+     * Copy the properties of the given instance into a {@link Mutator} object. See {@link getMutableKeys} for information on which properties are copied.
      * 
      * @param _mutable The instance to copy the decorated properties from.
      * @param _mutator - (optional) the receiving mutator.
      * @returns `_mutator` or a new mutator if none is provided.
      */
     public static getMutatorBase(_mutable: object, _mutator: Mutator = {}): Mutator {
-      for (const key of Mutable.getKeys(_mutable)) {
+      for (const key of Mutable.getMutableKeys(_mutable)) {
         if (!Reflect.has(_mutable, key))
           continue;
 
@@ -100,13 +100,13 @@ namespace FudgeCore {
     }
 
     /**
-     * Update the properties of the given instance according to the state of the given {@link Mutator}. See {@link getKeys} for information on which properties are updated.
+     * Update the properties of the given instance according to the state of the given {@link Mutator}. See {@link getMutableKeys} for information on which properties are updated.
      * @param _mutable The instance to update.
      * @param _mutator The mutator to update from.
      * @returns `_instance`.
      */
     public static async mutateBase<T extends object>(_mutable: T, _mutator: Mutator): Promise<T> {
-      for (const key of Mutable.getKeys(_mutable)) {
+      for (const key of Mutable.getMutableKeys(_mutable)) {
         if (!Reflect.has(_mutable, key) || !Reflect.has(_mutator, key))
           continue;
 
@@ -187,13 +187,13 @@ namespace FudgeCore {
     /**
      * Returns an iterable of keys for the given source:
      * 
-     * - Returns the decorated keys ({@link mutate @mutate}) of the given instance, if available. 
+     * - Returns {@link Mutable.prototype.getMutableKeys getMutableKeys} on the given instance.
      * - Returns {@link Array.keys()} for arrays.
      * - Returns {@link Object.getOwnPropertyNames} for plain objects.
      * - Returns an empty iterable otherwise.
      */
-    public static getKeys<T extends Object, K extends Extract<keyof T, string>>(_from: T): Iterable<K> {
-      const mutatorKeys: string[] = Metadata.getMetadata(_from).mutableKeys;
+    public static getMutableKeys<T extends Object, K extends Extract<keyof T, string>>(_from: T): Iterable<K> {
+      const mutatorKeys: Iterable<string> = (<Mutable><unknown>_from)?.getMutableKeys?.();
       if (mutatorKeys)
         return <Iterable<K>>mutatorKeys;
 
@@ -333,6 +333,18 @@ namespace FudgeCore {
         else
           (<General>this)[key].setArray(valueArray);
       }
+    }
+
+    /**
+     * Returns the {@link Metadata.mutableKeys decorated mutable keys} of this, if available.
+     * Subclasses may override this method to provide or customize keys.
+     */
+    public getMutableKeys(): Iterable<string> {
+      const keys: string[] = Metadata.getMetadata(this).mutableKeys;
+      if (keys)
+        return keys;
+
+      return emptyKeys;
     }
 
     /**

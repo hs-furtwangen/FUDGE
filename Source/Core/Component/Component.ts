@@ -110,7 +110,7 @@ namespace FudgeCore {
       const descriptor: MetaPropertyDescriptor = getPropertyDescriptor(this, _key);
       const type: Function | Record<string, unknown> = descriptor.valueDescriptor?.type ?? descriptor.type;
 
-      if (this.node && (type == Node || Node.isPrototypeOf(type))) {
+      if (this.node && type == Node) {
         const root: Node = this.node.getAncestor();
         const options: Record<string, Node> = {};
         for (const node of root)

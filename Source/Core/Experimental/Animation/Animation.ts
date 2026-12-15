@@ -1,3 +1,5 @@
+/// <reference path="AnimationChannel.ts"/>
+
 namespace FudgeCore {
   export namespace Experimental {
     Serializer.registerNamespace(Experimental);
@@ -5,7 +7,7 @@ namespace FudgeCore {
     /**
      * A track of events trigerred at specific times during an animation.
      */
-    export class AnimationEventTrack {
+    export class AnimationEventTrack implements Serializable {
       public times: number[];
       public events: string[][];
 
@@ -13,16 +15,34 @@ namespace FudgeCore {
         this.times = _times;
         this.events = _events;
       }
+
+      public serialize(): Serialization {
+        return {
+          times: structuredClone(this.times),
+          events: structuredClone(this.events)
+        };
+      }
+      
+      public deserialize(_serialization: Serialization): AnimationEventTrack {
+        this.times = structuredClone(_serialization.times);
+        this.events = structuredClone(_serialization.events);
+        return this;
+      }
     }
 
     /**
      * Represents an animation consisting of multiple channels. Each channel targets a specific property within a node hierarchy and contains keyframes that define the animation's behavior over time.
      */
     export class Animation extends Mutable implements SerializableResource {
+      @edit(String)
       public idResource: string;
+      @edit(String)
       public name: string;
+      @edit(Number)
       public duration: number;
+      @serialize(Array, AnimationChannel)
       public channels: AnimationChannel[];
+      @serialize(AnimationEventTrack)
       public eventTrack: AnimationEventTrack;
 
       public constructor(_name: string = Animation.name, _duration: number = -1, _channels: AnimationChannel[] = [], _eventTrack: AnimationEventTrack = new AnimationEventTrack()) {
@@ -38,30 +58,12 @@ namespace FudgeCore {
         return true;
       }
 
-      public serialize(): SerializationOf<Animation> {
-        const serialization: SerializationOf<Animation> = {
-          idResource: this.idResource,
-          name: this.name,
-          duration: this.duration,
-          channels: Serializer.serializeArray(this.channels),
-          eventTrack: {
-            times: this.eventTrack.times,
-            events: this.eventTrack.events
-          }
-        };
-
-        return serialization;
+      public serialize(): Serialization {
+        return serializeDecorations(this);
       }
 
       public async deserialize(_serialization: Serialization): Promise<Animation> {
-        this.idResource = _serialization.idResource;
-        this.name = _serialization.name;
-        this.duration = _serialization.duration;
-        this.channels = await Serializer.deserializeArray(_serialization.channels);
-        this.eventTrack.times = _serialization.eventTrack.times;
-        this.eventTrack.events = _serialization.eventTrack.events;
-
-        return this;
+        return deserializeDecorations(this, _serialization);
       }
     }
   }

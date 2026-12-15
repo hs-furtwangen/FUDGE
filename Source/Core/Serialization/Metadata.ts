@@ -45,7 +45,7 @@ namespace FudgeCore {
   export type PropertyDefaultValue = CloneableValue;
 
   /** The strategy used to serialize the property. */
-  export type PropertySerializationStrategy = "primitive" | "serializable" | "resource" | "node" | "function" | "primitiveArray" | "serializableArray" | "resourceArray" | "nodeArray" | "functionArray";
+  export type PropertySerializationStrategy = "primitive" | "serializable" | "resource" | "node" | "function" | "array";
 
   /**
    * A function that returns a record of available creation options for a property.
@@ -99,7 +99,7 @@ namespace FudgeCore {
     const emptyMetadata: Readonly<Metadata> = Object.freeze({});
 
     /**
-     * Retrieves the {@link Metadata} of an instance or class. Instance metadata takes precedence over class metadata.
+     * Retrieves the {@link Metadata} of an instance or class.
      * Includes inherited metadata; use {@link getOwnMetadata} to inspect only metadata defined directly on the instance or class.
      * If none is found, empty metadata is returned.
      */
@@ -266,19 +266,33 @@ namespace FudgeCore {
       descriptor.type = _typePrimary;
 
       switch (_typePrimary) {
-        case Boolean: case Number: case String:
+        case Boolean: case Number: case String: case Object:
           descriptor.kind = "primitive";
+          descriptor.serializationStrategy = "primitive";
           break;
-        case Array: case Set: case Map:
+        case Node:
+          descriptor.serializationStrategy = "node";
+          break;
+        case Array:
+          descriptor.serializationStrategy = "array";
+        case Set:
+        case Map:
           descriptor.kind = "collection";
           break;
         default:
-          if (_function && !_typeSecondary)
+          if (_function && !_typeSecondary) {
             descriptor.kind = "function";
-          else if (typeof _typePrimary == "object")
+            descriptor.serializationStrategy = "function";
+          } else if (typeof _typePrimary == "object") {
             descriptor.kind = "enum";
-          else
+            descriptor.serializationStrategy = "primitive";
+          } else {
             descriptor.kind = "object";
+            if (isSerializableResource(_typePrimary.prototype))
+              descriptor.serializationStrategy = "resource";
+            else if (isSerializable(_typePrimary.prototype))
+              descriptor.serializationStrategy = "serializable";
+          }
           break;
       }
 
@@ -315,4 +329,5 @@ namespace FudgeCore {
   export function getPropertyDescriptor(_target: object, _key: string): MetaPropertyDescriptor {
     return (<Mutable>_target).getPropertyDescriptor?.(_key) ?? Metadata.getPropertyDescriptor(_target, _key);
   }
+
 }

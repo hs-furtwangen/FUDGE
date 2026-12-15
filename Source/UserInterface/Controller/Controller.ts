@@ -366,7 +366,7 @@ namespace FudgeUserInterface {
       if (!descriptor) {
         const parent: object = ƒ.Mutable.getValue(this.mutable, path.slice(0, -2));
         const parentKey: string = path[path.length - 2];
-        descriptor = ƒ.getPropertyDescriptor(parent, parentKey);
+        descriptor = ƒ.getPropertyDescriptor(parent, parentKey).valueDescriptor;
       }
 
       if (descriptor.kind == "function")

@@ -11,12 +11,12 @@
 /// <reference path="Serialization/ClassRegistry.ts"/>
 /// <reference path="Serialization/Metadata.ts"/>
 /// <reference path="Serialization/Serializer.ts"/>
+/// <reference path="Serialization/Mutable.ts"/>
 /// <reference path="Serialization/Settings.ts"/>
 /// <reference path="Serialization/Project.ts"/>
 /// <reference path="Serialization/MutateDecorators.ts"/>
 /// <reference path="Serialization/SerializeDecorators.ts"/>
 /// <reference path="Serialization/EditDecorators.ts"/>
-/// <reference path="Serialization/Mutable.ts"/>
 /// <reference path="Serialization/MutableArray.ts"/>
 
 /// <reference path="Math/Vector2.ts"/>

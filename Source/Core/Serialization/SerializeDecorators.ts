@@ -128,37 +128,7 @@ namespace FudgeCore {
       const metadata: Metadata = _context.metadata;
 
       const descriptors: MetaPropertyDescriptors = Metadata.ensurePropertyDescriptors(metadata);
-      const descriptor: MetaPropertyDescriptor = descriptors[key] ??= Metadata.createPropertyDescriptor(_typePrimary, _typeSecondary, _function);
-
-      let strategy: PropertySerializationStrategy;
-
-      const type: Function | Record<string, unknown> = _typeSecondary ?? _typePrimary;
-      switch (type) {
-        case Boolean: case Number: case String: case Object:
-          strategy = "primitive";
-          break;
-        case Node:
-          strategy = "node";
-          break;
-        default:
-          if (_function)
-            strategy = "function";
-          else if (isSerializableResource(type.prototype))
-            strategy = "resource";
-          else if (isSerializable(type.prototype))
-            strategy = "serializable";
-          else if (typeof type == "object")
-            strategy = "primitive";
-          break;
-      }
-
-      if (_typeSecondary)
-        strategy += _typePrimary.name;
-
-      if (!strategy)
-        return;
-
-      descriptor.serializationStrategy = strategy;
+      descriptors[key] ??= Metadata.createPropertyDescriptor(_typePrimary, _typeSecondary, _function);
 
       const keys: string[] = getOwnProperty(metadata, "serializableKeys") ?? (metadata.serializableKeys = metadata.serializableKeys ? [...metadata.serializableKeys] : []);
       keys.push(key);
@@ -170,161 +140,133 @@ namespace FudgeCore {
    * Serialize the {@link serialize decorated properties} of an instance into a {@link Serialization} object.
    */
   export function serializeDecorations(_instance: object, _serialization: Serialization = {}): Serialization {
-    const metadata: Metadata = Metadata.getMetadata(_instance);
     const descriptors: MetaPropertyDescriptors = getPropertyDescriptors(_instance);
 
-    for (const key of metadata.serializableKeys) {
-      const value: unknown = Reflect.get(_instance, key);
-      if (value == null)
-        continue;
-
-      let strategy: PropertySerializationStrategy = descriptors[key].serializationStrategy;
-      switch (strategy) {
-        case "primitive":
-          _serialization[key] = value;
-          break;
-        case "resource":
-          const idResource: string = (<SerializableResource>value).idResource;
-          if (Project.hasResource(idResource)) {
-            _serialization[key] = idResource;
-            break;
-          } 
-        // if resource is not registered serialize nested
-        case "serializable":
-          if (value.constructor == descriptors[key].type) // compact serialization if non polymorphic
-            _serialization[key] = (<Serializable>value).serialize();
-          else {
-            _serialization[key] = Serializer.serializeFlat(<Serializable>value);
-          }
-          break;
-        case "node":
-          _serialization[key] = Node.PATH_FROM_TO(<Component>_instance, <Node>value);
-          break;
-        case "function":
-          _serialization[key] = Serializer.serializeFunction(<Function>value);
-          break;
-        case "primitiveArray":
-          _serialization[key] = Array.from(<unknown[]>value);
-          break;
-        case "serializableArray":
-          _serialization[key] = Serializer.serializeArray(<Serializable[]>value, <abstract new () => Serializable>descriptors[key].valueDescriptor.type);
-          break;
-        case "resourceArray":
-          _serialization[key] = Serializer.serializeResources(<SerializableResource[]>value);
-          break;
-        case "nodeArray":
-          _serialization[key] = (<Node[]>value).map((_node: Node) => Node.PATH_FROM_TO(<Component>_instance, _node));
-          break;
-        case "functionArray":
-          _serialization[key] = Serializer.serializeFunctions(<Function[]>value);
-          break;
-      }
-    }
+    for (const key of getSerializableKeys(_instance))
+      _serialization[key] = serializeProperty(_instance, key, descriptors[key]);
 
     return _serialization;
   };
 
-  const nodeListeners: WeakSet<object> = new WeakSet();
-  const graphListeners: WeakSet<object> = new WeakSet();
+
+  function serializeProperty(_instance: object, _key: string | number, _descriptor: MetaPropertyDescriptor, _root: object = _instance): General {
+    const value: unknown = Reflect.get(_instance, _key);
+    if (value == null)
+      return value;
+
+    switch (_descriptor.serializationStrategy) {
+      case "primitive":
+        return value;
+      case "resource":
+        const idResource: string = (<SerializableResource>value).idResource;
+        if (Project.hasResource(idResource))
+          return idResource;
+      // if resource is not registered serialize nested
+      case "serializable":
+        if (value.constructor == _descriptor.type) // compact serialization if non polymorphic
+          return (<Serializable>value).serialize();
+        else
+          return Serializer.serializeFlat(<Serializable>value);
+      case "node":
+        return Node.PATH_FROM_TO(<Component>_root, <Node>value);
+      case "function":
+        return Serializer.serializeFunction(<Function>value);
+      case "array":
+        const valueDescriptor: MetaPropertyDescriptor = _descriptor.valueDescriptor;
+        const serializations: Serialization[] = new Array((<Array<unknown>>value).length);
+        for (let i: number = 0; i < serializations.length; i++)
+          serializations[i] = serializeProperty((<Array<object>>value), i, valueDescriptor, _root);
+        return serializations;
+    }
+  };
 
   /**
    * Deserialize the {@link serialize decorated properties} of an instance from a {@link Serialization} object.
    */
   export async function deserializeDecorations<T extends object>(_instance: T, _serialization: Serialization): Promise<T> {
-    const metadata: Metadata = Metadata.getMetadata(_instance);
-    const descriptors: MetaPropertyDescriptors = getPropertyDescriptors(_instance);
+    const descriptors: MetaPropertyDescriptors = getPropertyDescriptors(_instance)
 
-    let nodePaths: Serialization;
-    for (const key of metadata.serializableKeys) {
-      let value: General = _serialization[key];
+    for (const key of getSerializableKeys(_instance)) {
+      const value: General = deserializeProperty(_instance, _serialization, key, descriptors[key]);
       if (value == null)
         continue;
-
-      let strategy: PropertySerializationStrategy = descriptors[key].serializationStrategy;
-      switch (strategy) {
-        case "primitive":
-          Reflect.set(_instance, key, value);
-          break;
-        case "resource":
-          if (typeof value == "string") {
-            Reflect.set(_instance, key, Project.resources[value] ?? await Project.getResource(value)); // await is costly so first try to get resource directly
-            break;
-          }
-        // if resource is not serialized as id go into nested deserialization
-        case "serializable":
-          let serializable: Promise<Serializable> | Serializable;
-          if (typeof value == "object" && "@type" in value) {
-            serializable = Serializer.deserializeFlat(value);
-          } else {
-            serializable = <Serializable>Reflect.get(_instance, key) ?? new (<new () => Serializable>descriptors[key].type)(); // try to get existing, otherwise create new
-            serializable = serializable.deserialize(value);
-          }
-
-          Reflect.set(_instance, key, serializable instanceof Promise ? await serializable : serializable); // only await if necessary
-          break;
-        case "node":
-        case "nodeArray":
-          (nodePaths ??= {})[key] = value;
-          break;
-        case "function":
-          Reflect.set(_instance, key, Serializer.deserializeFunction(value));
-          break;
-        case "primitiveArray":
-          Reflect.set(_instance, key, Array.from(value));
-          break;
-        case "serializableArray":
-          Reflect.set(_instance, key, await Serializer.deserializeArray(value, <new () => Serializable>descriptors[key].valueDescriptor.type));
-          break;
-        case "resourceArray":
-          Reflect.set(_instance, key, await Serializer.deserializeResources(value));
-          break;
-        case "functionArray":
-          Reflect.set(_instance, key, Serializer.deserializeFunctions(value));
-          break;
-      }
+      else if (value.constructor == Promise)
+        (<General>_instance)[key] = await value;
+      else
+        (<General>_instance)[key] = value;
     }
-
-    if (nodePaths)
-      deserializeNodes(<Component>_instance, nodePaths);
 
     return _instance;
   };
 
-  function deserializeNodes(_component: Component, _paths: Serialization): void {
-    if (nodeListeners.has(_component))
-      return;
+  function deserializeProperty(_instance: object, _serialization: Serialization = {}, _key: string | number, _descriptor: MetaPropertyDescriptor): General | Promise<General> {
+    let value: General = _serialization[_key];
+    if (value == null)
+      return value;
 
-    nodeListeners.add(_component);
+    switch (_descriptor.serializationStrategy) {
+      case "primitive":
+        return value;
+      case "resource":
+        if (typeof value == "string")
+          return Project.resources[value] ?? Project.getResource(value);
+      // if resource is not serialized as id go into nested deserialization
+      case "serializable":
+        let serializable: Promise<Serializable> | Serializable;
+        if (typeof value == "object" && "@type" in value) {
+          serializable = Serializer.deserializeFlat(value);
+        } else {
+          serializable = <Serializable>Reflect.get(_instance, _key) ?? new (<new () => Serializable>_descriptor.type)(); // try to get existing, otherwise create new
+          serializable = serializable.deserialize(value);
+        }
 
+        return serializable;
+      case "function":
+        return Serializer.deserializeFunction(value);
+      case "node":
+        deserializeNode(<Component>_instance, value).then(_node => (<General>_instance)[_key] = _node); // node is assigned after it is resolved
+        break;
+      case "array":
+        const valueDescriptor: MetaPropertyDescriptor = _descriptor.valueDescriptor;
+        const serializables: General[] = new Array(value.length);
+        switch (valueDescriptor.serializationStrategy) {
+          case "node": 
+            for (let i: number = 0; i < value.length; i++)
+              serializables[i] = deserializeNode(<Component>_instance, value[i]);
+
+            Promise.all(serializables).then(_nodes => (<General>_instance)[_key] = _nodes); // array of nodes is assigned after all nodes are resolved
+            break;
+          default:
+            for (let i: number = 0; i < value.length; i++)
+              serializables[i] = deserializeProperty(serializables, value, i, valueDescriptor);
+
+            return Promise.all(serializables);
+        }
+        break;
+    }
+
+    return null;
+  }
+
+  function deserializeNode(_component: Component, _path: string): Promise<Node> {
+    const { promise, resolve } = Promise.withResolvers<Node>();
     const hndNodeDeserialized: EventListenerUnified = () => {
       const node: Node = _component.node;
 
-      if (graphListeners.has(_component))
-        return;
-
-      graphListeners.add(_component);
-
       const hndGraphDeserialized: EventListenerUnified = (_event: Event) => {
-        for (const key in _paths) {
-          const pathOrPaths: string | string[] = _paths[key];
-          if (typeof pathOrPaths == "string")
-            Reflect.set(_component, key, Node.FIND(_component, pathOrPaths));
-          else
-            Reflect.set(_component, key, pathOrPaths.map((_path: string) => Node.FIND(_component, _path)));
-        }
+        resolve(Node.FIND(_component, _path));
 
         node.removeEventListener(EVENT.GRAPH_DESERIALIZED, hndGraphDeserialized, true);
         node.removeEventListener(EVENT.GRAPH_INSTANTIATED, hndGraphDeserialized, true);
-        graphListeners.delete(_component);
       };
 
       node.addEventListener(EVENT.GRAPH_DESERIALIZED, hndGraphDeserialized, true);
       node.addEventListener(EVENT.GRAPH_INSTANTIATED, hndGraphDeserialized, true);
 
       _component.removeEventListener(EVENT.NODE_DESERIALIZED, hndNodeDeserialized);
-      nodeListeners.delete(_component);
     };
 
     _component.addEventListener(EVENT.NODE_DESERIALIZED, hndNodeDeserialized);
+    return promise;
   }
 }

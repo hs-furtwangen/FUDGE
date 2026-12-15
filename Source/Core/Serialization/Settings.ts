@@ -10,37 +10,34 @@ namespace FudgeCore {
    * - Use {@link get}/{@link set}/{@link has} to access existing settings.
    * - Use {@link define} to register new settings.
    */
-  export class Settings extends EventTarget implements Serializable {
-    #mutable: Record<string, General>;
+  export class Settings extends Mutable implements Serializable {
+    [key: string]: General;
 
-    public constructor() {
-      super();
-      this.#mutable = new Proxy({}, {
-        set: this.#setDataProperty
-      });
-
-      Metadata.defineMetadata(this.#mutable);
-    }
+    #settings: Record<string, General> = {};
+    #descriptors: MetaPropertyDescriptors = {};
 
     /**
      * Define a new setting.
      * @param _defaultValue the (initial) value to which the property can be reset to.
      */
-    // public define<T extends B & MetaDefaultValue, B>(_key: string, _defaultValue: T, _type: abstract new (...args: General[]) => B, _options?: { clearable?: boolean }): void;
-    // public define<T extends B, B extends MetaDefaultValue>(_key: string, _defaultValue: T[], _type: typeof Array, _options: { clearable?: boolean; valueType: abstract new (...args: General[]) => B }): void;
     public define<T extends B, B extends PropertyDefaultValue>(_key: string, _defaultValue: T, _type: abstract new (...args: General[]) => B, _options?: { clearable?: boolean }): void;
     public define<T extends Number | String, E extends Record<keyof E, T>>(_key: string, _defaultValue: T, _type: E, _options?: { clearable?: boolean }): void;
     public define(_key: string, _defaultValue: PropertyDefaultValue, _type: Function | Record<string, unknown>, _options?: { clearable?: boolean; valueType?: Function | Record<string, unknown> }): void {
-      if (_key in this.#mutable)
+      if (_key in this.#settings)
         throw new Error(`The project setting "${_key}" is already defined.`);
 
-      // const metadata: Metadata = Metadata.getOwnMetadata(this.#mutable);
+      const descriptor: MetaPropertyDescriptor = this.#descriptors[_key] = Metadata.createPropertyDescriptor(_type, _options?.valueType);
+      descriptor.defaultValue = clone(_defaultValue);
+      descriptor.clearable = !!_options?.clearable;
 
-      // Metadata.setEditable(metadata, _key, _type, _options?.valueType);
-      // Metadata.setDefaultValue(metadata, _key, _defaultValue);
-      // Metadata.setClearable(metadata, _key, !!_options?.clearable);
+      this.#settings[_key] = _defaultValue;
 
-      this.#mutable[_key] = _defaultValue;
+      Object.defineProperty(this, _key, {
+        enumerable: true,
+        configurable: false,
+        get: () => this.get(_key),
+        set: (_value: General) => this.set(_key, _value)
+      });
     }
 
     /**
@@ -50,40 +47,34 @@ namespace FudgeCore {
       if (!this.has(_key))
         throw new Error(`The project setting "${_key}" does not exist.`);
 
-      this.#mutable[_key] = _value;
+      const value: General = this.#settings[_key];
+      this.#settings[_key] = _value;
+      if (value !== _value)
+        RecyclableEvent.dispatchTo(this, EVENT.SETTINGS_CHANGED);
     }
 
     /**
      * Get the value of the given setting.
      */
     public get<T extends General>(_key: string): T {
-      return <T>this.#mutable[_key];
+      return <T>this.#settings[_key];
     }
 
     /**
      * Returns a boolean indicating whether the specified setting exists or not.
      */
     public has(_key: string): boolean {
-      return _key in this.#mutable;
+      return _key in this.#settings;
     }
 
     /**
      * Reset all settings to their default values.
      */
     public reset(): void {
-      const descriptors: MetaPropertyDescriptors = getPropertyDescriptors(this.#mutable);
+      const descriptors: MetaPropertyDescriptors = getPropertyDescriptors(this);
 
       for (const key in descriptors)
-        this.#mutable[key] = clone(descriptors[key].defaultValue);
-    }
-
-    /**
-     * Returns the internal map-like object. Used by the editor.
-     * Use {@link define}, {@link set}, {@link get}, and {@link has}
-     * to access and modify settings safely.
-     */
-    public getMutable(): Record<string, General> {
-      return this.#mutable;
+        this.#settings[key] = clone(descriptors[key].defaultValue);
     }
 
     /**
@@ -97,22 +88,24 @@ namespace FudgeCore {
       return <Promise<Settings>>this.deserialize(serialization);
     }
 
+    public getPropertyDescriptors(): MetaPropertyDescriptors {
+      return this.#descriptors;
+    }
+
+    public getMutableKeys(): Iterable<string> {
+      return Object.keys(this.#settings);
+    }
+
+    public getSerializableKeys(): Iterable<string> {
+      return this.getMutableKeys();
+    }
+
     public serialize(): Serialization {
-      return null;// serializeDecorations(this.#mutable);
+      return serializeDecorations(this);
     }
 
     public async deserialize(_serialization: Serialization): Promise<Serializable> {
-      // await deserializeDecorations(this.#mutable, _serialization);
-      return this;
+      return deserializeDecorations(this, _serialization);
     }
-
-    #setDataProperty = (_target: Record<string, General>, _key: string, _value: unknown): boolean => {
-      const value: General = _target[_key];
-      _target[_key] = _value;
-      if (value !== _value)
-        RecyclableEvent.dispatchTo(this, EVENT.SETTINGS_CHANGED);
-
-      return true;
-    };
   }
 }

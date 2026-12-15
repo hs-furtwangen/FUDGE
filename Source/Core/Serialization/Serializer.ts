@@ -21,18 +21,33 @@ namespace FudgeCore {
   export type SerializationOf<T extends Serializable> = { [K in keyof T]?: General };
 
   export interface Serializable {
+
     /**
      * Returns a {@link Serialization} of this object.
      */
     serialize(): Serialization;
+
     /**
      * Recreates this instance of {@link Serializable} with the information from the given {@link Serialization}.
      */
     deserialize(_serialization: Serialization): Promise<Serializable> | Serializable;
+
+    /**
+     * Returns the serializable keys of this object.
+     * Subclasses may implement or override this method to provide or customize keys.
+     */
+    getSerializableKeys?(): Iterable<string>;
   }
 
   export function isSerializable(_object: General): _object is Serializable {
     return (_object != null && typeof _object === "object" && typeof _object.serialize == "function" && typeof _object.deserialize == "function");
+  }
+
+  /**
+   * Returns the {@link Metadata.serializableKeys decorated serializable keys} of this object, if available.
+   */
+  export function getSerializableKeys(_target: object): Iterable<string> {
+    return (<Serializable>_target).getSerializableKeys?.() ?? Metadata.getMetadata(_target)?.serializableKeys;
   }
 
   interface NamespaceRegister {
@@ -168,142 +183,6 @@ namespace FudgeCore {
         let message: string = `Deserialization of ${_serialization["@type"]}, ${reconstruct ? Reflect.get(reconstruct, "idResource") : ""} failed: ` + _error;
         throw new Error(message);
       }
-    }
-
-    /**
-     * Serializes an array of {@link Serializable} objects.
-     * 
-     * If a constructor type is provided, objects whose constructor matches exactly
-     * are serialized **without type information** (`@type` field is omitted).
-     * 
-     * Objects of a different type include type information (`@type`)
-     * to enable polymorphic reconstruction.
-     */
-    public static serializeArray<T extends Serializable = Serializable>(_serializables: T[], _type?: abstract new () => T): Serialization[] {
-      const serializations: Serialization[] = new Array(_serializables.length);
-      for (let i: number = 0; i < _serializables.length; i++) {
-        const value: Serializable = _serializables[i];
-        if (!value)
-          continue;
-
-        if (value.constructor == _type)
-          serializations[i] = value.serialize(); // compact serialization if non polymorphic
-        else
-          serializations[i] = Serializer.serializeFlat(value);
-      }
-
-      return serializations;
-    }
-
-    /**
-     * Deserializes an array of {@link Serializable} objects from an array of {@link Serialization}s.
-     *
-     * If a constructor type is provided, it is used to reconstruct objects
-     * whose serializations **do not contain type information** (`@type` field is missing).
-     * 
-     * Serializations that include type information (`@type`) are deserialized via {@link Serializer.deserializeFlat},
-     * enabling polymorphic reconstruction of mixed or derived types within the same array.
-     */
-    public static async deserializeArray<T extends Serializable = Serializable>(_serializations: Serialization[], _type?: new () => T): Promise<T[]> {
-      // legacy support for old serializations. TODO: remove in future versions 
-      if (!Array.isArray(_serializations))
-        return this.deserializeArrayLegacy<T>(_serializations);
-
-      const serializables: (Promise<Serializable> | Serializable)[] = new Array(_serializations.length);
-      for (let i: number = 0; i < _serializations.length; i++) {
-        const value: Serialization = _serializations[i];
-        if (!value)
-          continue;
-
-        let serializable: Promise<Serializable> | Serializable;
-        if (typeof value == "object" && "@type" in value) {
-          serializable = Serializer.deserializeFlat(value);
-        } else {
-          if (!_type)
-            throw new Error(`${Serializer.deserializeArray.name}: missing "_type" argument. Serialization at index "${i}" contains no "@type" information`);
-
-          serializable = new _type();
-          serializable = (<Serializable>serializable).deserialize(value);
-        }
-
-        serializables[i] = serializable;
-      }
-
-      return <Promise<T[]>>Promise.all(serializables);
-    }
-
-    /**
-     * @deprecated Use {@link Serializer.deserializeArray} instead.
-     */
-    public static async deserializeArrayLegacy<T extends Serializable = Serializable>(_serialization: Serialization): Promise<T[]> {
-      let serializables: Serializable[] = [];
-      let construct: new () => Serializable;
-      let serializations: Serialization[] = [];
-      try {
-        // loop constructed solely to access type-property. Only one expected!
-        for (let path in _serialization) {
-          construct = Serializer.deserializeFunction(path);
-          serializations = _serialization[path];
-          break;
-        }
-      } catch (_error) {
-        throw new Error("Deserialization failed: " + _error);
-      }
-
-      for (let serialization of serializations) {
-        let serializable: Serializable = new construct();
-        await serializable.deserialize(serialization);
-        serializables.push(serializable);
-      }
-
-      return <T[]>serializables;
-    }
-
-    /**
-     * Returns an array of resource IDs representing the given resources.
-     */
-    public static serializeResources(_resources: SerializableResource[]): string[] {
-      const serializations: string[] = new Array(_resources.length);
-      for (let i: number = 0; i < _resources.length; i++)
-        serializations[i] = _resources[i]?.idResource;
-
-      return serializations;
-    }
-
-    /**
-     * Returns an array of resources retrieved with the given resource IDs.
-     */
-    public static async deserializeResources<T extends SerializableResource = SerializableResource>(_resourceIds: string[]): Promise<T[]> {
-      const resources: SerializableResource[] = new Array(_resourceIds.length);
-      for (let i: number = 0; i < _resourceIds.length; i++)
-        resources[i] = Project.resources[_resourceIds[i]] ?? await Project.getResource(_resourceIds[i]);
-
-      return <T[]>resources;
-    }
-
-    /**
-     * Returns the fully qualified paths of the given functions (constructors) within the {@link Serializer.registerNamespace registered namespaces}.
-     *
-     * @returns An array of fully qualified paths corresponding to the given functions.
-     */
-    public static serializeFunctions(_functions: Function[]): string[] {
-      const paths: string[] = new Array(_functions.length);
-      for (let i: number = 0; i < _functions.length; i++)
-        paths[i] = Serializer.serializeFunction(_functions[i]);
-      return paths;
-    }
-
-    /**
-     * Returns the globally registered functions (constructors) at the given fully qualified paths.
-     * The paths must reference functions within a {@link registerNamespace registered namespace}.
-     *
-     * @returns An array of functions corresponding to the given paths.
-     */
-    public static deserializeFunctions<T extends Function = Function>(_paths: string[]): T[] {
-      const functions: Function[] = new Array(_paths.length);
-      for (let i: number = 0; i < _paths.length; i++)
-        functions[i] = Serializer.deserializeFunction(_paths[i]);
-      return <T[]>functions;
     }
 
     //TODO: implement prettifier to make JSON-Stringification of serializations more readable, e.g. placing x, y and z in one line
