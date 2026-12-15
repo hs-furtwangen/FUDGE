@@ -399,7 +399,6 @@ fudge-filterselect-picker,
   background: var(--color-background-content);
   width: max-content;
   height: max-content;
-  max-height: stretch;
   min-width: anchor-size(self-inline);
   position: absolute;
   left: anchor(left);
@@ -558,8 +557,9 @@ fudge-filterselect-picker input {
   gap: unset;
 }
 
+
 fudge-initializer:is([value="undefined"], [value="null"]):not(.fudge-control *)>.fudge-control,
-fudge-filterselect:is([value="undefined"], [value="null"]):not(.fudge-control *)>.fudge-control button,
+fudge-filterselect:is([value="undefined"], [value="null"]):not(.fudge-control *)>.fudge-control>button,
 fudge-output:is([value="undefined"], [value="null"]):not(.fudge-control *)>.fudge-control {
   >:first-child {
     color: var(--color-medium);
