@@ -37,7 +37,7 @@ namespace FudgeCore {
     #coat: Coat;
     #shader: typeof Shader;
 
-    public constructor(_name: string = Material.name, _shader?: typeof Shader, _coat?: Coat, _blendMode: BLEND_MODE = BLEND_MODE.ALPHA) {
+    public constructor(_name: string = Material.name, _shader?: typeof Shader, _coat?: Coat, _blendMode: BLEND_MODE = BLEND_MODE.OPAQUE) {
       super();
       this.name = _name;
       this.#shader = _shader;
