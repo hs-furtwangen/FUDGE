@@ -137,11 +137,11 @@ namespace FudgeUserInterface {
         element = Generator.createDetailsFromMutable(<ƒ.Mutable>mutant, _key, <ƒ.Mutator>value);
 
         if (element && (hasAssignOptions || hasCreateOptions))
-          element.setSummary(new CustomElementFilterSelect({ label: _key, value: <string>_type.name, type: typeName }));
+          element.setSummary(new CustomElementFilterSelect({ label: _key, type: typeName, value: String((<ƒ.General>mutant)?.name) }));
       }
 
       if (!element && (hasAssignOptions || hasCreateOptions)) 
-        element = new CustomElementFilterSelect({ key: _key, label: _key, type: typeName, value: String(value ?? typeName) });
+        element = new CustomElementFilterSelect({ key: _key, label: _key, type: typeName, value: String((<ƒ.General>mutant)?.name) });
 
       const creatable: boolean = _descriptor && (ƒ.Metadata.isCreatable(type) || _descriptor.kind == "primitive" || _descriptor.kind == "enum" || _descriptor.kind == "collection");
       if (!element && _descriptor && creatable)
