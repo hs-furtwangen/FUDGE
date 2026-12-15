@@ -1,8 +1,6 @@
-
-
 namespace FudgeCore {
   /**
-   * Decorator to mark properties of a class for decorations based serialization:
+   * Decorator to mark properties of a class for decorator-based serialization:
    * 
    * - Primitives and enums will be serialized as is. 
    * - {@link Serializable}s will be serialized nested (via {@link Serializable.serialize}/{@link Serializable.deserialize}).
@@ -11,7 +9,7 @@ namespace FudgeCore {
    * 
    * To serialize a global reference to a function/constructor (e.g. typeof `_type`), use the {@link serializeFunction} decorator.
    * 
-   * Decorated properties are serialized by calling {@link serializeDecorations} / {@link deserializeDecorations} on an instance. 
+   * Decorated properties are serialized by calling {@link serializeDecorations} / {@link deserializeDecorations} on an instance.
    * For builtin classes like {@link Component}, this is done automatically when the {@link Serializable.serialize} / {@link Serializable.deserialize} method is called.
    * 
    * **Example:**
@@ -34,29 +32,6 @@ namespace FudgeCore {
    * 
    *   public set size(_size: number) {
    *     this.#size = _size;
-   *   }
-   * }
-   * ```
-   * 
-   * **Example Nested Resource:**
-   * ```typescript
-   * import f = FudgeCore;
-   *
-   * export class MyScript extends f.ComponentScript {
-   *
-   *   @f.serialize(f.Material) // serialize nested
-   *   public nestedMaterial: f.Material;
-   *
-   *   public constructor() {
-   *     super();
-   *     this.nestedMaterial = new f.Material("NestedMaterial", f.ShaderPhong);
-   *     
-   *     // ⚠️ important: deregister the resource, to serialize it nested.
-   *     f.Project.deregister(this.nestedMaterial);
-   * 
-   *     // remove properties that are not needed
-   *     delete this.nestedMaterial.idResource;
-   *     delete this.nestedMaterial.name;
    *   }
    * }
    * ```

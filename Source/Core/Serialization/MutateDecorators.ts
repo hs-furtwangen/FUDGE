@@ -20,7 +20,7 @@ namespace FudgeCore {
    * - Display the appropriate input element, even if the property has not been set (is `undefined`).
    * - Enable appropriate property actions (e.g. assign existing/create new instances) based on the type.
    * 
-   * To mutate a global reference to a function/constructor (e.g. typeof `_type`), use the {@link serializeFunction} decorator.
+   * To mutate a global reference to a function/constructor (e.g. typeof `_type`), use the {@link mutateFunction} decorator.
    * 
    * To establish a property order (in the editor), use the {@link order} decorator.
    * 
@@ -52,9 +52,6 @@ namespace FudgeCore {
    * See {@link mutate} for additional information.
    *
    * Selectable subclasses registered through {@link selectable} are offered as assign options in the editor.
-   *
-   * **Side effects:**
-   * - Invokes the {@link assign} decorator with default options.
    * 
    * @author Jonas Plotzky, HFU, 2025
    */
@@ -146,9 +143,8 @@ namespace FudgeCore {
    *   };
    * }
    *
+   * @f.mutable()
    * export class MyScript extends f.ComponentScript {
-   *   public static readonly iSubclass: number = f.Component.registerSubclass(MyScript);
-   * 
    *   @f.assign(getOptions) // display a combo select with the options returned by getOptions
    *   @f.mutate(MyClass) // no default select options for MyClass
    *   public myOption: MyClass;
@@ -197,7 +193,7 @@ namespace FudgeCore {
       const descriptors: MetaPropertyDescriptors = Metadata.ensurePropertyDescriptors(metadata);
       const descriptor: MetaPropertyDescriptor = descriptors[key];
       if (!descriptor)
-        throw new Error(`@create requires an existing meta property descriptor for property for '${key}'. Add @mutate/@edit before @create.`);
+        throw new Error(`@create requires an existing meta property descriptor for property '${key}'. Add @mutate/@edit before @create.`);
 
       if (descriptor.type == Array)
         descriptor.valueDescriptor.getCreateOptions = _getOptions;

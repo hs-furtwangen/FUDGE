@@ -5,16 +5,15 @@ namespace FudgeCore {
   }
 
   /**
-   * Decorator to mark properties of a class for decoration based mutation and serialization.
+   * Decorator to mark properties of a class for decorator-based mutation and serialization.
    * See {@link mutate} and {@link serialize} decorators for more information.
    * 
    * **Example:**
    * ```typescript
    * import f = FudgeCore;
    *
+   * @f.editable()
    * export class MyScript extends f.ComponentScript {
-   *   public static readonly iSubclass: number = f.Component.registerSubclass(MyScript);
-   *
    *   @f.edit(String) // edit and serialize a string
    *   public info: string;
    *
@@ -44,7 +43,7 @@ namespace FudgeCore {
   // object type
   export function edit<T extends P, P>(_type: abstract new (...args: General[]) => T): (_value: unknown, _context: ClassPropertyDecoratorContext<object, P>) => void;
   // object type array
-  export function edit<T extends P, P>(_collectionType: typeof Array, _valueType: abstract new (...args: General[]) => T): (_value: unknown, _contex: ClassPropertyDecoratorContext<object, Array<P> | ArrayLike<P> | Iterable<P>>) => void; 
+  export function edit<T extends P, P>(_collectionType: typeof Array, _valueType: abstract new (...args: General[]) => T): (_value: unknown, _context: ClassPropertyDecoratorContext<object, Array<P> | ArrayLike<P> | Iterable<P>>) => void;
 
   // enum type
   export function edit<E extends Record<keyof E, P>, P extends Number | String>(_type: E): (_value: unknown, _context: ClassPropertyDecoratorContext<object, P>) => void;
@@ -72,9 +71,8 @@ namespace FudgeCore {
    * @f.selectable()
    * export class MySubClassB extends MyClass { }
    *
+   * @f.editable()
    * export class MyScript extends f.ComponentScript {
-   *   public static readonly iSubclass: number = f.Component.registerSubclass(MyScript);
-   *   
    *   @editFunction(MyClass)
    *   public myClass: typeof MyClass;
    * }
