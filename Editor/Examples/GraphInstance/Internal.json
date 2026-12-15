@@ -153,7 +153,7 @@
         "ComponentMaterial": [
           {
             "ƒ.ComponentMaterial": {
-              "sortForAlpha": false,
+               
               "clrPrimary": "[0.9647058823529412, 0.07450980392156863, 0.07450980392156863, 1]",
               "clrSecondary": "[1, 1, 1, 1]",
               "pivot": {
@@ -269,7 +269,7 @@
         "ComponentMaterial": [
           {
             "ƒ.ComponentMaterial": {
-              "sortForAlpha": false,
+               
               "clrPrimary": "[0.8862745098039215, 0.9019607843137255, 0.0196078431372549, 0.62]",
               "clrSecondary": "[1, 1, 1, 1]",
               "pivot": {

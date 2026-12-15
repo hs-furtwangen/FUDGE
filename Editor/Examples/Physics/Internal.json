@@ -49,7 +49,7 @@
               "ComponentMaterial": [
                 {
                   "ƒ.ComponentMaterial": {
-                    "sortForAlpha": false,
+                     
                     "clrPrimary": "[0.06666666666666667, 0, 1, 0.5]",
                     "clrSecondary": "[1, 1, 1, 1]",
                     "pivot": {
@@ -151,7 +151,7 @@
                     "ComponentMaterial": [
                       {
                         "ƒ.ComponentMaterial": {
-                          "sortForAlpha": false,
+                           
                           "clrPrimary": "[0.3176470588235294, 1, 0, 0.28]",
                           "clrSecondary": "[1, 1, 1, 1]",
                           "pivot": {
@@ -268,7 +268,7 @@
                           "ComponentMaterial": [
                             {
                               "ƒ.ComponentMaterial": {
-                                "sortForAlpha": false,
+                                 
                                 "clrPrimary": "[1, 1, 1, 1]",
                                 "clrSecondary": "[1, 1, 1, 1]",
                                 "pivot": {
@@ -534,7 +534,7 @@
         "ComponentMaterial": [
           {
             "ƒ.ComponentMaterial": {
-              "sortForAlpha": false,
+               
               "clrPrimary": "[0.3176470588235294, 1, 0, 0.28]",
               "clrSecondary": "[1, 1, 1, 1]",
               "pivot": {
@@ -629,7 +629,7 @@
               "ComponentMaterial": [
                 {
                   "ƒ.ComponentMaterial": {
-                    "sortForAlpha": false,
+                     
                     "clrPrimary": "[1, 1, 1, 1]",
                     "clrSecondary": "[1, 1, 1, 1]",
                     "pivot": {

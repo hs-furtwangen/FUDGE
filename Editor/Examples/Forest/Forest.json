@@ -82,7 +82,7 @@
         "ComponentMaterial": [
           {
             "ƒ.ComponentMaterial": {
-              "sortForAlpha": false,
+               
               "clrPrimary": "[0.36470588235294116, 0.054901960784313725, 0.054901960784313725, 1]",
               "clrSecondary": "[1, 1, 1, 1]",
               "pivot": {
@@ -122,7 +122,7 @@
               "ComponentMaterial": [
                 {
                   "ƒ.ComponentMaterial": {
-                    "sortForAlpha": false,
+                     
                     "clrPrimary": "[0.2627450980392157, 1, 0.058823529411764705, 1]",
                     "clrSecondary": "[1, 1, 1, 1]",
                     "pivot": {
@@ -212,7 +212,7 @@
               "ComponentMaterial": [
                 {
                   "ƒ.ComponentMaterial": {
-                    "sortForAlpha": false,
+                     
                     "clrPrimary": "[1, 1, 1, 1]",
                     "clrSecondary": "[1, 1, 1, 1]",
                     "pivot": {
