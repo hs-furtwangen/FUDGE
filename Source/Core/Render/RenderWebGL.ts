@@ -123,12 +123,12 @@ namespace FudgeCore {
      * Initializes offscreen-canvas, renderingcontext and hardware viewport. Call once before creating any resources like meshes or shaders
      */
     public static initialize(_antialias?: boolean, _alpha?: boolean): void {
-      let fudgeConfig: General = Reflect.get(globalThis, "fudgeConfig") || {};
-      const antialias: boolean = (_antialias != undefined) ? _antialias : fudgeConfig.antialias || false;
+      const fudgeConfig: General = Reflect.get(globalThis, "fudgeConfig");
+      const antialias: boolean = _antialias ?? fudgeConfig?.antialias ?? false;
       if (antialias)
         Debug.error("The default antialiasing is not compatible with the current post-processing effects and will therefore be disabled.");
-      let contextAttributes: WebGLContextAttributes = { // TODO: 
-        alpha: (_alpha != undefined) ? _alpha : fudgeConfig.alpha || false,
+      let contextAttributes: WebGLContextAttributes = {
+        alpha: _alpha ?? fudgeConfig?.alpha ?? false,
         antialias: false,
         premultipliedAlpha: false,
         stencil: true

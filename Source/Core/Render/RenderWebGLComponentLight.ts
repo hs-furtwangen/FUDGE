@@ -33,7 +33,7 @@ namespace FudgeCore {
     public static texShadowMap: WebGLTexture;
 
     static readonly #MAX_SHADOW_FILTER_SAMPLE_COUNT: number = 32;
-    
+
     static #shadowTextureSize: number;
     static readonly #shadowTextureLayers: number = 20; // dir/spot = 1 slot, point = 6 layers, needs to stay in sync with the in shader definition of SHADOW_TEXTURE_LAYERS, // TODO: add a settings for this? though shaders would need to be recompiled if changed
 
@@ -90,6 +90,8 @@ namespace FudgeCore {
       const MAX_LIGHTS_POINT: number = 100;
       const MAX_LIGHTS_SPOT: number = 100;
 
+      RenderWebGLComponentLight.#shadowTextureSize = -1;
+
       let lightsBlockSize: number = (RenderWebGLComponentLight.#LIGHT_HEADER_SIZE + RenderWebGLComponentLight.#VECTOR4_SIZE + (MAX_LIGHTS_DIRECTIONAL + MAX_LIGHTS_POINT + MAX_LIGHTS_SPOT) * RenderWebGLComponentLight.#LIGHT_STRUCT_SIZE) * 4;
       lightsBlockSize = Math.ceil(lightsBlockSize / 16) * 16; // std140 alignment
 
@@ -134,8 +136,6 @@ namespace FudgeCore {
 
       const shadowFilterQuality: SHADOW_FILTER_QUALITY = ProjectSettings.get("rendering/shadows/shadowFilterQuality");
       RenderWebGLComponentLight.setShadowFilterQuality(shadowFilterQuality);
-
-      ProjectSettings.addEventListener(EVENT.SETTINGS_CHANGED, this.hndEvent);
     }
 
     /** Replaces the decorated method with the injector's implementation of the same name. */
@@ -150,6 +150,9 @@ namespace FudgeCore {
     public static setShadowTextureSize(_size: number): void {
       if (_size == RenderWebGLComponentLight.#shadowTextureSize)
         return;
+
+      if (_size == null || _size <= 0)
+        throw new Error("Invalid shadow texture size");
 
       RenderWebGLComponentLight.#shadowTextureSize = _size;
 
@@ -591,13 +594,15 @@ namespace FudgeCore {
 
       return material;
     }
-
-    private static hndEvent(_event: Event): void {
-      const shadowTextureSize: number = ProjectSettings.get("rendering/shadows/shadowTextureSize");
-      RenderWebGLComponentLight.setShadowTextureSize(shadowTextureSize);
-
-      const shadowFilterQuality: SHADOW_FILTER_QUALITY = ProjectSettings.get("rendering/shadows/shadowFilterQuality");
-      RenderWebGLComponentLight.setShadowFilterQuality(shadowFilterQuality);
-    };
   }
+
+  ProjectSettings.addEventListener(EVENT.SETTINGS_CHANGED, hndSettingsChanged);
+
+  function hndSettingsChanged(_event: Event): void {
+    const shadowTextureSize: number = ProjectSettings.get("rendering/shadows/shadowTextureSize");
+    RenderWebGLComponentLight.setShadowTextureSize(shadowTextureSize);
+
+    const shadowFilterQuality: SHADOW_FILTER_QUALITY = ProjectSettings.get("rendering/shadows/shadowFilterQuality");
+    RenderWebGLComponentLight.setShadowFilterQuality(shadowFilterQuality);
+  };
 }

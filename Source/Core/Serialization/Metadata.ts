@@ -25,10 +25,10 @@ namespace FudgeCore {
     /** The default value to which the property can be reset to. */
     defaultValue?: PropertyDefaultValue;
 
-    /** Descriptor for a collection's key type (only relevant for `type` {@link Map}). */
+    /** Descriptor for a collections key type (only relevant for `type` {@link Map}). */
     keyDescriptor?: MetaPropertyDescriptor;
 
-    /** Descriptor for a collection's value type (only relevant for `type` {@link Array}, {@link Set} or {@link Map}). */
+    /** Descriptor for a collections value type (only relevant for `type` {@link Array}, {@link Set} or {@link Map}). */
     valueDescriptor?: MetaPropertyDescriptor;
 
     /** Options for creation (constructors/factory functions). Use the {@link create} decorator to add create options. */

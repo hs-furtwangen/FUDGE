@@ -8,6 +8,7 @@
 /// <reference path="Recycle/RecycableArray.ts"/>
 /// <reference path="Recycle/Recycler.ts"/>
 
+/// <reference path="Serialization/Cloneable.ts"/>
 /// <reference path="Serialization/ClassRegistry.ts"/>
 /// <reference path="Serialization/Metadata.ts"/>
 /// <reference path="Serialization/Serializer.ts"/>
@@ -29,12 +30,14 @@
 
 /// <reference path="Render/RenderInjectorNode.ts"/>
 /// <reference path="Render/RenderInjectorCoat.ts"/>
+/// <reference path="Render/RenderInjectorMesh.ts"/>
+/// <reference path="Render/RenderInjectorShader.ts"/>
 /// <reference path="Render/RenderWebGLComponentLight.ts"/>
 /// <reference path="Render/RenderWebGLComponentCamera.ts"/>
 /// <reference path="Render/RenderWebGLComponentFog.ts"/>
-/// <reference path="Render/RenderWebGL.ts"/>
 
 /// <reference path="Graph/Node.ts"/>
+/// <reference path="Graph/Graph.ts"/>
 /// <reference path="Component/Component.ts"/>
 /// <reference path="Physics/HelpersPhysics.ts"/>
 /// <reference path="Physics/Joint.ts"/>
@@ -46,3 +49,7 @@
 /// <reference path="Material/Material.ts"/>
 /// <reference path="ParticleSystem/ParticleSystem.ts"/>
 /// <reference path="Component/ComponentSkeleton.ts"/>
+
+/// <reference path="Serialization/ProjectSettings.ts"/>
+
+/// <reference path="Render/RenderWebGL.ts"/>
