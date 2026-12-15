@@ -1,5 +1,5 @@
 declare namespace Fudge {
-    export type ContextMenuCallback = (menuItem: Electron.MenuItem, browserWindow: Electron.BrowserWindow, event: Electron.KeyboardEvent) => void;
+    export type ContextMenuCallback = (menuItem: Electron.MenuItem, window: (Electron.BaseWindow) | (undefined), event: Electron.KeyboardEvent) => void;
     type Subclass<T> = {
         subclasses?: T[];
         name: string;
@@ -125,6 +125,10 @@ declare namespace Fudge {
         getPath(): DirectoryEntry[];
     }
     export {};
+}
+interface HTMLElementEventMap extends Record<string, CustomEvent> {
+}
+interface DocumentEventMap extends HTMLElementEventMap {
 }
 declare namespace Fudge {
     import ƒ = FudgeCore;
@@ -261,7 +265,6 @@ declare namespace Fudge {
         private static start;
         private static setupGoldenLayout;
         private static add;
-        private static find;
         private static generateID;
         private static setupPageListeners;
         /** Send custom copies of the given event to the panels */
@@ -925,7 +928,6 @@ declare namespace Fudge {
      * @author Jonas Plotzky, HFU, 2026
      */
     class ViewProjectSettings extends View {
-        private settings;
         constructor(_container: ComponentContainer, _state: ViewState);
     }
 }
@@ -936,8 +938,6 @@ declare namespace Fudge {
      */
     class ViewProperties extends View {
         private resource;
-        private details;
-        private controller;
         private mapMutableToController;
         constructor(_container: ComponentContainer, _state: ViewState);
         private fillContent;

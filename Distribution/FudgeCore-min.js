@@ -45,6 +45,18 @@ var __runInitializers = (this && this.__runInitializers) || function (thisArg, i
     }
     return useValue ? value : void 0;
 };
+var __setFunctionName = (this && this.__setFunctionName) || function (f, name, prefix) {
+    if (typeof name === "symbol")
+        name = name.description ? "[".concat(name.description, "]") : "";
+    return Object.defineProperty(f, "name", { configurable: true, value: prefix ? "".concat(prefix, " ", name) : name });
+};
+var __classPrivateFieldGet = (this && this.__classPrivateFieldGet) || function (receiver, state, kind, f) {
+    if (kind === "a" && !f)
+        throw new TypeError("Private accessor was defined without a getter");
+    if (typeof state === "function" ? receiver !== state || !f : !state.has(receiver))
+        throw new TypeError("Cannot read private member from an object whose class did not declare it");
+    return kind === "m" ? f : kind === "a" ? f.call(receiver) : f ? f.value : state.get(receiver);
+};
 var FudgeCore;
 (function (FudgeCore) {
     class DebugTarget {
@@ -275,6 +287,11 @@ var FudgeCore;
         static dumpAll() {
             RecyclableEvent.#depot = {};
         }
+        static dispatchTo(_target, _type, _bubbles = false, _cancelable = false) {
+            const event = RecyclableEvent.get(_type, _bubbles, _cancelable);
+            _target.dispatchEvent(event);
+            RecyclableEvent.store(event);
+        }
         static [Symbol.hasInstance](_instance) {
             return _instance.isRecyclableEvent;
         }
@@ -314,10 +331,340 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
+    class RecycableArray {
+        #length = 0;
+        #array = new Array();
+        get length() {
+            return this.#length;
+        }
+        reset() {
+            this.#length = 0;
+        }
+        recycle() {
+            this.reset();
+        }
+        push(_entry) {
+            this.#array[this.#length] = _entry;
+            this.#length++;
+            return this.#length;
+        }
+        pop() {
+            if (this.#length == 0)
+                return undefined;
+            this.#length--;
+            return this.#array[this.#length];
+        }
+        *[Symbol.iterator]() {
+            for (let i = 0; i < this.#length; i++)
+                yield this.#array[i];
+        }
+        sort(_compareFn) {
+            if (this.#length < 2)
+                return;
+            this.sortRange(_compareFn, 0, this.#length - 1);
+        }
+        sortRange(_compareFn, _left, _right) {
+            let i = _left;
+            let j = _right;
+            const pivot = this.#array[(_left + _right) >> 1];
+            while (i <= j) {
+                while (_compareFn(this.#array[i], pivot) < 0)
+                    i++;
+                while (_compareFn(this.#array[j], pivot) > 0)
+                    j--;
+                if (i <= j) {
+                    if (i != j) {
+                        const temp = this.#array[i];
+                        this.#array[i] = this.#array[j];
+                        this.#array[j] = temp;
+                    }
+                    i++;
+                    j--;
+                }
+            }
+            if (_left < j)
+                this.sortRange(_compareFn, _left, j);
+            if (i < _right)
+                this.sortRange(_compareFn, i, _right);
+        }
+    }
+    FudgeCore.RecycableArray = RecycableArray;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    class Recycler {
+        static { this.depot = {}; }
+        static get(_t) {
+            let instances = Recycler.depot[_t.name];
+            if (instances?.length > 0) {
+                let instance = instances.pop();
+                instance.recycle?.();
+                return instance;
+            }
+            else
+                return new _t();
+        }
+        static reuse(_t) {
+            return Recycler.depot[_t.name]?.pop() ?? new _t();
+        }
+        static store(_instance) {
+            (Recycler.depot[_instance.constructor.name] ??= new FudgeCore.RecycableArray()).push(_instance);
+        }
+        static dump(_t) {
+            Recycler.depot[_t.name] = new FudgeCore.RecycableArray();
+        }
+        static dumpAll() {
+            Recycler.depot = {};
+        }
+    }
+    FudgeCore.Recycler = Recycler;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    function isCloneable(_object) {
+        return (_object && typeof _object == "object" && "clone" in _object);
+    }
+    FudgeCore.isCloneable = isCloneable;
+    function clone(_value) {
+        if (typeof _value != "object" || _value == null)
+            return _value;
+        if (isCloneable(_value))
+            return _value.clone;
+        let out;
+        if (Array.isArray(_value)) {
+            out = new Array(_value.length);
+            for (const i of _value.keys())
+                out[i] = clone(_value[i]);
+        }
+        if (_value instanceof Set) {
+            out = new Set();
+            for (const value of _value.values())
+                out.add(clone(value));
+        }
+        if (_value instanceof Map) {
+            out = new Map();
+            for (const key of _value.keys())
+                out.set(clone(key), clone(_value.get(key)));
+        }
+        return out;
+    }
+    FudgeCore.clone = clone;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    let ClassRegistry;
+    (function (ClassRegistry) {
+        const subclasses = new WeakMap();
+        function registerSubclass(_class) {
+            const superclass = Object.getPrototypeOf(_class);
+            if (typeof superclass !== "function")
+                return;
+            let registered = subclasses.get(superclass);
+            if (!registered) {
+                subclasses.set(superclass, registered = []);
+                registerSubclass(superclass);
+            }
+            if (!registered.includes(_class))
+                registered.push(_class);
+        }
+        ClassRegistry.registerSubclass = registerSubclass;
+        const emptySubclasses = Object.freeze([]);
+        function getSubclasses(_class) {
+            return (subclasses.get(_class) ?? emptySubclasses);
+        }
+        ClassRegistry.getSubclasses = getSubclasses;
+        function filterSubclasses(_class, _predicate, _out = []) {
+            if (_predicate(_class))
+                _out.push(_class);
+            for (const subclass of getSubclasses(_class))
+                filterSubclasses(subclass, _predicate, _out);
+            return _out;
+        }
+        ClassRegistry.filterSubclasses = filterSubclasses;
+        function someSubclass(_class, _predicate) {
+            for (const subclass of getSubclasses(_class))
+                if (_predicate(subclass) || someSubclass(subclass, _predicate))
+                    return true;
+            return false;
+        }
+        ClassRegistry.someSubclass = someSubclass;
+    })(ClassRegistry = FudgeCore.ClassRegistry || (FudgeCore.ClassRegistry = {}));
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    Symbol.metadata ??= Symbol("Symbol.metadata");
+    let Metadata;
+    (function (Metadata) {
+        const emptyMetadata = Object.freeze({});
+        function getMetadata(_from) {
+            return _from[Symbol.metadata] ?? _from.constructor?.[Symbol.metadata] ?? emptyMetadata;
+        }
+        Metadata.getMetadata = getMetadata;
+        const ownMetadataRegistry = new WeakMap();
+        function getOwnMetadata(_target) {
+            const ownMetadata = getOwnProperty(_target, Symbol.metadata) ?? getOwnProperty(_target.constructor, Symbol.metadata);
+            const ownMetadataProxy = ensureOwnMetadata(ownMetadata);
+            return ownMetadataProxy;
+        }
+        Metadata.getOwnMetadata = getOwnMetadata;
+        function ensureOwnMetadata(_metadata) {
+            if (!_metadata)
+                return undefined;
+            let metadata = ownMetadataRegistry.get(_metadata);
+            if (!metadata)
+                ownMetadataRegistry.set(_metadata, metadata = new Proxy(_metadata, ownMetadataProxyHandler));
+            return metadata;
+        }
+        Metadata.ensureOwnMetadata = ensureOwnMetadata;
+        const ownMetadataProxyHandler = {
+            has(_target, _property) {
+                return Object.hasOwn(_target, _property);
+            },
+            get(_target, _property) {
+                return getOwnProperty(_target, _property);
+            }
+        };
+        let defaultValueConstructors;
+        function getPropertyDescriptor(_object, _key) {
+            return getPropertyDescriptors(_object)?.[_key];
+        }
+        Metadata.getPropertyDescriptor = getPropertyDescriptor;
+        function getPropertyDescriptors(_from) {
+            return getMetadata(_from).propertyDescriptors;
+        }
+        Metadata.getPropertyDescriptors = getPropertyDescriptors;
+        function defineMetadata(_target) {
+            if (getOwnMetadata(_target))
+                throw new Error(`Metadata already defined on object ${_target}`);
+            if (typeof _target === "object" && _target != null)
+                _target = _target.constructor;
+            const superMetadata = _target[Symbol.metadata] ?? null;
+            const metadata = Object.create(superMetadata);
+            Object.defineProperty(_target, Symbol.metadata, { value: metadata, configurable: true });
+        }
+        Metadata.defineMetadata = defineMetadata;
+        function isCreatable(_target) {
+            return getOwnMetadata(_target)?.creatable ?? false;
+        }
+        Metadata.isCreatable = isCreatable;
+        function isSelectable(_target) {
+            return getOwnMetadata(_target)?.selectable ?? false;
+        }
+        Metadata.isSelectable = isSelectable;
+        function updatePropertyDefaultValues() {
+            if (!defaultValueConstructors)
+                return;
+            for (const constructor of defaultValueConstructors)
+                capturePropertyDefaultValues(constructor);
+            defaultValueConstructors.clear();
+        }
+        Metadata.updatePropertyDefaultValues = updatePropertyDefaultValues;
+        function registerPropertyDefaultValueCapture(_value) {
+            defaultValueConstructors ??= new Set();
+            defaultValueConstructors.add(_value);
+        }
+        Metadata.registerPropertyDefaultValueCapture = registerPropertyDefaultValueCapture;
+        function capturePropertyDefaultValues(_constructor, _createDefaultInstance) {
+            if (!getOwnMetadata(_constructor))
+                defineMetadata(_constructor);
+            let instance;
+            if (_createDefaultInstance)
+                instance = _createDefaultInstance();
+            else if (_constructor.createDefaultInstance)
+                instance = _constructor.createDefaultInstance();
+            else
+                instance = new _constructor();
+            const metadata = getMetadata(_constructor);
+            const descriptors = ensurePropertyDescriptors(metadata);
+            for (const key of metadata.mutableKeys) {
+                const descriptor = ensurePropertyDescriptor(descriptors, key);
+                descriptor.defaultValue = FudgeCore.clone(instance[key]);
+            }
+        }
+        Metadata.capturePropertyDefaultValues = capturePropertyDefaultValues;
+        function ensurePropertyDescriptors(_metadata) {
+            let descriptors = getOwnProperty(_metadata, "propertyDescriptors");
+            if (!descriptors)
+                _metadata.propertyDescriptors = descriptors = Object.create(_metadata.propertyDescriptors ?? null);
+            return descriptors;
+        }
+        Metadata.ensurePropertyDescriptors = ensurePropertyDescriptors;
+        function ensurePropertyDescriptor(_descriptors, _key) {
+            let descriptor = getOwnProperty(_descriptors, _key);
+            if (!descriptor)
+                _descriptors[_key] = descriptor = Object.create(_descriptors[_key] ?? null);
+            return descriptor;
+        }
+        Metadata.ensurePropertyDescriptor = ensurePropertyDescriptor;
+        function createPropertyDescriptor(_typePrimary, _typeSecondary, _function) {
+            const descriptor = Object.create(null);
+            descriptor.type = _typePrimary;
+            switch (_typePrimary) {
+                case Boolean:
+                case Number:
+                case String:
+                case Object:
+                    descriptor.kind = "primitive";
+                    descriptor.serializationStrategy = "primitive";
+                    break;
+                case FudgeCore.Node:
+                    descriptor.serializationStrategy = "node";
+                    break;
+                case Array:
+                    descriptor.serializationStrategy = "array";
+                case Set:
+                case Map:
+                    descriptor.kind = "collection";
+                    break;
+                default:
+                    if (_function && !_typeSecondary) {
+                        descriptor.kind = "function";
+                        descriptor.serializationStrategy = "function";
+                    }
+                    else if (typeof _typePrimary == "object") {
+                        descriptor.kind = "enum";
+                        descriptor.serializationStrategy = "primitive";
+                    }
+                    else {
+                        descriptor.kind = "object";
+                        if (FudgeCore.isSerializableResource(_typePrimary.prototype))
+                            descriptor.serializationStrategy = "resource";
+                        else if (FudgeCore.isSerializable(_typePrimary.prototype))
+                            descriptor.serializationStrategy = "serializable";
+                    }
+                    break;
+            }
+            if (_typeSecondary)
+                descriptor.valueDescriptor = createPropertyDescriptor(_typeSecondary, undefined, _function);
+            return descriptor;
+        }
+        Metadata.createPropertyDescriptor = createPropertyDescriptor;
+    })(Metadata = FudgeCore.Metadata || (FudgeCore.Metadata = {}));
+    function getOwnProperty(_object, _ownKey) {
+        if (Object.hasOwn(_object, _ownKey))
+            return _object[_ownKey];
+        return undefined;
+    }
+    FudgeCore.getOwnProperty = getOwnProperty;
+    function getPropertyDescriptors(_target) {
+        return _target.getPropertyDescriptors?.() ?? Metadata.getPropertyDescriptors(_target);
+    }
+    FudgeCore.getPropertyDescriptors = getPropertyDescriptors;
+    function getPropertyDescriptor(_target, _key) {
+        return _target.getPropertyDescriptor?.(_key) ?? Metadata.getPropertyDescriptor(_target, _key);
+    }
+    FudgeCore.getPropertyDescriptor = getPropertyDescriptor;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
     function isSerializable(_object) {
-        return (_object && Reflect.has(_object, "serialize") && Reflect.has(_object, "deserialize"));
+        return (_object != null && typeof _object === "object" && typeof _object.serialize == "function" && typeof _object.deserialize == "function");
     }
     FudgeCore.isSerializable = isSerializable;
+    function getSerializableKeys(_target) {
+        return _target.getSerializableKeys?.() ?? FudgeCore.Metadata.getMetadata(_target)?.serializableKeys;
+    }
+    FudgeCore.getSerializableKeys = getSerializableKeys;
     class Serializer {
         static { this.namespaces = { "ƒ": FudgeCore }; }
         static registerNamespace(_namespace) {
@@ -339,11 +686,11 @@ var FudgeCore;
             return name;
         }
         static serialize(_object) {
-            const path = this.getFunctionPath(_object);
+            const path = this.serializeFunction(_object.constructor);
             return { [path]: _object.serialize() };
         }
         static serializeFlat(_object) {
-            return { "@type": this.getFunctionPath(_object), ..._object.serialize() };
+            return { "@type": this.serializeFunction(_object.constructor), ..._object.serialize() };
         }
         static deserialize(_serialization, _onConstruct) {
             let reconstruct;
@@ -376,88 +723,8 @@ var FudgeCore;
                 throw new Error(message);
             }
         }
-        static serializeArray(_serializables, _type) {
-            const serializations = new Array(_serializables.length);
-            for (let i = 0; i < _serializables.length; i++) {
-                const value = _serializables[i];
-                if (!value)
-                    continue;
-                if (value.constructor == _type)
-                    serializations[i] = value.serialize();
-                else
-                    serializations[i] = Serializer.serializeFlat(value);
-            }
-            return serializations;
-        }
-        static async deserializeArray(_serializations, _type) {
-            if (!Array.isArray(_serializations))
-                return this.deserializeArrayLegacy(_serializations);
-            const serializables = new Array(_serializations.length);
-            for (let i = 0; i < _serializations.length; i++) {
-                const value = _serializations[i];
-                if (!value)
-                    continue;
-                let serializable;
-                if (typeof value == "object" && "@type" in value) {
-                    serializable = Serializer.deserializeFlat(value);
-                }
-                else {
-                    if (!_type)
-                        throw new Error(`${Serializer.deserializeArray.name}: missing "_type" argument. Serialization at index "${i}" contains no "@type" information`);
-                    serializable = new _type();
-                    serializable = serializable.deserialize(value);
-                }
-                serializables[i] = serializable;
-            }
-            return Promise.all(serializables);
-        }
-        static async deserializeArrayLegacy(_serialization) {
-            let serializables = [];
-            let construct;
-            let serializations = [];
-            try {
-                for (let path in _serialization) {
-                    construct = Serializer.getFunction(path);
-                    serializations = _serialization[path];
-                    break;
-                }
-            }
-            catch (_error) {
-                throw new Error("Deserialization failed: " + _error);
-            }
-            for (let serialization of serializations) {
-                let serializable = new construct();
-                await serializable.deserialize(serialization);
-                serializables.push(serializable);
-            }
-            return serializables;
-        }
-        static serializeResources(_resources) {
-            const serializations = new Array(_resources.length);
-            for (let i = 0; i < _resources.length; i++)
-                serializations[i] = _resources[i]?.idResource;
-            return serializations;
-        }
-        static async deserializeResources(_resourceIds) {
-            const resources = new Array(_resourceIds.length);
-            for (let i = 0; i < _resourceIds.length; i++)
-                resources[i] = FudgeCore.Project.resources[_resourceIds[i]] ?? await FudgeCore.Project.getResource(_resourceIds[i]);
-            return resources;
-        }
-        static serializeFunctions(_functions) {
-            const paths = new Array(_functions.length);
-            for (let i = 0; i < _functions.length; i++)
-                paths[i] = Serializer.getFunctionPath(_functions[i]);
-            return paths;
-        }
-        static deserializeFunctions(_paths) {
-            const constructors = new Array(_paths.length);
-            for (let i = 0; i < _paths.length; i++)
-                constructors[i] = Serializer.getFunction(_paths[i]);
-            return constructors;
-        }
         static prettify(_json) {
-            const compactTypes = [Serializer.getFunctionPath(FudgeCore.Vector2), Serializer.getFunctionPath(FudgeCore.Vector3)];
+            const compactTypes = [Serializer.serializeFunction(FudgeCore.Vector2), Serializer.serializeFunction(FudgeCore.Vector3)];
             for (const type of compactTypes) {
                 const pattern = new RegExp(`{[^{}]*"@type"\\s*:\\s*"${type}"[^{}]*}`, "g");
                 _json = _json.replace(pattern, (_m) => _m.replace(/\s+/g, ' '));
@@ -474,28 +741,26 @@ var FudgeCore;
             return JSON.parse(_json);
         }
         static reconstruct(_path) {
-            let constructor = Serializer.getFunction(_path);
+            let constructor = Serializer.deserializeFunction(_path);
             let reconstruction = new constructor();
             return reconstruction;
         }
-        static getFunction(_path) {
+        static serializeFunction(_to) {
+            const functionName = _to.name;
+            const namespaces = Serializer.namespaces;
+            for (let namespaceName in namespaces) {
+                let found = namespaces[namespaceName][functionName];
+                if (found && _to == found)
+                    return namespaceName + "." + functionName;
+            }
+            throw new Error(`Namespace of serializable object of type ${_to.name} not found. Maybe the namespace hasn't been registered or the class not exported?`);
+        }
+        static deserializeFunction(_path) {
             const typeName = _path.substring(_path.lastIndexOf(".") + 1);
             const namespace = Serializer.getNamespace(_path);
             if (!namespace)
                 throw new Error(`Constructor of serializable object of type ${_path} not found. Maybe the namespace hasn't been registered?`);
             return namespace[typeName];
-        }
-        static getFunctionPath(_to) {
-            if (!((typeof _to == "function")))
-                _to = _to.constructor;
-            const typeName = _to.name;
-            const namespaces = Serializer.namespaces;
-            for (let namespaceName in namespaces) {
-                let found = namespaces[namespaceName][typeName];
-                if (found && _to == found)
-                    return namespaceName + "." + typeName;
-            }
-            throw new Error(`Namespace of serializable object of type ${_to.name} not found. Maybe the namespace hasn't been registered or the class not exported?`);
         }
         static getNamespace(_path) {
             let namespaceName = _path.substr(0, _path.lastIndexOf("."));
@@ -552,6 +817,289 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
+    const emptyKeys = Object.freeze([]);
+    class Mutable extends FudgeCore.EventTargetUnified {
+        static getValue(_root, _path) {
+            let object = _root;
+            for (let i = 0; i < _path.length; i++)
+                object = Reflect.get(object, _path[i]);
+            return object;
+        }
+        static setValue(_root, _path, _value) {
+            let object = _root;
+            for (let i = 0; i < _path.length - 1; i++)
+                object = object[_path[i]];
+            object[_path[_path.length - 1]] = _value;
+        }
+        static getMutator(_object) {
+            if (_object instanceof Mutable)
+                return _object.getMutator();
+            else
+                return Mutable.getMutatorBase(_object);
+        }
+        static mutate(_object, _mutator) {
+            if (_object instanceof Mutable)
+                return _object.mutate(_mutator);
+            else
+                return Mutable.mutateBase(_object, _mutator);
+        }
+        static getMutatorBase(_mutable, _mutator = {}) {
+            for (const key of Mutable.getMutableKeys(_mutable)) {
+                if (!Reflect.has(_mutable, key))
+                    continue;
+                const value = _mutable[key];
+                if (value instanceof Mutable)
+                    _mutator[key] = value.getMutator(_mutator[key]);
+                else if (Array.isArray(value))
+                    _mutator[key] = Mutable.getMutatorBase(value);
+                else
+                    _mutator[key] = value;
+            }
+            return _mutator;
+        }
+        static async mutateBase(_mutable, _mutator) {
+            for (const key of Mutable.getMutableKeys(_mutable)) {
+                if (!Reflect.has(_mutable, key) || !Reflect.has(_mutator, key))
+                    continue;
+                const mutant = Reflect.get(_mutable, key);
+                const value = _mutator[key];
+                if (value != null && mutant instanceof Mutable)
+                    await mutant.mutate(value);
+                else if (Array.isArray(mutant))
+                    await Mutable.mutateBase(mutant, value);
+                else
+                    Reflect.set(_mutable, key, value);
+            }
+            return _mutable;
+        }
+        static getMutatorOfArbitrary(_object) {
+            let mutator = {};
+            let attributes = Reflect.ownKeys(Reflect.getPrototypeOf(_object));
+            for (let attribute of attributes) {
+                let value = Reflect.get(_object, attribute);
+                if (value instanceof Function)
+                    continue;
+                mutator[attribute.toString()] = value;
+            }
+            return mutator;
+        }
+        static updateMutator(_mutable, _mutator) {
+            for (const key in _mutator) {
+                const value = Reflect.get(_mutable, key);
+                if (value instanceof Mutable || Array.isArray(value))
+                    Mutable.updateMutator(value, _mutator[key]);
+                else
+                    _mutator[key] = value;
+            }
+            return _mutator;
+        }
+        static getMutatorTypes(_object, _mutator) {
+            const out = {};
+            for (const key in _mutator) {
+                let type;
+                let value = _mutator[key];
+                if (value != undefined)
+                    if (typeof value == "object")
+                        type = Reflect.get(_object, key).constructor;
+                    else if (typeof value == "function")
+                        type = value;
+                    else
+                        type = value.constructor;
+                out[key] = type;
+            }
+            return out;
+        }
+        static getMutableKeys(_from) {
+            const mutatorKeys = _from?.getMutableKeys?.();
+            if (mutatorKeys)
+                return mutatorKeys;
+            if (Array.isArray(_from))
+                return _from.keys();
+            if (_from != null && Object.getPrototypeOf(_from) === Object.prototype)
+                return Object.getOwnPropertyNames(_from);
+            return emptyKeys;
+        }
+        static cloneMutatorFromPath(_mutator, _path, _index = 0) {
+            const key = _path[_index];
+            if (!(key in _mutator))
+                return _mutator;
+            const clone = Mutable.createMutator(_mutator);
+            if (!clone)
+                return _mutator;
+            if (_index < _path.length - 1)
+                clone[key] = Mutable.cloneMutatorFromPath(_mutator[key], _path, _index + 1);
+            else
+                clone[key] = _mutator[key];
+            return clone;
+        }
+        static cloneMutator(_mutator) {
+            const out = Mutable.createMutator(_mutator);
+            if (out)
+                for (const key in _mutator)
+                    out[key] = Mutable.cloneMutator(_mutator[key]) ?? _mutator[key];
+            return out;
+        }
+        ;
+        static getAssignOptions(_target, _key) {
+            return _target.getAssignOptions?.(_key);
+        }
+        static getCreateOptions(_target, _key) {
+            return _target.getCreateOptions?.(_key);
+        }
+        static createDefaultInstance() {
+            const instance = new this();
+            if (FudgeCore.isSerializableResource(instance)) {
+                FudgeCore.Project.deregister(instance);
+                instance.idResource = null;
+            }
+            return instance;
+        }
+        static createMutator(_mutator) {
+            const prototype = _mutator != null ? Object.getPrototypeOf(_mutator) : null;
+            if (prototype === Object.prototype)
+                return {};
+            if (prototype === Array.prototype)
+                return [];
+            return null;
+        }
+        get type() {
+            return this.constructor.name;
+        }
+        getMutator(_extendable = false) {
+            const mutator = Mutable.getMutatorBase(this);
+            if (!_extendable)
+                Object.preventExtensions(mutator);
+            return mutator;
+        }
+        async mutate(_mutator, _dispatchMutate = true) {
+            await Mutable.mutateBase(this, _mutator);
+            if (_dispatchMutate)
+                this.dispatchEvent(new CustomEvent("mutate", { bubbles: true, detail: { mutator: _mutator } }));
+        }
+        animate(_mutator) {
+            for (let key in _mutator) {
+                const valueArray = _mutator[key];
+                if (valueArray.length == 1)
+                    this[key] = valueArray[0];
+                else
+                    this[key].setArray(valueArray);
+            }
+        }
+        getMutableKeys() {
+            const keys = FudgeCore.Metadata.getMetadata(this).mutableKeys;
+            if (keys)
+                return keys;
+            return emptyKeys;
+        }
+        getPropertyDescriptor(_key) {
+            return this.getPropertyDescriptors()?.[_key];
+        }
+        getPropertyDescriptors() {
+            return FudgeCore.Metadata.getPropertyDescriptors(this);
+        }
+        getAssignOptions(_key) {
+            let descriptor = this.getPropertyDescriptor(_key);
+            if (descriptor?.getAssignOptions)
+                return descriptor.getAssignOptions.call(this, _key);
+            descriptor = descriptor.kind == "collection" ? descriptor.valueDescriptor : descriptor;
+            const options = {};
+            switch (descriptor.kind) {
+                case "object":
+                    if (!FudgeCore.isSerializableResource(descriptor.type.prototype))
+                        break;
+                    const resources = FudgeCore.Project.getResourcesByType((descriptor.type));
+                    for (const resource of resources)
+                        options[resource.name] = resource;
+                    return options;
+                case "function":
+                    const subclasses = FudgeCore.ClassRegistry.filterSubclasses(descriptor.type, FudgeCore.Metadata.isSelectable);
+                    for (const subclass of subclasses)
+                        options[subclass.name] = subclass;
+                    return options;
+            }
+            return null;
+        }
+        getCreateOptions(_key) {
+            const descriptor = this.getPropertyDescriptor(_key);
+            if (descriptor?.getCreateOptions)
+                return descriptor.getCreateOptions.call(this, _key);
+            const type = descriptor.valueDescriptor?.type ?? descriptor.type;
+            if (type instanceof Function && FudgeCore.ClassRegistry.someSubclass(type, FudgeCore.Metadata.isCreatable)) {
+                const options = {};
+                const subclasses = FudgeCore.ClassRegistry.filterSubclasses(type, FudgeCore.Metadata.isCreatable);
+                for (const subclass of subclasses)
+                    options[subclass.name] = subclass;
+                return options;
+            }
+            return null;
+        }
+    }
+    FudgeCore.Mutable = Mutable;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    class Settings extends FudgeCore.Mutable {
+        #settings = {};
+        #descriptors = {};
+        define(_key, _defaultValue, _type, _options) {
+            if (_key in this.#settings)
+                throw new Error(`The project setting "${_key}" is already defined.`);
+            const descriptor = this.#descriptors[_key] = FudgeCore.Metadata.createPropertyDescriptor(_type, _options?.valueType);
+            descriptor.defaultValue = FudgeCore.clone(_defaultValue);
+            descriptor.clearable = !!_options?.clearable;
+            this.#settings[_key] = _defaultValue;
+            Object.defineProperty(this, _key, {
+                enumerable: true,
+                configurable: false,
+                get: () => this.get(_key),
+                set: (_value) => this.set(_key, _value)
+            });
+        }
+        set(_key, _value) {
+            if (!this.has(_key))
+                throw new Error(`The project setting "${_key}" does not exist.`);
+            const value = this.#settings[_key];
+            this.#settings[_key] = _value;
+            if (value !== _value)
+                FudgeCore.RecyclableEvent.dispatchTo(this, "settingsChanged");
+        }
+        get(_key) {
+            return this.#settings[_key];
+        }
+        has(_key) {
+            return _key in this.#settings;
+        }
+        reset() {
+            const descriptors = FudgeCore.getPropertyDescriptors(this);
+            for (const key in descriptors)
+                this.#settings[key] = FudgeCore.clone(descriptors[key].defaultValue);
+        }
+        async load(_url) {
+            const response = await fetch(_url);
+            const content = await response.text();
+            const serialization = FudgeCore.Serializer.parse(content);
+            return this.deserialize(serialization);
+        }
+        getPropertyDescriptors() {
+            return this.#descriptors;
+        }
+        getMutableKeys() {
+            return Object.keys(this.#settings);
+        }
+        getSerializableKeys() {
+            return this.getMutableKeys();
+        }
+        serialize() {
+            return FudgeCore.serializeDecorations(this);
+        }
+        async deserialize(_serialization) {
+            return FudgeCore.deserializeDecorations(this, _serialization);
+        }
+    }
+    FudgeCore.Settings = Settings;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
     let MODE;
     (function (MODE) {
         MODE[MODE["EDITOR"] = 0] = "EDITOR";
@@ -567,13 +1115,20 @@ var FudgeCore;
         return FudgeCore.isSerializable(_object) && _object.isResource;
     }
     FudgeCore.isSerializableResource = isSerializableResource;
+    FudgeCore.ProjectSettings = new FudgeCore.Settings();
     class Project extends FudgeCore.EventTargetStatic {
         static { this.resources = {}; }
         static { this.serialization = {}; }
         static { this.scriptNamespaces = {}; }
         static { this.baseURL = new URL(location.toString()); }
-        static { this.mode = MODE.RUNTIME; }
+        static { this.mode = Reflect.get(globalThis, "@isFudge") ? MODE.EDITOR : MODE.RUNTIME; }
         static { this.graphInstancesToResync = {}; }
+        static get mainGraph() {
+            return FudgeCore.ProjectSettings.get("application/mainGraph");
+        }
+        static set mainGraph(_value) {
+            FudgeCore.ProjectSettings.set("application/mainGraph", _value);
+        }
         static register(_resource, _idResource) {
             if (_resource.idResource && _resource.idResource == _idResource)
                 return;
@@ -732,13 +1287,29 @@ var FudgeCore;
             Project.dispatchEvent(new CustomEvent("resourcesLoaded", { detail: { url: _url, resources: reconstruction } }));
             return reconstruction;
         }
-        static async loadResourcesFromHTML() {
-            const head = document.head;
-            let links = head.querySelectorAll("link[type=resources]");
+        static async loadResourcesFromHTML(_document = document, _baseURL = Project.baseURL) {
+            const head = _document.head;
+            const links = head.querySelectorAll("link[type=resources]");
             for (let link of links) {
-                let url = link.getAttribute("src");
+                const url = new URL(link.getAttribute("src"), _baseURL).toString();
                 await Project.loadResources(url);
             }
+        }
+        static async loadSettingsFromHTML(_document = document, _baseURL = Project.baseURL) {
+            const head = _document.head;
+            const link = head.querySelector("link[type=projectsettings]");
+            if (link instanceof HTMLLinkElement) {
+                const url = new URL(link.getAttribute("src"), _baseURL).toString();
+                await FudgeCore.ProjectSettings.load(url);
+            }
+            else {
+                throw new Error(`No project settings found in document head.`);
+            }
+        }
+        static async loadFromHTML(_document = document, _baseURL = Project.baseURL) {
+            await Project.loadResourcesFromHTML(_document, _baseURL);
+            await Project.loadSettingsFromHTML(_document, _baseURL);
+            return this.mainGraph;
         }
         static serialize() {
             let serialization = {};
@@ -773,41 +1344,6 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    Symbol.metadata ??= Symbol("Symbol.metadata");
-    let Metadata;
-    (function (Metadata) {
-        const emptyKeys = Object.freeze([]);
-        function mutatorKeys(_from) {
-            return (getMetadata(_from).mutatorKeys ?? emptyKeys);
-        }
-        Metadata.mutatorKeys = mutatorKeys;
-        function getPropertyDescriptor(_object, _key) {
-            return getPropertyDescriptors(_object)?.[_key];
-        }
-        Metadata.getPropertyDescriptor = getPropertyDescriptor;
-        function getPropertyDescriptors(_from) {
-            return getMetadata(_from).propertyDescriptors;
-        }
-        Metadata.getPropertyDescriptors = getPropertyDescriptors;
-    })(Metadata = FudgeCore.Metadata || (FudgeCore.Metadata = {}));
-    const emptyMetadata = Object.freeze({});
-    function getMetadata(_from) {
-        if (_from == null)
-            return emptyMetadata;
-        if (typeof _from != "function")
-            _from = _from.constructor;
-        return _from[Symbol.metadata] ?? emptyMetadata;
-    }
-    FudgeCore.getMetadata = getMetadata;
-    function getOwnProperty(_object, _ownKey) {
-        if (Object.hasOwn(_object, _ownKey))
-            return _object[_ownKey];
-        return undefined;
-    }
-    FudgeCore.getOwnProperty = getOwnProperty;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
     function mutate(_typePrimary, _typeSecondary) {
         return mutateFactory(_typePrimary, _typeSecondary, false);
     }
@@ -822,58 +1358,13 @@ var FudgeCore;
             if (typeof key === "symbol")
                 return;
             const metadata = _context.metadata;
-            let descriptors = FudgeCore.getOwnProperty(metadata, "propertyDescriptors");
-            if (!descriptors)
-                metadata.propertyDescriptors = descriptors = Object.create(metadata.propertyDescriptors ?? null);
-            descriptors[key] = createDescriptor(_typePrimary, _typeSecondary, _function);
-            const keys = FudgeCore.getOwnProperty(metadata, "mutatorKeys") ?? (metadata.mutatorKeys = metadata.mutatorKeys ? [...metadata.mutatorKeys] : []);
+            const descriptors = FudgeCore.Metadata.ensurePropertyDescriptors(metadata);
+            descriptors[key] ??= FudgeCore.Metadata.createPropertyDescriptor(_typePrimary, _typeSecondary, _function);
+            const keys = FudgeCore.getOwnProperty(metadata, "mutableKeys") ?? (metadata.mutableKeys = metadata.mutableKeys ? [...metadata.mutableKeys] : []);
             keys.push(key);
         };
     }
     FudgeCore.mutateFactory = mutateFactory;
-    function createDescriptor(_typePrimary, _typeSecondary, _function) {
-        const descriptor = Object.create(null);
-        descriptor.type = _typePrimary;
-        switch (_typePrimary) {
-            case Boolean:
-            case Number:
-            case String:
-                descriptor.kind = "primitive";
-                break;
-            case Array:
-            case Set:
-            case Map:
-                descriptor.kind = "collection";
-                break;
-            default:
-                if (_function && !_typeSecondary)
-                    descriptor.kind = "function";
-                else if (typeof _typePrimary == "object")
-                    descriptor.kind = "enum";
-                else
-                    descriptor.kind = "object";
-                break;
-        }
-        if (!_function) {
-            let getCreateOptions;
-            if (_typePrimary.subclasses)
-                getCreateOptions = getSubclassOptions;
-            if (getCreateOptions)
-                descriptor.getCreateOptions = getCreateOptions;
-        }
-        let getAssignOptions;
-        if (_function && _typePrimary.subclasses)
-            getAssignOptions = getSubclassOptions;
-        else if (_typePrimary === FudgeCore.Node)
-            getAssignOptions = getNodeOptions;
-        else if (FudgeCore.isSerializableResource(_typePrimary.prototype))
-            getAssignOptions = getResourceOptions;
-        if (getAssignOptions)
-            descriptor.getAssignOptions = getAssignOptions;
-        if (_typeSecondary)
-            descriptor.valueDescriptor = createDescriptor(_typeSecondary, undefined, _function);
-        return descriptor;
-    }
     function order(_order) {
         return (_value, _context) => {
             if (_context.static || _context.private)
@@ -882,49 +1373,24 @@ var FudgeCore;
             if (typeof key === "symbol")
                 throw new Error("@order decorator can't order symbol-named properties");
             const metadata = _context.metadata;
-            const order = FudgeCore.getOwnProperty(metadata, "mutatorOrder") ?? (metadata.mutatorOrder = { ...metadata.mutatorOrder });
-            order[key] = _order;
+            const descriptors = FudgeCore.Metadata.ensurePropertyDescriptors(metadata);
+            const descriptor = descriptors[key];
+            if (!descriptor)
+                throw new Error(`@order requires an existing meta property descriptor for property '${key}'. Add @mutate/@edit before @order.`);
+            descriptor.order = _order;
         };
     }
     FudgeCore.order = order;
-    function orderFlat(_class, _context) {
-        const metadata = _context.metadata;
-        const order = FudgeCore.getOwnProperty(metadata, "mutatorOrder");
-        if (!order)
-            throw new Error("No mutator order specified. Use the @order decorator to specify an order for mutator keys.");
-        const keys = FudgeCore.getOwnProperty(metadata, "mutatorKeys");
-        if (!keys)
-            throw new Error("No mutator keys specified. Use the @mutate decorator to specify mutator keys.");
-        keys.sort((_a, _b) => {
-            const orderA = order[_a] ?? Number.POSITIVE_INFINITY;
-            const orderB = order[_b] ?? Number.POSITIVE_INFINITY;
-            return orderA - orderB;
-        });
-    }
-    FudgeCore.orderFlat = orderFlat;
-    function create(_getOptions) {
-        return function (_value, _context) {
-            const key = _context.name;
-            if (typeof key === "symbol")
-                return;
-            const metadata = _context.metadata;
-            const descriptors = FudgeCore.getOwnProperty(metadata, "propertyDescriptors") ?? (metadata.propertyDescriptors = { ...metadata.propertyDescriptors });
-            const descriptor = descriptors[key];
-            if (descriptor.type == Array)
-                descriptor.valueDescriptor.getCreateOptions = _getOptions;
-            else
-                descriptor.getCreateOptions = _getOptions;
-        };
-    }
-    FudgeCore.create = create;
     function assign(_getOptions) {
         return function (_value, _context) {
             const key = _context.name;
             if (typeof key === "symbol")
                 return;
             const metadata = _context.metadata;
-            const descriptors = FudgeCore.getOwnProperty(metadata, "propertyDescriptors") ?? (metadata.propertyDescriptors = { ...metadata.propertyDescriptors });
+            const descriptors = FudgeCore.Metadata.ensurePropertyDescriptors(metadata);
             const descriptor = descriptors[key];
+            if (!descriptor)
+                throw new Error(`@assign requires an existing meta property descriptor for property '${key}'. Add @mutate/@edit before @assign.`);
             if (descriptor.type == Array)
                 descriptor.valueDescriptor.getAssignOptions = _getOptions;
             else
@@ -932,31 +1398,70 @@ var FudgeCore;
         };
     }
     FudgeCore.assign = assign;
-    function getSubclassOptions(_key) {
-        const descriptor = FudgeCore.Metadata.getPropertyDescriptor(this, _key);
-        const subclasses = (descriptor.valueDescriptor?.type ?? descriptor.type).subclasses;
-        const options = {};
-        for (const subclass of subclasses)
-            options[subclass.name] = subclass;
-        return options;
+    function create(_getOptions) {
+        return function (_value, _context) {
+            const key = _context.name;
+            if (typeof key === "symbol")
+                return;
+            const metadata = _context.metadata;
+            const descriptors = FudgeCore.Metadata.ensurePropertyDescriptors(metadata);
+            const descriptor = descriptors[key];
+            if (!descriptor)
+                throw new Error(`@create requires an existing meta property descriptor for property '${key}'. Add @mutate/@edit before @create.`);
+            if (descriptor.type == Array)
+                descriptor.valueDescriptor.getCreateOptions = _getOptions;
+            else
+                descriptor.getCreateOptions = _getOptions;
+        };
     }
-    function getResourceOptions(_key) {
-        let descriptor = FudgeCore.Metadata.getPropertyDescriptor(this, _key);
-        if (descriptor.valueDescriptor)
-            descriptor = descriptor.valueDescriptor;
-        const resources = FudgeCore.Project.getResourcesByType((descriptor.type));
-        const options = {};
-        for (const resource of resources)
-            options[resource.name] = resource;
-        return options;
+    FudgeCore.create = create;
+    function clearable(_value, _context) {
+        const key = _context.name;
+        if (typeof key === "symbol")
+            return;
+        const metadata = _context.metadata;
+        const descriptors = FudgeCore.Metadata.ensurePropertyDescriptors(metadata);
+        const descriptor = descriptors[key];
+        if (!descriptor)
+            throw new Error(`@clearable requires an existing meta property descriptor for property '${key}'. Add @mutate/@edit before @clearable.`);
+        descriptor.clearable = true;
     }
-    function getNodeOptions() {
-        const root = this.node.getAncestor();
-        const options = {};
-        for (const node of root)
-            options[node.name] = node;
-        return options;
+    FudgeCore.clearable = clearable;
+    function mutable(_options) {
+        return (_class, _context) => {
+            const ownMetadata = FudgeCore.Metadata.ensureOwnMetadata(_context.metadata);
+            if ((_options?.order ?? true) === true) {
+                const descriptors = ownMetadata.propertyDescriptors;
+                if (descriptors) {
+                    ownMetadata.mutableKeys?.sort((_a, _b) => {
+                        const orderA = descriptors[_a].order ?? Number.POSITIVE_INFINITY;
+                        const orderB = descriptors[_b].order ?? Number.POSITIVE_INFINITY;
+                        return orderA - orderB;
+                    });
+                }
+            }
+            if ((_options?.defaults ?? true) === true && FudgeCore.Project.mode == FudgeCore.MODE.EDITOR) {
+                FudgeCore.Metadata.registerPropertyDefaultValueCapture(_class);
+            }
+        };
     }
+    FudgeCore.mutable = mutable;
+    function creatable() {
+        return (_class, _context) => {
+            const ownMetadata = FudgeCore.Metadata.ensureOwnMetadata(_context.metadata);
+            ownMetadata.creatable = true;
+            FudgeCore.ClassRegistry.registerSubclass(_class);
+        };
+    }
+    FudgeCore.creatable = creatable;
+    function selectable() {
+        return (_class, _context) => {
+            const ownMetadata = FudgeCore.Metadata.ensureOwnMetadata(_context.metadata);
+            ownMetadata.selectable = true;
+            FudgeCore.ClassRegistry.registerSubclass(_class);
+        };
+    }
+    FudgeCore.selectable = selectable;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
@@ -976,176 +1481,123 @@ var FudgeCore;
             if (typeof key === "symbol")
                 throw new Error("@serialize decorator can't serialize symbol-named properties");
             const metadata = _context.metadata;
-            let strategy;
-            const type = _typeSecondary ?? _typePrimary;
-            switch (type) {
-                case Boolean:
-                case Number:
-                case String:
-                case Object:
-                    strategy = "primitive";
-                    break;
-                case FudgeCore.Node:
-                    strategy = "node";
-                    break;
-                default:
-                    if (_function)
-                        strategy = "function";
-                    else if (FudgeCore.isSerializableResource(type.prototype))
-                        strategy = "resource";
-                    else if (FudgeCore.isSerializable(type.prototype))
-                        strategy = "serializable";
-                    else if (typeof type == "object")
-                        strategy = "primitive";
-                    break;
-            }
-            if (_typeSecondary)
-                strategy += _typePrimary.name;
-            if (!strategy)
-                return;
-            const serializables = FudgeCore.getOwnProperty(metadata, "serializables") ?? (metadata.serializables = { ...metadata.serializables });
-            serializables[key] = strategy;
+            const descriptors = FudgeCore.Metadata.ensurePropertyDescriptors(metadata);
+            descriptors[key] ??= FudgeCore.Metadata.createPropertyDescriptor(_typePrimary, _typeSecondary, _function);
+            const keys = FudgeCore.getOwnProperty(metadata, "serializableKeys") ?? (metadata.serializableKeys = metadata.serializableKeys ? [...metadata.serializableKeys] : []);
+            keys.push(key);
         };
     }
     FudgeCore.serializeFactory = serializeFactory;
     function serializeDecorations(_instance, _serialization = {}) {
-        const metadata = FudgeCore.getMetadata(_instance);
-        const serializables = metadata.serializables;
-        const descriptors = metadata.propertyDescriptors;
-        for (const key in serializables) {
-            const value = Reflect.get(_instance, key);
-            if (value == null)
-                continue;
-            let strategy = serializables[key];
-            switch (strategy) {
-                case "primitive":
-                    _serialization[key] = value;
-                    break;
-                case "resource":
-                    const idResource = value.idResource;
-                    if (FudgeCore.Project.hasResource(idResource)) {
-                        _serialization[key] = idResource;
-                        break;
-                    }
-                case "serializable":
-                    if (value.constructor == descriptors[key].type)
-                        _serialization[key] = value.serialize();
-                    else
-                        _serialization[key] = FudgeCore.Serializer.serializeFlat(value);
-                    break;
-                case "node":
-                    _serialization[key] = FudgeCore.Node.PATH_FROM_TO(_instance, value);
-                    break;
-                case "function":
-                    _serialization[key] = FudgeCore.Serializer.getFunctionPath(value);
-                    break;
-                case "primitiveArray":
-                    _serialization[key] = Array.from(value);
-                    break;
-                case "serializableArray":
-                    _serialization[key] = FudgeCore.Serializer.serializeArray(value, descriptors[key].valueDescriptor.type);
-                    break;
-                case "resourceArray":
-                    _serialization[key] = FudgeCore.Serializer.serializeResources(value);
-                    break;
-                case "nodeArray":
-                    _serialization[key] = value.map((_node) => FudgeCore.Node.PATH_FROM_TO(_instance, _node));
-                    break;
-                case "functionArray":
-                    _serialization[key] = FudgeCore.Serializer.serializeFunctions(value);
-                    break;
-            }
-        }
+        const descriptors = FudgeCore.getPropertyDescriptors(_instance);
+        for (const key of FudgeCore.getSerializableKeys(_instance))
+            _serialization[key] = serializeProperty(_instance, key, descriptors[key]);
         return _serialization;
     }
     FudgeCore.serializeDecorations = serializeDecorations;
     ;
-    const nodeListeners = new WeakSet();
-    const graphListeners = new WeakSet();
+    function serializeProperty(_instance, _key, _descriptor, _root = _instance) {
+        const value = Reflect.get(_instance, _key);
+        if (value == null)
+            return value;
+        switch (_descriptor.serializationStrategy) {
+            case "primitive":
+                return value;
+            case "resource":
+                const idResource = value.idResource;
+                if (FudgeCore.Project.hasResource(idResource))
+                    return idResource;
+            case "serializable":
+                if (value.constructor == _descriptor.type)
+                    return value.serialize();
+                else
+                    return FudgeCore.Serializer.serializeFlat(value);
+            case "node":
+                return FudgeCore.Node.PATH_FROM_TO(_root, value);
+            case "function":
+                return FudgeCore.Serializer.serializeFunction(value);
+            case "array":
+                const valueDescriptor = _descriptor.valueDescriptor;
+                const serializations = new Array(value.length);
+                for (let i = 0; i < serializations.length; i++)
+                    serializations[i] = serializeProperty(value, i, valueDescriptor, _root);
+                return serializations;
+        }
+    }
+    ;
     async function deserializeDecorations(_instance, _serialization) {
-        const metadata = FudgeCore.getMetadata(_instance);
-        const serializables = metadata.serializables;
-        const descriptors = metadata.propertyDescriptors;
-        let nodePaths;
-        for (const key in serializables) {
-            let value = _serialization[key];
+        const descriptors = FudgeCore.getPropertyDescriptors(_instance);
+        for (const key of FudgeCore.getSerializableKeys(_instance)) {
+            const value = deserializeProperty(_instance, _serialization, key, descriptors[key]);
             if (value == null)
                 continue;
-            let strategy = serializables[key];
-            switch (strategy) {
-                case "primitive":
-                    Reflect.set(_instance, key, value);
-                    break;
-                case "resource":
-                    if (typeof value == "string") {
-                        Reflect.set(_instance, key, FudgeCore.Project.resources[value] ?? await FudgeCore.Project.getResource(value));
-                        break;
-                    }
-                case "serializable":
-                    let serializable;
-                    if (typeof value == "object" && "@type" in value) {
-                        serializable = FudgeCore.Serializer.deserializeFlat(value);
-                    }
-                    else {
-                        serializable = Reflect.get(_instance, key) ?? new descriptors[key].type();
-                        serializable = serializable.deserialize(value);
-                    }
-                    Reflect.set(_instance, key, serializable instanceof Promise ? await serializable : serializable);
-                    break;
-                case "node":
-                case "nodeArray":
-                    (nodePaths ??= {})[key] = value;
-                    break;
-                case "function":
-                    Reflect.set(_instance, key, FudgeCore.Serializer.getFunction(value));
-                    break;
-                case "primitiveArray":
-                    Reflect.set(_instance, key, Array.from(value));
-                    break;
-                case "serializableArray":
-                    Reflect.set(_instance, key, await FudgeCore.Serializer.deserializeArray(value, descriptors[key].valueDescriptor.type));
-                    break;
-                case "resourceArray":
-                    Reflect.set(_instance, key, await FudgeCore.Serializer.deserializeResources(value));
-                    break;
-                case "functionArray":
-                    Reflect.set(_instance, key, FudgeCore.Serializer.deserializeFunctions(value));
-                    break;
-            }
+            else if (value.constructor == Promise)
+                _instance[key] = await value;
+            else
+                _instance[key] = value;
         }
-        if (nodePaths)
-            deserializeNodes(_instance, nodePaths);
         return _instance;
     }
     FudgeCore.deserializeDecorations = deserializeDecorations;
     ;
-    function deserializeNodes(_component, _paths) {
-        if (nodeListeners.has(_component))
-            return;
-        nodeListeners.add(_component);
+    function deserializeProperty(_instance, _serialization = {}, _key, _descriptor) {
+        let value = _serialization[_key];
+        if (value == null)
+            return value;
+        switch (_descriptor.serializationStrategy) {
+            case "primitive":
+                return value;
+            case "resource":
+                if (typeof value == "string")
+                    return FudgeCore.Project.resources[value] ?? FudgeCore.Project.getResource(value);
+            case "serializable":
+                let serializable;
+                if (typeof value == "object" && "@type" in value) {
+                    serializable = FudgeCore.Serializer.deserializeFlat(value);
+                }
+                else {
+                    serializable = Reflect.get(_instance, _key) ?? new _descriptor.type();
+                    serializable = serializable.deserialize(value);
+                }
+                return serializable;
+            case "function":
+                return FudgeCore.Serializer.deserializeFunction(value);
+            case "node":
+                deserializeNode(_instance, value).then(_node => _instance[_key] = _node);
+                break;
+            case "array":
+                const valueDescriptor = _descriptor.valueDescriptor;
+                const serializables = new Array(value.length);
+                switch (valueDescriptor.serializationStrategy) {
+                    case "node":
+                        for (let i = 0; i < value.length; i++)
+                            serializables[i] = deserializeNode(_instance, value[i]);
+                        Promise.all(serializables).then(_nodes => _instance[_key] = _nodes);
+                        break;
+                    default:
+                        for (let i = 0; i < value.length; i++)
+                            serializables[i] = deserializeProperty(serializables, value, i, valueDescriptor);
+                        return Promise.all(serializables);
+                }
+                break;
+        }
+        return null;
+    }
+    function deserializeNode(_component, _path) {
+        const { promise, resolve } = Promise.withResolvers();
         const hndNodeDeserialized = () => {
             const node = _component.node;
-            if (graphListeners.has(_component))
-                return;
-            graphListeners.add(_component);
             const hndGraphDeserialized = (_event) => {
-                for (const key in _paths) {
-                    const pathOrPaths = _paths[key];
-                    if (typeof pathOrPaths == "string")
-                        Reflect.set(_component, key, FudgeCore.Node.FIND(_component, pathOrPaths));
-                    else
-                        Reflect.set(_component, key, pathOrPaths.map((_path) => FudgeCore.Node.FIND(_component, _path)));
-                }
+                resolve(FudgeCore.Node.FIND(_component, _path));
                 node.removeEventListener("graphDeserialized", hndGraphDeserialized, true);
                 node.removeEventListener("graphInstantiated", hndGraphDeserialized, true);
-                graphListeners.delete(_component);
             };
             node.addEventListener("graphDeserialized", hndGraphDeserialized, true);
             node.addEventListener("graphInstantiated", hndGraphDeserialized, true);
             _component.removeEventListener("nodeDeserialized", hndNodeDeserialized);
-            nodeListeners.delete(_component);
         };
         _component.addEventListener("nodeDeserialized", hndNodeDeserialized);
+        return promise;
     }
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
@@ -1164,220 +1616,10 @@ var FudgeCore;
             FudgeCore.mutateFactory(_typePrimary, _typeSecondary, _function)(_value, _context);
         };
     }
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    const emptyKeys = Object.freeze([]);
-    function isMutable(_object) {
-        return typeof _object === "object" && _object != null && Reflect.has(_object, "getMutator") && Reflect.has(_object, "mutate");
+    function editable(_options) {
+        return FudgeCore.mutable(_options);
     }
-    FudgeCore.isMutable = isMutable;
-    class Mutable extends FudgeCore.EventTargetUnified {
-        static getValue(_root, _path) {
-            let object = _root;
-            for (let i = 0; i < _path.length; i++)
-                object = Reflect.get(object, _path[i]);
-            return object;
-        }
-        static setValue(_root, _path, _value) {
-            let object = _root;
-            for (let i = 0; i < _path.length - 1; i++)
-                object = object[_path[i]];
-            object[_path[_path.length - 1]] = _value;
-        }
-        static getMutator(_object) {
-            if (isMutable(_object))
-                return _object.getMutator();
-            else
-                return Mutable.getMutatorBase(_object);
-        }
-        static mutate(_object, _mutator) {
-            if (isMutable(_object))
-                return _object.mutate(_mutator);
-            else
-                return Mutable.mutateBase(_object, _mutator);
-        }
-        static getMutatorBase(_mutable, _mutator = {}) {
-            for (const key of Mutable.getKeys(_mutable)) {
-                if (!Reflect.has(_mutable, key))
-                    continue;
-                const value = _mutable[key];
-                if (isMutable(value))
-                    _mutator[key] = value.getMutator(_mutator[key]);
-                else if (Array.isArray(value))
-                    _mutator[key] = Mutable.getMutatorBase(value);
-                else
-                    _mutator[key] = value;
-            }
-            return _mutator;
-        }
-        static async mutateBase(_mutable, _mutator) {
-            for (const key of Mutable.getKeys(_mutable)) {
-                if (!Reflect.has(_mutable, key) || !Reflect.has(_mutator, key))
-                    continue;
-                const mutant = Reflect.get(_mutable, key);
-                const value = _mutator[key];
-                if (value != null && isMutable(mutant))
-                    await mutant.mutate(value);
-                else if (Array.isArray(mutant))
-                    await Mutable.mutateBase(mutant, value);
-                else
-                    Reflect.set(_mutable, key, value);
-            }
-            return _mutable;
-        }
-        static getMutatorOfArbitrary(_object) {
-            let mutator = {};
-            let attributes = Reflect.ownKeys(Reflect.getPrototypeOf(_object));
-            for (let attribute of attributes) {
-                let value = Reflect.get(_object, attribute);
-                if (value instanceof Function)
-                    continue;
-                mutator[attribute.toString()] = value;
-            }
-            return mutator;
-        }
-        static updateMutator(_mutable, _mutator) {
-            for (const key in _mutator) {
-                const value = Reflect.get(_mutable, key);
-                if (isMutable(value) || Array.isArray(value))
-                    Mutable.updateMutator(value, _mutator[key]);
-                else
-                    _mutator[key] = value;
-            }
-            return _mutator;
-        }
-        static getMutatorTypes(_object, _mutator) {
-            const out = {};
-            for (const key in _mutator) {
-                let type;
-                let value = _mutator[key];
-                if (value != undefined)
-                    if (typeof value == "object")
-                        type = Reflect.get(_object, key).constructor;
-                    else if (typeof value == "function")
-                        type = value;
-                    else
-                        type = value.constructor;
-                out[key] = type;
-            }
-            return out;
-        }
-        static getKeys(_from) {
-            const mutatorKeys = FudgeCore.getMetadata(_from).mutatorKeys;
-            if (mutatorKeys)
-                return mutatorKeys;
-            if (Array.isArray(_from))
-                return _from.keys();
-            if (_from != null && Object.getPrototypeOf(_from) === Object.prototype)
-                return Object.getOwnPropertyNames(_from);
-            return emptyKeys;
-        }
-        static cloneMutatorFromPath(_mutator, _path, _index = 0) {
-            const key = _path[_index];
-            if (!(key in _mutator))
-                return _mutator;
-            const clone = Mutable.createMutator(_mutator);
-            if (!clone)
-                return _mutator;
-            if (_index < _path.length - 1)
-                clone[key] = Mutable.cloneMutatorFromPath(_mutator[key], _path, _index + 1);
-            else
-                clone[key] = _mutator[key];
-            return clone;
-        }
-        static cloneMutator(_mutator) {
-            const out = Mutable.createMutator(_mutator);
-            if (out)
-                for (const key in _mutator)
-                    out[key] = Mutable.cloneMutator(_mutator[key]) ?? _mutator[key];
-            return out;
-        }
-        ;
-        static createMutator(_mutator) {
-            const prototype = _mutator != null ? Object.getPrototypeOf(_mutator) : null;
-            if (prototype === Object.prototype)
-                return {};
-            if (prototype === Array.prototype)
-                return [];
-            return null;
-        }
-        get type() {
-            return this.constructor.name;
-        }
-        getMutator(_extendable = false) {
-            const mutator = Mutable.getMutatorBase(this);
-            if (!_extendable)
-                Object.preventExtensions(mutator);
-            return mutator;
-        }
-        async mutate(_mutator, _dispatchMutate = true) {
-            await Mutable.mutateBase(this, _mutator);
-            if (_dispatchMutate)
-                this.dispatchEvent(new CustomEvent("mutate", { bubbles: true, detail: { mutator: _mutator } }));
-        }
-        animate(_mutator) {
-            for (let key in _mutator) {
-                const valueArray = _mutator[key];
-                if (valueArray.length == 1)
-                    this[key] = valueArray[0];
-                else
-                    this[key].setArray(valueArray);
-            }
-        }
-    }
-    FudgeCore.Mutable = Mutable;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    let Resource = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
-        let _classDescriptor;
-        let _classExtraInitializers = [];
-        let _classThis;
-        let _classSuper = FudgeCore.Mutable;
-        let _name_decorators;
-        let _name_initializers = [];
-        let _name_extraInitializers = [];
-        let _idResource_decorators;
-        let _idResource_initializers = [];
-        let _idResource_extraInitializers = [];
-        var Resource = class extends _classSuper {
-            static { _classThis = this; }
-            static {
-                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
-                _name_decorators = [FudgeCore.order(0), FudgeCore.edit(String)];
-                _idResource_decorators = [FudgeCore.order(1), FudgeCore.edit(String)];
-                __esDecorate(null, null, _name_decorators, { kind: "field", name: "name", static: false, private: false, access: { has: obj => "name" in obj, get: obj => obj.name, set: (obj, value) => { obj.name = value; } }, metadata: _metadata }, _name_initializers, _name_extraInitializers);
-                __esDecorate(null, null, _idResource_decorators, { kind: "field", name: "idResource", static: false, private: false, access: { has: obj => "idResource" in obj, get: obj => obj.idResource, set: (obj, value) => { obj.idResource = value; } }, metadata: _metadata }, _idResource_initializers, _idResource_extraInitializers);
-                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
-                Resource = _classThis = _classDescriptor.value;
-                if (_metadata)
-                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
-                __runInitializers(_classThis, _classExtraInitializers);
-            }
-            constructor(_name = Resource.name, _register = false) {
-                super();
-                this.name = __runInitializers(this, _name_initializers, void 0);
-                this.idResource = (__runInitializers(this, _name_extraInitializers), __runInitializers(this, _idResource_initializers, void 0));
-                __runInitializers(this, _idResource_extraInitializers);
-                this.name = _name;
-                if (_register)
-                    FudgeCore.Project.register(this);
-            }
-            get isResource() {
-                return true;
-            }
-            serialize() {
-                return FudgeCore.serializeDecorations(this);
-            }
-            deserialize(_serialization) {
-                return FudgeCore.deserializeDecorations(this, _serialization);
-            }
-        };
-        return Resource = _classThis;
-    })();
-    FudgeCore.Resource = Resource;
+    FudgeCore.editable = editable;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
@@ -1424,6 +1666,10 @@ var FudgeCore;
 var FudgeCore;
 (function (FudgeCore) {
     let Vector2 = (() => {
+        let _classDecorators = [FudgeCore.creatable(), FudgeCore.editable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
         let _classSuper = FudgeCore.Mutable;
         let _x_decorators;
         let _x_initializers = [];
@@ -1431,15 +1677,19 @@ var FudgeCore;
         let _y_decorators;
         let _y_initializers = [];
         let _y_extraInitializers = [];
-        return class Vector2 extends _classSuper {
+        var Vector2 = class extends _classSuper {
+            static { _classThis = this; }
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
                 _x_decorators = [FudgeCore.edit(Number)];
                 _y_decorators = [FudgeCore.edit(Number)];
                 __esDecorate(null, null, _x_decorators, { kind: "field", name: "x", static: false, private: false, access: { has: obj => "x" in obj, get: obj => obj.x, set: (obj, value) => { obj.x = value; } }, metadata: _metadata }, _x_initializers, _x_extraInitializers);
                 __esDecorate(null, null, _y_decorators, { kind: "field", name: "y", static: false, private: false, access: { has: obj => "y" in obj, get: obj => obj.y, set: (obj, value) => { obj.y = value; } }, metadata: _metadata }, _y_initializers, _y_extraInitializers);
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                Vector2 = _classThis = _classDescriptor.value;
                 if (_metadata)
-                    Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                __runInitializers(_classThis, _classExtraInitializers);
             }
             constructor(_x = 0, _y = 0) {
                 super();
@@ -1571,6 +1821,11 @@ var FudgeCore;
                 this.y = -this.y;
                 return this;
             }
+            trunc() {
+                this.x = Math.trunc(this.x);
+                this.y = Math.trunc(this.y);
+                return this;
+            }
             normalize(_length = 1) {
                 let magnitudeSquared = this.magnitudeSquared;
                 if (magnitudeSquared == 0)
@@ -1638,12 +1893,17 @@ var FudgeCore;
                     this.y = _mutator.y;
             }
         };
+        return Vector2 = _classThis;
     })();
     FudgeCore.Vector2 = Vector2;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
     let Vector3 = (() => {
+        let _classDecorators = [FudgeCore.creatable(), FudgeCore.editable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
         let _classSuper = FudgeCore.Mutable;
         let _x_decorators;
         let _x_initializers = [];
@@ -1654,7 +1914,8 @@ var FudgeCore;
         let _z_decorators;
         let _z_initializers = [];
         let _z_extraInitializers = [];
-        return class Vector3 extends _classSuper {
+        var Vector3 = class extends _classSuper {
+            static { _classThis = this; }
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
                 _x_decorators = [FudgeCore.edit(Number)];
@@ -1663,8 +1924,10 @@ var FudgeCore;
                 __esDecorate(null, null, _x_decorators, { kind: "field", name: "x", static: false, private: false, access: { has: obj => "x" in obj, get: obj => obj.x, set: (obj, value) => { obj.x = value; } }, metadata: _metadata }, _x_initializers, _x_extraInitializers);
                 __esDecorate(null, null, _y_decorators, { kind: "field", name: "y", static: false, private: false, access: { has: obj => "y" in obj, get: obj => obj.y, set: (obj, value) => { obj.y = value; } }, metadata: _metadata }, _y_initializers, _y_extraInitializers);
                 __esDecorate(null, null, _z_decorators, { kind: "field", name: "z", static: false, private: false, access: { has: obj => "z" in obj, get: obj => obj.z, set: (obj, value) => { obj.z = value; } }, metadata: _metadata }, _z_initializers, _z_extraInitializers);
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                Vector3 = _classThis = _classDescriptor.value;
                 if (_metadata)
-                    Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
             }
             static { this.keys = ["x", "y", "z"]; }
             constructor(_x = 0, _y = 0, _z = 0) {
@@ -2036,7 +2299,11 @@ var FudgeCore;
                 if (_mutator.z != undefined)
                     this.z = _mutator.z;
             }
+            static {
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
         };
+        return Vector3 = _classThis;
     })();
     FudgeCore.Vector3 = Vector3;
 })(FudgeCore || (FudgeCore = {}));
@@ -2615,12 +2882,17 @@ var FudgeCore;
 var FudgeCore;
 (function (FudgeCore) {
     let Matrix3x3 = (() => {
+        let _classDecorators = [FudgeCore.creatable(), FudgeCore.editable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
         let _classSuper = FudgeCore.Mutable;
         let _instanceExtraInitializers = [];
         let _get_translation_decorators;
         let _get_rotation_decorators;
         let _get_scaling_decorators;
-        return class Matrix3x3 extends _classSuper {
+        var Matrix3x3 = class extends _classSuper {
+            static { _classThis = this; }
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
                 _get_translation_decorators = [FudgeCore.edit(FudgeCore.Vector2)];
@@ -2629,8 +2901,11 @@ var FudgeCore;
                 __esDecorate(this, null, _get_translation_decorators, { kind: "getter", name: "translation", static: false, private: false, access: { has: obj => "translation" in obj, get: obj => obj.translation }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _get_rotation_decorators, { kind: "getter", name: "rotation", static: false, private: false, access: { has: obj => "rotation" in obj, get: obj => obj.rotation }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _get_scaling_decorators, { kind: "getter", name: "scaling", static: false, private: false, access: { has: obj => "scaling" in obj, get: obj => obj.scaling }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                Matrix3x3 = _classThis = _classDescriptor.value;
                 if (_metadata)
-                    Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                __runInitializers(_classThis, _classExtraInitializers);
             }
             #translation;
             #scaling;
@@ -2916,18 +3191,24 @@ var FudgeCore;
                 this.mutator = null;
             }
         };
+        return Matrix3x3 = _classThis;
     })();
     FudgeCore.Matrix3x3 = Matrix3x3;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
     let Matrix4x4 = (() => {
+        let _classDecorators = [FudgeCore.creatable(), FudgeCore.editable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
         let _classSuper = FudgeCore.Mutable;
         let _instanceExtraInitializers = [];
         let _get_translation_decorators;
         let _get_rotation_decorators;
         let _get_scaling_decorators;
-        return class Matrix4x4 extends _classSuper {
+        var Matrix4x4 = class extends _classSuper {
+            static { _classThis = this; }
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
                 _get_translation_decorators = [FudgeCore.edit(FudgeCore.Vector3)];
@@ -2936,8 +3217,11 @@ var FudgeCore;
                 __esDecorate(this, null, _get_translation_decorators, { kind: "getter", name: "translation", static: false, private: false, access: { has: obj => "translation" in obj, get: obj => obj.translation }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _get_rotation_decorators, { kind: "getter", name: "rotation", static: false, private: false, access: { has: obj => "rotation" in obj, get: obj => obj.rotation }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _get_scaling_decorators, { kind: "getter", name: "scaling", static: false, private: false, access: { has: obj => "scaling" in obj, get: obj => obj.scaling }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                Matrix4x4 = _classThis = _classDescriptor.value;
                 if (_metadata)
-                    Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                __runInitializers(_classThis, _classExtraInitializers);
             }
             #translation;
             #scaling;
@@ -2949,7 +3233,7 @@ var FudgeCore;
             #quaternionDirty;
             constructor(_data) {
                 super();
-                this.modified = __runInitializers(this, _instanceExtraInitializers);
+                this.dirty = __runInitializers(this, _instanceExtraInitializers);
                 this.data = new Float32Array(16);
                 this.mutator = null;
                 this.#translation = FudgeCore.Vector3.ZERO();
@@ -3168,21 +3452,60 @@ var FudgeCore;
                 let f = Math.tan(0.5 * (Math.PI - fieldOfViewInRadians));
                 let rangeInv = 1.0 / (_near - _far);
                 _mtxOut.set(f, 0, 0, 0, 0, f, 0, 0, 0, 0, (_near + _far) * rangeInv, -1, 0, 0, _near * _far * rangeInv * 2, 0);
-                if (_direction == FudgeCore.FIELD_OF_VIEW.DIAGONAL) {
-                    _aspect = Math.sqrt(_aspect);
-                    _mtxOut.data[0] = f / _aspect;
-                    _mtxOut.data[5] = f * _aspect;
+                switch (_direction) {
+                    case FudgeCore.FIELD_OF_VIEW.DIAGONAL:
+                        _aspect = Math.sqrt(_aspect);
+                        _mtxOut.data[0] = f / _aspect;
+                        _mtxOut.data[5] = f * _aspect;
+                        break;
+                    case FudgeCore.FIELD_OF_VIEW.VERTICAL:
+                        _mtxOut.data[0] = f / _aspect;
+                        break;
+                    case FudgeCore.FIELD_OF_VIEW.HORIZONTAL:
+                        _mtxOut.data[5] = f * _aspect;
+                        break;
                 }
-                else if (_direction == FudgeCore.FIELD_OF_VIEW.VERTICAL)
-                    _mtxOut.data[0] = f / _aspect;
-                else
-                    _mtxOut.data[5] = f * _aspect;
                 _mtxOut.rotateY(180);
                 return _mtxOut;
             }
-            static PROJECTION_ORTHOGRAPHIC(_left, _right, _bottom, _top, _near = -400, _far = 400, _mtxOut = FudgeCore.Recycler.reuse(Matrix4x4)) {
-                _mtxOut.set(2 / (_right - _left), 0, 0, 0, 0, -2 / (_top - _bottom), 0, 0, 0, 0, 2 / (_far - _near), 0, (_left + _right) / (_left - _right), (_bottom + _top) / (_bottom - _top), (_near + _far) / (_near - _far), 1);
+            static PROJECTION_ORTHOGRAPHIC(_left, _right, _bottom, _top, _near, _far, _mtxOut = FudgeCore.Recycler.reuse(Matrix4x4)) {
+                _mtxOut.set(2 / (_right - _left), 0, 0, 0, 0, 2 / (_top - _bottom), 0, 0, 0, 0, -2 / (_far - _near), 0, -(_right + _left) / (_right - _left), -(_top + _bottom) / (_top - _bottom), -(_far + _near) / (_far - _near), 1);
+                _mtxOut.rotateY(180);
                 return _mtxOut;
+            }
+            static FRUSTUM_CORNERS(_mtxInverseProjection, _mtxTransform, _out = [FudgeCore.Vector3.ZERO(), FudgeCore.Vector3.ZERO(), FudgeCore.Vector3.ZERO(), FudgeCore.Vector3.ZERO(), FudgeCore.Vector3.ZERO(), FudgeCore.Vector3.ZERO(), FudgeCore.Vector3.ZERO(), FudgeCore.Vector3.ZERO()]) {
+                const m = _mtxInverseProjection.getArray();
+                const zNear = -1;
+                const zFar = 1;
+                _out[0].set(-1, 1, zNear);
+                _out[1].set(1, 1, zNear);
+                _out[2].set(1, -1, zNear);
+                _out[3].set(-1, -1, zNear);
+                _out[4].set(-1, 1, zFar);
+                _out[5].set(1, 1, zFar);
+                _out[6].set(1, -1, zFar);
+                _out[7].set(-1, -1, zFar);
+                for (let i = 0; i < _out.length; i++) {
+                    const corner = _out[i];
+                    const w = m[3] * corner.x + m[7] * corner.y + m[11] * corner.z + m[15];
+                    corner.transform(_mtxInverseProjection, true).scale(1 / w);
+                    if (_mtxTransform)
+                        corner.transform(_mtxTransform);
+                }
+                return _out;
+            }
+            static Z_NEAR(_mtxProjection) {
+                const m = _mtxProjection.getArray();
+                return (m[14] + m[15]) / (m[10] + m[11]);
+            }
+            static Z_FAR(_mtxProjection) {
+                const m = _mtxProjection.getArray();
+                return (m[15] - m[11]) / (m[14] - m[10]);
+            }
+            static PIXELS_PER_UNIT(_mtxProjection, _width, _depth = -Matrix4x4.Z_NEAR(_mtxProjection)) {
+                const m = _mtxProjection.getArray();
+                const width = 2 * (_depth * m[11] + m[15]) / -m[0];
+                return _width / width;
             }
             get isArrayConvertible() {
                 return true;
@@ -3295,6 +3618,14 @@ var FudgeCore;
                 this.recycle();
                 return this;
             }
+            equals(_compare, _tolerance = Number.EPSILON) {
+                const m = this.data;
+                const c = _compare.data;
+                for (let i = 0; i < m.length; i++)
+                    if (Math.abs(m[i] - c[i]) > _tolerance)
+                        return false;
+                return true;
+            }
             transpose() {
                 return Matrix4x4.TRANSPOSE(this, this);
             }
@@ -3313,7 +3644,7 @@ var FudgeCore;
                     this.data[14] += _by.z;
                     this.mutator = null;
                     this.#translationDirty = true;
-                    this.modified = true;
+                    this.dirty = true;
                 }
                 return this;
             }
@@ -3472,7 +3803,7 @@ var FudgeCore;
                     this.#scalingDirty = false;
                 }
                 this.mutator = null;
-                this.modified = true;
+                this.dirty = true;
                 return this;
             }
             animate(_mutator) {
@@ -3538,7 +3869,7 @@ var FudgeCore;
                     this.#scalingDirty = false;
                 }
                 this.mutator = null;
-                this.modified = true;
+                this.dirty = true;
                 return this;
             }
             set(_m00, _m01, _m02, _m03, _m10, _m11, _m12, _m13, _m20, _m21, _m22, _m23, _m30, _m31, _m32, _m33) {
@@ -3565,7 +3896,7 @@ var FudgeCore;
             copy(_original) {
                 this.data.set(_original.data);
                 this.mutator = null;
-                this.modified = true;
+                this.dirty = true;
                 this.#translationDirty = _original.#translationDirty;
                 this.#rotationDirty = _original.#rotationDirty;
                 this.#scalingDirty = _original.#scalingDirty;
@@ -3729,16 +4060,22 @@ var FudgeCore;
                 this.#rotationDirty = true;
                 this.#quaternionDirty = true;
                 this.#scalingDirty = true;
-                this.modified = true;
+                this.dirty = true;
                 this.mutator = null;
             }
         };
+        return Matrix4x4 = _classThis;
     })();
     FudgeCore.Matrix4x4 = Matrix4x4;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
     let Color = (() => {
+        var _Color_f;
+        let _classDecorators = [FudgeCore.creatable(), FudgeCore.editable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis_1;
         let _classSuper = FudgeCore.Mutable;
         let _r_decorators;
         let _r_initializers = [];
@@ -3752,7 +4089,16 @@ var FudgeCore;
         let _a_decorators;
         let _a_initializers = [];
         let _a_extraInitializers = [];
-        return class Color extends _classSuper {
+        var Color = class extends _classSuper {
+            static { _classThis_1 = this; }
+            static { __setFunctionName(this, "Color"); }
+            static {
+                _Color_f = function _Color_f(_n, _hue, _saturation, _light) {
+                    let k = (_n + _hue / 30) % 12;
+                    let a = _saturation * Math.min(_light, 1 - _light);
+                    return _light - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+                };
+            }
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
                 _r_decorators = [FudgeCore.edit(Number)];
@@ -3763,8 +4109,10 @@ var FudgeCore;
                 __esDecorate(null, null, _g_decorators, { kind: "field", name: "g", static: false, private: false, access: { has: obj => "g" in obj, get: obj => obj.g, set: (obj, value) => { obj.g = value; } }, metadata: _metadata }, _g_initializers, _g_extraInitializers);
                 __esDecorate(null, null, _b_decorators, { kind: "field", name: "b", static: false, private: false, access: { has: obj => "b" in obj, get: obj => obj.b, set: (obj, value) => { obj.b = value; } }, metadata: _metadata }, _b_initializers, _b_extraInitializers);
                 __esDecorate(null, null, _a_decorators, { kind: "field", name: "a", static: false, private: false, access: { has: obj => "a" in obj, get: obj => obj.a, set: (obj, value) => { obj.a = value; } }, metadata: _metadata }, _a_initializers, _a_extraInitializers);
+                __esDecorate(null, _classDescriptor = { value: _classThis_1 }, _classDecorators, { kind: "class", name: _classThis_1.name, metadata: _metadata }, null, _classExtraInitializers);
+                Color = _classThis_1 = _classDescriptor.value;
                 if (_metadata)
-                    Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                    Object.defineProperty(_classThis_1, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
             }
             static {
                 this.crc2 = (() => {
@@ -3789,9 +4137,9 @@ var FudgeCore;
                 _hue = _hue % 360;
                 if (_hue < 0)
                     _hue += 360;
-                _out.r = Color.#f(0, _hue, _saturation, _lightness);
-                _out.g = Color.#f(8, _hue, _saturation, _lightness);
-                _out.b = Color.#f(4, _hue, _saturation, _lightness);
+                _out.r = __classPrivateFieldGet(Color, _classThis_1, "m", _Color_f).call(Color, 0, _hue, _saturation, _lightness);
+                _out.g = __classPrivateFieldGet(Color, _classThis_1, "m", _Color_f).call(Color, 8, _hue, _saturation, _lightness);
+                _out.b = __classPrivateFieldGet(Color, _classThis_1, "m", _Color_f).call(Color, 4, _hue, _saturation, _lightness);
                 return _out;
             }
             static rgb2hsl(_red, _green, _blue, _out) {
@@ -3857,7 +4205,7 @@ var FudgeCore;
                 return _out.set(_clrA.r + _clrB.r, _clrA.g + _clrB.g, _clrA.b + _clrB.b, _clrA.a + _clrB.a);
             }
             static DIFFERENCE(_clrA, _clrB, _out = FudgeCore.Recycler.reuse(Color)) {
-                return _out.set(Math.max(0, _clrA.r - _clrB.r), Math.max(0, _clrA.g - _clrB.g), Math.max(0, _clrA.b - _clrB.b), Math.max(0, _clrA.a - _clrB.a));
+                return _out.set(_clrA.r - _clrB.r, _clrA.g - _clrB.g, _clrA.b - _clrB.b, _clrA.a - _clrB.a);
             }
             static PRODUCT(_clrA, _clrB, _out = FudgeCore.Recycler.reuse(Color)) {
                 return _out.set(_clrA.r * _clrB.r, _clrA.g * _clrB.g, _clrA.b * _clrB.b, _clrA.a * _clrB.a);
@@ -3865,16 +4213,18 @@ var FudgeCore;
             static SCALE(_vector, _scaling, _out = FudgeCore.Recycler.reuse(Color)) {
                 return _out.set(_vector.r * _scaling, _vector.g * _scaling, _vector.b * _scaling, _vector.a * _scaling);
             }
-            static #f(_n, _hue, _saturation, _light) {
-                let k = (_n + _hue / 30) % 12;
-                let a = _saturation * Math.min(_light, 1 - _light);
-                return _light - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+            static valueToHex(_value) {
+                const clamped = FudgeCore.Calc.clamp(Math.round(_value * 255), 0, 255);
+                return clamped.toString(16).padStart(2, "0");
             }
             get isArrayConvertible() {
                 return true;
             }
             get clone() {
                 return FudgeCore.Recycler.reuse(Color).copy(this);
+            }
+            clamp() {
+                return this.set(FudgeCore.Calc.clamp(this.r, 0, 1), FudgeCore.Calc.clamp(this.g, 0, 1), FudgeCore.Calc.clamp(this.b, 0, 1), FudgeCore.Calc.clamp(this.a, 0, 1));
             }
             copy(_color) {
                 this.r = _color.r;
@@ -3907,7 +4257,6 @@ var FudgeCore;
             }
             setClamped(_r, _g, _b, _a) {
                 return this.set(FudgeCore.Calc.clamp(_r, 0, 1), FudgeCore.Calc.clamp(_g, 0, 1), FudgeCore.Calc.clamp(_b, 0, 1), FudgeCore.Calc.clamp(_a, 0, 1));
-                ;
             }
             setHSL(_hue, _saturation, _lightness, _alpha) {
                 if (_alpha != undefined)
@@ -3934,31 +4283,19 @@ var FudgeCore;
                 return this.toHex();
             }
             add(_color) {
-                this.r += _color.r;
-                this.g += _color.g;
-                this.b += _color.b;
-                this.a += _color.a;
+                this.set(this.r + _color.r, this.g + _color.g, this.b + _color.b, this.a + _color.a);
                 return this;
             }
             subtract(_color) {
-                this.r = Math.max(0, this.r - _color.r);
-                this.g = Math.max(0, this.g - _color.g);
-                this.b = Math.max(0, this.b - _color.b);
-                this.a = Math.max(0, this.a - _color.a);
+                this.set(this.r - _color.r, this.g - _color.g, this.b - _color.b, this.a - _color.a);
                 return this;
             }
             multiply(_color) {
-                this.r *= _color.r;
-                this.g *= _color.g;
-                this.b *= _color.b;
-                this.a *= _color.a;
+                this.set(this.r * _color.r, this.g * _color.g, this.b * _color.b, this.a * _color.a);
                 return this;
             }
             scale(_scaling) {
-                this.r *= _scaling;
-                this.g *= _scaling;
-                this.b *= _scaling;
-                this.a *= _scaling;
+                this.set(this.r * _scaling, this.g * _scaling, this.b * _scaling, this.a * _scaling);
                 return this;
             }
             map(_function, _out = FudgeCore.Recycler.reuse(Color)) {
@@ -3993,7 +4330,7 @@ var FudgeCore;
                 return `(r: ${this.r.toFixed(3)}, g: ${this.g.toFixed(3)}, b: ${this.b.toFixed(3)}, a: ${this.a.toFixed(3)})`;
             }
             toHex() {
-                return `${(this.r * 255).toString(16).padStart(2, "0")}${(this.g * 255).toString(16).padStart(2, "0")}${(this.b * 255).toString(16).padStart(2, "0")}${(this.a * 255).toString(16).padStart(2, "0")}`;
+                return `${Color.valueToHex(this.r)}${Color.valueToHex(this.g)}${Color.valueToHex(this.b)}${Color.valueToHex(this.a)}`;
             }
             toCSS() {
                 return `rgba(${Math.round(this.r * 255)}, ${Math.round(this.g * 255)}, ${Math.round(this.b * 255)}, ${this.a})`;
@@ -4021,698 +4358,218 @@ var FudgeCore;
                 if (_mutator.a != undefined)
                     this.a = _mutator.a;
             }
+            static {
+                __runInitializers(_classThis_1, _classExtraInitializers);
+            }
         };
+        return Color = _classThis_1;
     })();
     FudgeCore.Color = Color;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    class RenderbufferManager {
-        static { this.mapObjectToOffset = new WeakMap(); }
+    const SLOT = Symbol("WebGLUniformBufferSlot");
+    class WebGLUniformBuffer {
+        constructor(_blockBinding, _blockSize, _capacity) {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            this.blockBinding = _blockBinding;
+            this.blockSize = Math.ceil(_blockSize / 16) * 16;
+            this.capacity = _capacity;
+            this.assignments = 0;
+            const alignment = crc3.getParameter(WebGL2RenderingContext.UNIFORM_BUFFER_OFFSET_ALIGNMENT);
+            this.byteStride = Math.ceil(this.blockSize / alignment) * alignment;
+            this.elementStride = this.byteStride / Float32Array.BYTES_PER_ELEMENT;
+            this.arrayBuffer = new ArrayBuffer(this.byteStride * _capacity);
+            this.floatView = new Float32Array(this.arrayBuffer);
+            this.uintView = new Uint32Array(this.arrayBuffer);
+            this.buffer = FudgeCore.RenderWebGL.assert(crc3.createBuffer());
+            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, this.buffer);
+            crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, this.arrayBuffer.byteLength, WebGL2RenderingContext.DYNAMIC_DRAW);
+        }
+        use(_slot) {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.bindBufferRange(WebGL2RenderingContext.UNIFORM_BUFFER, this.blockBinding, this.buffer, _slot * this.byteStride, this.blockSize);
+        }
+        update(_length = this.assignments) {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, this.buffer);
+            crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, 0, this.floatView, 0, _length * this.elementStride);
+        }
+        updateSlot(_slot, _offset = 0, _length = this.blockSize) {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, this.buffer);
+            crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, _slot * this.byteStride + _offset * Float32Array.BYTES_PER_ELEMENT, this.floatView, _slot * this.elementStride + _offset, _length);
+        }
+        reset() {
+            this.assignments = 0;
+        }
+        assign(_handle) {
+            if (this.assignments >= this.capacity)
+                this.grow();
+            return _handle[SLOT] = this.assignments++;
+        }
+        get(_handle) {
+            return _handle[SLOT];
+        }
+        grow(_factor = 1.5) {
+            this.capacity = Math.ceil(this.capacity * _factor);
+            this.arrayBuffer = this.arrayBuffer.transfer(this.byteStride * this.capacity);
+            this.floatView = new Float32Array(this.arrayBuffer);
+            this.uintView = new Uint32Array(this.arrayBuffer);
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, this.buffer);
+            crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, this.arrayBuffer.byteLength, WebGL2RenderingContext.DYNAMIC_DRAW);
+        }
+    }
+    FudgeCore.WebGLUniformBuffer = WebGLUniformBuffer;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    class WebGLObjectUniformBuffer extends FudgeCore.WebGLUniformBuffer {
+        constructor(_capacity) {
+            const blockSize = (16 + 12 + 4 + 1 + 1 + 1 + 1 + 1 + 1) * 4;
+            super(FudgeCore.UNIFORM_BLOCK.OBJECT.BINDING, blockSize, _capacity);
+        }
+        write(_slot, _mtxModel, _mtxPivot, _color, _blendMode, _particleSystemDuration, _particleSystemSize, _particleSystemTime, _faceCameraActive, _faceCameraRestrict) {
+            const floatView = this.floatView;
+            const offset = _slot * this.elementStride;
+            _mtxModel?.toArray(floatView, offset);
+            if (_mtxPivot) {
+                const mtxPivot = _mtxPivot.getArray();
+                floatView[offset + 16] = mtxPivot[0];
+                floatView[offset + 17] = mtxPivot[1];
+                floatView[offset + 18] = mtxPivot[2];
+                floatView[offset + 20] = mtxPivot[3];
+                floatView[offset + 21] = mtxPivot[4];
+                floatView[offset + 22] = mtxPivot[5];
+                floatView[offset + 24] = mtxPivot[6];
+                floatView[offset + 25] = mtxPivot[7];
+                floatView[offset + 26] = mtxPivot[8];
+            }
+            _color?.toArray(floatView, offset + 28);
+            if (_blendMode !== undefined || _particleSystemDuration !== undefined || _particleSystemSize !== undefined || _particleSystemTime !== undefined || _faceCameraActive !== undefined || _faceCameraRestrict !== undefined) {
+                const uintView = this.uintView;
+                uintView[offset + 32] = _blendMode ?? 0;
+                floatView[offset + 33] = _particleSystemDuration ?? 0;
+                floatView[offset + 34] = _particleSystemSize ?? 0;
+                floatView[offset + 35] = _particleSystemTime ?? 0;
+                uintView[offset + 36] = _faceCameraActive ? 1 : 0;
+                uintView[offset + 37] = _faceCameraRestrict ? 1 : 0;
+            }
+        }
+    }
+    FudgeCore.WebGLObjectUniformBuffer = WebGLObjectUniformBuffer;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    let buffer;
+    class RenderInjectorNode {
+        static initialize() {
+            buffer = new FudgeCore.WebGLObjectUniformBuffer(256);
+        }
         static decorate(_method, _context) {
             const method = Reflect.get(this, _context.name);
-            if (_context.static)
-                return method.bind(this);
-            else
-                return method;
-        }
-        static initialize(_renderWebGL, _blockBinding, _blockSize, _maxObjects) {
-            this.blockSize = _blockSize;
-            this.blockBinding = _blockBinding;
-            this.blockSize = Math.ceil(this.blockSize / 16) * 16;
-            const crc3 = _renderWebGL.getRenderingContext();
-            const alignment = crc3.getParameter(WebGL2RenderingContext.UNIFORM_BUFFER_OFFSET_ALIGNMENT);
-            this.spaceBuffer = Math.ceil(this.blockSize / alignment) * alignment;
-            this.spaceData = this.spaceBuffer / Float32Array.BYTES_PER_ELEMENT;
-            const buffer = new ArrayBuffer(this.spaceBuffer * _maxObjects);
-            this.data = new Float32Array(buffer);
-            this.dataUInt = new Uint32Array(buffer);
-            this.count = 0;
-            this.buffer = _renderWebGL.assert(crc3.createBuffer());
-            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, this.buffer);
-            crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, buffer.byteLength, WebGL2RenderingContext.DYNAMIC_DRAW);
+            return method;
         }
         static resetRenderData() {
-            this.count = 0;
+            buffer.reset();
         }
         static updateRenderbuffer() {
-            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, this.buffer);
-            crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, 0, this.data, 0, this.count * this.spaceData);
-        }
-        static useRenderbuffer(_object) {
-            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            crc3.bindBufferRange(WebGL2RenderingContext.UNIFORM_BUFFER, this.blockBinding, this.buffer, this.mapObjectToOffset.get(_object), this.blockSize);
-        }
-        static updateRenderData(..._args) {
-            return;
-        }
-        static useRenderData(..._args) {
-            return;
-        }
-        static store(_object) {
-            const offset = this.count * this.spaceData;
-            this.mapObjectToOffset.set(_object, this.count * this.spaceBuffer);
-            this.count++;
-            if (offset + this.spaceData > this.data.length)
-                this.grow();
-            return offset;
-        }
-        static grow() {
-            const data = new Float32Array(this.data.length * 1.5);
-            data.set(this.data);
-            this.data = data;
-            this.dataUInt = new Uint32Array(this.data.buffer);
-            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, this.buffer);
-            crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, this.data.byteLength, WebGL2RenderingContext.DYNAMIC_DRAW);
-        }
-    }
-    FudgeCore.RenderbufferManager = RenderbufferManager;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class RenderManagerMaterial extends FudgeCore.RenderbufferManager {
-        static initialize(_renderWebGL) {
-            const maxMaterials = 128;
-            const blockSize = (4 + 1 + 1 + 1 + 1 + 1) * 4;
-            super.initialize(_renderWebGL, FudgeCore.UNIFORM_BLOCK.MATERIAL.BINDING, blockSize, maxMaterials);
-        }
-        static updateRenderData() {
-            const offset = RenderManagerMaterial.store(this);
-            const data = RenderManagerMaterial.data;
-            const properties = this.properties;
-            for (let i = 0; i < properties.length; i++)
-                properties[i].updateRenderData(data, offset);
-            data[offset + 8] = this.alphaClip;
-        }
-        static useRenderData() {
-            RenderManagerMaterial.useRenderbuffer(this);
-            const properties = this.properties;
-            for (let i = 0; i < properties.length; i++)
-                properties[i].useRenderData();
-        }
-    }
-    FudgeCore.RenderManagerMaterial = RenderManagerMaterial;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class RenderManagerCoat extends FudgeCore.RenderbufferManager {
-        static initialize(_renderWebGL) {
-            const maxMaterials = 128;
-            const blockSize = (4 + 1 + 1 + 1 + 1 + 1) * 4;
-            super.initialize(_renderWebGL, FudgeCore.UNIFORM_BLOCK.MATERIAL.BINDING, blockSize, maxMaterials);
-        }
-        static updateRenderData() {
-            const offset = RenderManagerCoat.store(this);
-            const data = RenderManagerCoat.data;
-            if (this instanceof FudgeCore.CoatColored) {
-                const color = this.color;
-                data[offset] = color.r;
-                data[offset + 1] = color.g;
-                data[offset + 2] = color.b;
-                data[offset + 3] = color.a;
-            }
-            if (this instanceof FudgeCore.CoatRemissive || this instanceof FudgeCore.CoatRemissiveTextured) {
-                data[offset + 4] = this.diffuse;
-                data[offset + 5] = this.specular;
-                data[offset + 6] = this.intensity;
-                data[offset + 7] = this.metallic;
-            }
-            data[offset + 8] = this.alphaClip;
-        }
-        static useRenderData() {
-            RenderManagerCoat.useRenderbuffer(this);
-            if (this instanceof FudgeCore.CoatTextured)
-                this.texture.useRenderData(FudgeCore.TEXTURE_LOCATION.COLOR.UNIT);
-            if (this instanceof FudgeCore.CoatRemissiveTexturedNormals)
-                this.normalMap.useRenderData(FudgeCore.TEXTURE_LOCATION.NORMAL.UNIT);
-            if (this instanceof FudgeCore.CoatToon)
-                this.texToon.useRenderData(FudgeCore.TEXTURE_LOCATION.TOON.UNIT);
-        }
-    }
-    FudgeCore.RenderManagerCoat = RenderManagerCoat;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class RenderManagerNode extends FudgeCore.RenderbufferManager {
-        static initialize(_renderWebGL) {
-            const maxNodes = 256;
-            const blockSize = (16 + 12 + 4 + 1 + 1 + 1 + 1 + 1 + 1) * 4;
-            super.initialize(_renderWebGL, FudgeCore.UNIFORM_BLOCK.NODE.BINDING, blockSize, maxNodes);
+            buffer.update();
         }
         static updateRenderData(_cmpMesh, _cmpMaterial, _cmpFaceCamera, _cmpParticleSystem) {
-            const offset = RenderManagerNode.store(this);
-            const data = RenderManagerNode.data;
-            _cmpMesh.mtxWorld.toArray(data, offset);
-            let dataPivot = _cmpMaterial.mtxPivot.getArray();
-            data[offset + 16] = dataPivot[0];
-            data[offset + 17] = dataPivot[1];
-            data[offset + 18] = dataPivot[2];
-            data[offset + 20] = dataPivot[3];
-            data[offset + 21] = dataPivot[4];
-            data[offset + 22] = dataPivot[5];
-            data[offset + 24] = dataPivot[6];
-            data[offset + 25] = dataPivot[7];
-            data[offset + 26] = dataPivot[8];
-            _cmpMaterial.color.toArray(data, offset + 28);
-            if (_cmpParticleSystem) {
-                const dataUint = RenderManagerNode.dataUInt;
-                dataUint[offset + 32] = _cmpParticleSystem.blendMode;
-                data[offset + 33] = _cmpParticleSystem.duration;
-                data[offset + 34] = _cmpParticleSystem.size;
-                data[offset + 35] = _cmpParticleSystem.time;
-                dataUint[offset + 36] = _cmpFaceCamera?.isActive ? 1 : 0;
-                dataUint[offset + 37] = _cmpFaceCamera?.restrict ? 1 : 0;
-            }
+            buffer.write(buffer.assign(this), _cmpMesh.mtxWorld, _cmpMaterial.mtxPivot, _cmpMaterial.color, _cmpMaterial.material.blendMode, _cmpParticleSystem?.duration, _cmpParticleSystem?.size, _cmpParticleSystem?.time, _cmpFaceCamera?.isActive, _cmpFaceCamera?.restrict);
         }
         static useRenderData(_mtxWorldOverride) {
-            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            let offset = RenderManagerNode.mapObjectToOffset.get(this);
-            crc3.bindBufferRange(WebGL2RenderingContext.UNIFORM_BUFFER, RenderManagerNode.blockBinding, RenderManagerNode.buffer, offset, RenderManagerNode.blockSize);
-            if (_mtxWorldOverride)
-                crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, offset, _mtxWorldOverride.getArray());
-        }
-    }
-    FudgeCore.RenderManagerNode = RenderManagerNode;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class RenderWebGLPicking {
-        static #sizeMax;
-        static #data;
-        static #dataClearColor = [0, 0, 0, 0];
-        static initialize(_renderWebGL) {
-            const crc3 = _renderWebGL.getRenderingContext();
-            RenderWebGLPicking.fboPick = _renderWebGL.assert(crc3.createFramebuffer());
-            RenderWebGLPicking.texPick = _renderWebGL.createTexture(WebGL2RenderingContext.NEAREST, WebGL2RenderingContext.CLAMP_TO_EDGE);
-            RenderWebGLPicking.texDepth = _renderWebGL.createTexture(WebGL2RenderingContext.NEAREST, WebGL2RenderingContext.CLAMP_TO_EDGE);
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLPicking.fboPick);
-            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.COLOR_ATTACHMENT0, WebGL2RenderingContext.TEXTURE_2D, RenderWebGLPicking.texPick, 0);
-            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.DEPTH_ATTACHMENT, WebGL2RenderingContext.TEXTURE_2D, RenderWebGLPicking.texDepth, 0);
-            RenderWebGLPicking.resize(_renderWebGL, 10);
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, null);
-        }
-        static pickFrom(_from, _cmpCamera, _pick) {
-            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            const size = Math.ceil(Math.sqrt(_from.length));
-            if (size > RenderWebGLPicking.#sizeMax)
-                RenderWebGLPicking.resize(FudgeCore.RenderWebGL, size);
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLPicking.fboPick);
-            crc3.viewport(0, 0, size, size);
-            crc3.clearBufferiv(WebGL2RenderingContext.COLOR, 0, RenderWebGLPicking.#dataClearColor);
-            crc3.clearBufferfi(WebGL2RenderingContext.DEPTH_STENCIL, 0, 1, 0);
-            FudgeCore.RenderWebGLComponentCamera.useRenderbuffer(_cmpCamera);
-            FudgeCore.ShaderPick.useProgram();
-            crc3.uniform1i(FudgeCore.ShaderPick.uniforms["u_size"], size);
-            FudgeCore.ShaderPickTextured.useProgram();
-            crc3.uniform1i(FudgeCore.ShaderPickTextured.uniforms["u_size"], size);
-            FudgeCore.RenderWebGL.setBlendMode(FudgeCore.BLEND.OPAQUE);
-            const picks = _pick(_from, _cmpCamera);
-            FudgeCore.RenderWebGL.setBlendMode(FudgeCore.BLEND.TRANSPARENT);
-            const data = RenderWebGLPicking.#data;
-            crc3.readPixels(0, 0, size, size, WebGL2RenderingContext.RGBA_INTEGER, WebGL2RenderingContext.INT, data);
-            const picked = [];
-            const mtxViewToWorld = FudgeCore.Matrix4x4.INVERSE(_cmpCamera.mtxWorldToView);
-            for (let i = 0; i < picks.length; i++) {
-                let zBuffer = data[4 * i + 0] + data[4 * i + 1] / 256;
-                if (zBuffer == 0)
-                    continue;
-                let pick = picks[i];
-                pick.zBuffer = RenderWebGLPicking.convertInt32toFloat32(data, 4 * i + 0) * 2 - 1;
-                pick.color = RenderWebGLPicking.convertInt32toColor(data, 4 * i + 1);
-                pick.textureUV = FudgeCore.Recycler.reuse(FudgeCore.Vector2);
-                pick.textureUV.set(RenderWebGLPicking.convertInt32toFloat32(data, 4 * i + 2), RenderWebGLPicking.convertInt32toFloat32(data, 4 * i + 3));
-                pick.mtxViewToWorld = mtxViewToWorld;
-                picked.push(pick);
+            const slot = buffer.get(this);
+            buffer.use(slot);
+            if (_mtxWorldOverride) {
+                buffer.write(slot, _mtxWorldOverride);
+                buffer.updateSlot(slot, 0, 16);
             }
-            FudgeCore.Recycler.store(mtxViewToWorld);
-            FudgeCore.RenderWebGL.resetFramebuffer();
-            const canvasRectangle = FudgeCore.RenderWebGL.getCanvasRectangle();
-            crc3.viewport(0, 0, canvasRectangle.width, canvasRectangle.height);
-            return picked;
-        }
-        static convertInt32toFloat32(_int32Array, _index) {
-            let buffer = new ArrayBuffer(4);
-            let view = new DataView(buffer);
-            view.setInt32(0, _int32Array[_index]);
-            return view.getFloat32(0);
-        }
-        static convertInt32toColor(_int32Array, _index) {
-            let buffer = new ArrayBuffer(4);
-            let view = new DataView(buffer);
-            view.setInt32(0, _int32Array[_index]);
-            let color = FudgeCore.Color.CSS(`rgb(${view.getUint8(0)}, ${view.getUint8(1)}, ${view.getUint8(2)})`, view.getUint8(3) / 255);
-            return color;
-        }
-        static resize(_renderWebGL, _size) {
-            const crc3 = _renderWebGL.getRenderingContext();
-            RenderWebGLPicking.#sizeMax = _size;
-            RenderWebGLPicking.#data = new Int32Array(_size * _size * 4);
-            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGLPicking.texPick);
-            crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA32I, _size, _size, 0, WebGL2RenderingContext.RGBA_INTEGER, WebGL2RenderingContext.INT, null);
-            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGLPicking.texDepth);
-            crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.DEPTH_COMPONENT24, _size, _size, 0, WebGL2RenderingContext.DEPTH_COMPONENT, WebGL2RenderingContext.UNSIGNED_INT, null);
         }
     }
-    FudgeCore.RenderWebGLPicking = RenderWebGLPicking;
+    FudgeCore.RenderInjectorNode = RenderInjectorNode;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    class RenderWebGLComponentLight {
-        static #buffer;
-        static #data;
-        static #dataHeader;
-        static #dataAmbient;
-        static #dataPoint;
-        static #dataSpot;
-        static #dataDirectional;
-        static initialize(_renderWebGL) {
-            const MAX_LIGHTS_DIRECTIONAL = 15;
-            const MAX_LIGHTS_POINT = 100;
-            const MAX_LIGHTS_SPOT = 100;
-            const HEADER_UINTS = 4;
-            const COLOR_FLOATS = 4;
-            const MATRIX_FLOATS = 16;
-            const LIGHT_FLOATS = COLOR_FLOATS + MATRIX_FLOATS + MATRIX_FLOATS;
-            let blockSize = (HEADER_UINTS + COLOR_FLOATS + (MAX_LIGHTS_DIRECTIONAL + MAX_LIGHTS_POINT + MAX_LIGHTS_SPOT) * LIGHT_FLOATS) * 4;
-            blockSize = Math.ceil(blockSize / 16) * 16;
-            RenderWebGLComponentLight.#data = new Float32Array(new ArrayBuffer(blockSize));
-            RenderWebGLComponentLight.#dataHeader = new Uint32Array(RenderWebGLComponentLight.#data.buffer, 0, HEADER_UINTS);
-            RenderWebGLComponentLight.#dataAmbient = new Float32Array(RenderWebGLComponentLight.#data.buffer, RenderWebGLComponentLight.#dataHeader.byteOffset + RenderWebGLComponentLight.#dataHeader.byteLength, COLOR_FLOATS);
-            RenderWebGLComponentLight.#dataDirectional = new Float32Array(RenderWebGLComponentLight.#data.buffer, RenderWebGLComponentLight.#dataAmbient.byteOffset + RenderWebGLComponentLight.#dataAmbient.byteLength, MAX_LIGHTS_DIRECTIONAL * LIGHT_FLOATS);
-            RenderWebGLComponentLight.#dataPoint = new Float32Array(RenderWebGLComponentLight.#data.buffer, RenderWebGLComponentLight.#dataDirectional.byteOffset + RenderWebGLComponentLight.#dataDirectional.byteLength, MAX_LIGHTS_POINT * LIGHT_FLOATS);
-            RenderWebGLComponentLight.#dataSpot = new Float32Array(RenderWebGLComponentLight.#data.buffer, RenderWebGLComponentLight.#dataPoint.byteOffset + RenderWebGLComponentLight.#dataPoint.byteLength, MAX_LIGHTS_SPOT * LIGHT_FLOATS);
-            const crc3 = _renderWebGL.getRenderingContext();
-            RenderWebGLComponentLight.#buffer = _renderWebGL.assert(crc3.createBuffer());
-            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#buffer);
-            crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#data.byteLength, WebGL2RenderingContext.DYNAMIC_DRAW);
-            crc3.bindBufferBase(WebGL2RenderingContext.UNIFORM_BUFFER, FudgeCore.UNIFORM_BLOCK.LIGHTS.BINDING, RenderWebGLComponentLight.#buffer);
+    class WebGLCoatUniformBuffer extends FudgeCore.WebGLUniformBuffer {
+        constructor(_capacity) {
+            const blockSize = (4 + 1 + 1 + 1 + 1 + 1) * 4;
+            super(FudgeCore.UNIFORM_BLOCK.MATERIAL.BINDING, blockSize, _capacity);
+        }
+        write(_slot, _color, _diffuse, _specular, _intensity, _metallic, _alphaClip) {
+            const floatView = this.floatView;
+            const offset = _slot * this.elementStride;
+            const color = _color;
+            floatView[offset] = color.r;
+            floatView[offset + 1] = color.g;
+            floatView[offset + 2] = color.b;
+            floatView[offset + 3] = color.a;
+            if (_diffuse !== undefined || _specular !== undefined || _intensity !== undefined || _metallic !== undefined) {
+                floatView[offset + 4] = _diffuse;
+                floatView[offset + 5] = _specular;
+                floatView[offset + 6] = _intensity;
+                floatView[offset + 7] = _metallic;
+            }
+            floatView[offset + 8] = _alphaClip;
+        }
+    }
+    FudgeCore.WebGLCoatUniformBuffer = WebGLCoatUniformBuffer;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    let buffer;
+    class RenderInjectorCoat {
+        static initialize() {
+            buffer = new FudgeCore.WebGLCoatUniformBuffer(128);
         }
         static decorate(_method, _context) {
-            return Reflect.get(this, _context.name);
+            const method = Reflect.get(this, _context.name);
+            return method;
         }
-        static updateRenderbuffer(_lights) {
-            let cmpLights = _lights.get(FudgeCore.LIGHT_TYPE.AMBIENT);
-            if (cmpLights?.length > 0) {
-                let clrSum = FudgeCore.Recycler.get(FudgeCore.Color).set(0, 0, 0, 0);
-                let clrLight = FudgeCore.Recycler.get(FudgeCore.Color);
-                for (let cmpLight of cmpLights)
-                    clrSum.add(FudgeCore.Color.SCALE(cmpLight.color, cmpLight.intensity, clrLight));
-                FudgeCore.Recycler.store(clrSum);
-                FudgeCore.Recycler.store(clrLight);
-                clrSum.toArray(RenderWebGLComponentLight.#dataAmbient);
-            }
-            const cmpLightsDirectional = _lights.get(FudgeCore.LIGHT_TYPE.DIRECTIONAL);
-            const cmpLightsPoint = _lights.get(FudgeCore.LIGHT_TYPE.POINT);
-            const cmpLightsSpot = _lights.get(FudgeCore.LIGHT_TYPE.SPOT);
-            RenderWebGLComponentLight.#dataHeader[0] = cmpLightsDirectional?.length ?? 0;
-            RenderWebGLComponentLight.#dataHeader[1] = cmpLightsPoint?.length ?? 0;
-            RenderWebGLComponentLight.#dataHeader[2] = cmpLightsSpot?.length ?? 0;
-            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#buffer);
-            crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, 0, RenderWebGLComponentLight.#data, 0, RenderWebGLComponentLight.#dataHeader.length + RenderWebGLComponentLight.#dataAmbient.length);
-            const clrOut = FudgeCore.Recycler.get(FudgeCore.Color);
-            const mtxOut = FudgeCore.Matrix4x4.IDENTITY();
-            RenderWebGLComponentLight.bufferLights(crc3, cmpLightsDirectional, RenderWebGLComponentLight.#dataDirectional, clrOut, mtxOut);
-            RenderWebGLComponentLight.bufferLights(crc3, cmpLightsPoint, RenderWebGLComponentLight.#dataPoint, clrOut, mtxOut);
-            RenderWebGLComponentLight.bufferLights(crc3, cmpLightsSpot, RenderWebGLComponentLight.#dataSpot, clrOut, mtxOut);
-            FudgeCore.Recycler.store(clrOut);
-            FudgeCore.Recycler.store(mtxOut);
+        static resetRenderData() {
+            buffer.reset();
         }
-        static bufferLights(_crc3, _cmpLights, _data, _clrOut, _mtxOut) {
-            if (!_cmpLights)
-                return;
-            let iLight = 0;
-            for (let cmpLight of _cmpLights) {
-                FudgeCore.Color.SCALE(cmpLight.color, cmpLight.intensity, _clrOut).toArray(_data, iLight);
-                FudgeCore.Matrix4x4.PRODUCT(cmpLight.node.mtxWorld, cmpLight.mtxPivot, _mtxOut);
-                if (cmpLight.lightType == FudgeCore.LIGHT_TYPE.DIRECTIONAL)
-                    _mtxOut.translation = _mtxOut.translation.set(0, 0, 0);
-                _mtxOut.toArray(_data, iLight + 4);
-                if (cmpLight.lightType != FudgeCore.LIGHT_TYPE.DIRECTIONAL)
-                    FudgeCore.Matrix4x4.INVERSE(_mtxOut, _mtxOut).toArray(_data, iLight + 20);
-                iLight += 36;
-            }
-            _crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, _data.byteOffset, _data, 0, iLight);
+        static updateRenderbuffer() {
+            buffer.update();
+        }
+        static updateRenderData() {
+            buffer.write(buffer.assign(this), this.color, this.diffuse, this.specular, this.intensity, this.metallic, this.alphaClip);
+        }
+        static useRenderData() {
+            buffer.use(buffer.get(this));
         }
     }
-    FudgeCore.RenderWebGLComponentLight = RenderWebGLComponentLight;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class RenderWebGLComponentFog {
-        static #buffer;
-        static #data;
-        static initialize(_renderWebGL) {
-            const crc3 = _renderWebGL.getRenderingContext();
-            let blockSize = (1 + 1 + 1 + 1 + 4) * 4;
-            blockSize = Math.ceil(blockSize / 16) * 16;
-            RenderWebGLComponentFog.#buffer = _renderWebGL.assert(crc3.createBuffer());
-            RenderWebGLComponentFog.#data = new Float32Array(new ArrayBuffer(blockSize));
-            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentFog.#buffer);
-            crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentFog.#data.byteLength, WebGL2RenderingContext.DYNAMIC_DRAW);
-            crc3.bindBufferBase(WebGL2RenderingContext.UNIFORM_BUFFER, FudgeCore.UNIFORM_BLOCK.FOG.BINDING, RenderWebGLComponentFog.#buffer);
-        }
-        static useRenderbuffer(_cmpFog) {
-            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            const data = RenderWebGLComponentFog.#data;
-            data[0] = _cmpFog?.isActive ? 1 : 0;
-            if (_cmpFog) {
-                data[1] = _cmpFog.near;
-                data[2] = _cmpFog.far;
-                _cmpFog.color.toArray(data, 4);
-            }
-            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentFog.#buffer);
-            crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, 0, RenderWebGLComponentFog.#data);
+    FudgeCore.RenderInjectorCoat = RenderInjectorCoat;
+    class RenderInjectorCoatTextured extends RenderInjectorCoat {
+        static useRenderData() {
+            super.useRenderData();
+            this.texture.useRenderData(FudgeCore.TEXTURE_LOCATION.COLOR.UNIT);
         }
     }
-    FudgeCore.RenderWebGLComponentFog = RenderWebGLComponentFog;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class RenderWebGLComponentCamera {
-        static #buffer;
-        static #data;
-        static initialize(_renderWebGL) {
-            const crc3 = _renderWebGL.getRenderingContext();
-            let blockSize = (16 + 16 + 16 + 3) * 4;
-            blockSize = Math.ceil(blockSize / 16) * 16;
-            RenderWebGLComponentCamera.#buffer = _renderWebGL.assert(crc3.createBuffer());
-            RenderWebGLComponentCamera.#data = new Float32Array(new ArrayBuffer(blockSize));
-            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentCamera.#buffer);
-            crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentCamera.#data.byteLength, WebGL2RenderingContext.DYNAMIC_DRAW);
-            crc3.bindBufferBase(WebGL2RenderingContext.UNIFORM_BUFFER, FudgeCore.UNIFORM_BLOCK.CAMERA.BINDING, RenderWebGLComponentCamera.#buffer);
-        }
-        static useRenderbuffer(_cmpCamera) {
-            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            const data = RenderWebGLComponentCamera.#data;
-            const mtxView = _cmpCamera.mtxCameraInverse;
-            const mtxProjection = _cmpCamera.mtxProjection;
-            const mtxViewProjection = _cmpCamera.mtxWorldToView;
-            const vctPosition = _cmpCamera.mtxWorld.translation;
-            mtxView.toArray(data, 0);
-            mtxProjection.toArray(data, 16);
-            mtxViewProjection.toArray(data, 32);
-            vctPosition.toArray(data, 48);
-            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentCamera.#buffer);
-            crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, 0, RenderWebGLComponentCamera.#data);
+    FudgeCore.RenderInjectorCoatTextured = RenderInjectorCoatTextured;
+    class RenderInjectorCoatRemissiveTexturedNormals extends RenderInjectorCoatTextured {
+        static useRenderData() {
+            super.useRenderData();
+            this.normalMap.useRenderData(FudgeCore.TEXTURE_LOCATION.NORMAL.UNIT);
         }
     }
-    FudgeCore.RenderWebGLComponentCamera = RenderWebGLComponentCamera;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class RenderWebGLComponentAmbientOcclusion {
-        static #dataCamera = new Float32Array(3);
-        static initialize(_renderWebGL) {
-            const crc3 = _renderWebGL.getRenderingContext();
-            RenderWebGLComponentAmbientOcclusion.texOut = _renderWebGL.texColor;
-            RenderWebGLComponentAmbientOcclusion.texNoise = _renderWebGL.createTexture(WebGL2RenderingContext.NEAREST, WebGL2RenderingContext.CLAMP_TO_EDGE);
-            RenderWebGLComponentAmbientOcclusion.fboOut = _renderWebGL.assert(crc3.createFramebuffer());
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentAmbientOcclusion.fboOut);
-            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.COLOR_ATTACHMENT0, WebGL2RenderingContext.TEXTURE_2D, RenderWebGLComponentAmbientOcclusion.texOut, 0);
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, null);
-        }
-        static draw(_cmpCamera, _cmpAmbientOcclusion) {
-            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            FudgeCore.ShaderAmbientOcclusion.useProgram();
-            FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderAmbientOcclusion, FudgeCore.RenderWebGL.texPosition, WebGL2RenderingContext.TEXTURE0, "u_texPosition");
-            FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderAmbientOcclusion, FudgeCore.RenderWebGL.texNormal, WebGL2RenderingContext.TEXTURE1, "u_texNormal");
-            FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderAmbientOcclusion, RenderWebGLComponentAmbientOcclusion.texNoise, WebGL2RenderingContext.TEXTURE2, "u_texNoise");
-            crc3.uniform1f(FudgeCore.ShaderAmbientOcclusion.uniforms["u_fNear"], _cmpCamera.near);
-            crc3.uniform1f(FudgeCore.ShaderAmbientOcclusion.uniforms["u_fFar"], _cmpCamera.far);
-            crc3.uniform1f(FudgeCore.ShaderAmbientOcclusion.uniforms["u_fBias"], _cmpAmbientOcclusion.bias);
-            crc3.uniform1f(FudgeCore.ShaderAmbientOcclusion.uniforms["u_fSampleRadius"], _cmpAmbientOcclusion.sampleRadius);
-            crc3.uniform1f(FudgeCore.ShaderAmbientOcclusion.uniforms["u_fAttenuationConstant"], _cmpAmbientOcclusion.attenuationConstant);
-            crc3.uniform1f(FudgeCore.ShaderAmbientOcclusion.uniforms["u_fAttenuationLinear"], _cmpAmbientOcclusion.attenuationLinear);
-            crc3.uniform1f(FudgeCore.ShaderAmbientOcclusion.uniforms["u_fAttenuationQuadratic"], _cmpAmbientOcclusion.attenuationQuadratic);
-            crc3.uniform2f(FudgeCore.ShaderAmbientOcclusion.uniforms["u_vctResolution"], FudgeCore.RenderWebGL.getCanvasRectangle().width, FudgeCore.RenderWebGL.getCanvasRectangle().height);
-            crc3.uniform3fv(FudgeCore.ShaderAmbientOcclusion.uniforms["u_vctCamera"], _cmpCamera.mtxWorld.translation.toArray(RenderWebGLComponentAmbientOcclusion.#dataCamera));
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentAmbientOcclusion.fboOut);
-            FudgeCore.RenderWebGL.setBlendMode(FudgeCore.BLEND.SUBTRACTIVE);
-            crc3.drawArrays(WebGL2RenderingContext.TRIANGLES, 0, 3);
-            FudgeCore.RenderWebGL.setBlendMode(FudgeCore.BLEND.TRANSPARENT);
-        }
-        static resize(_renderWebGL, _width, _height) {
-            const crc3 = _renderWebGL.getRenderingContext();
-            const canvasWidth = _width || 1;
-            const canvasHeight = _height || 1;
-            crc3.activeTexture(crc3.TEXTURE0);
-            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGLComponentAmbientOcclusion.texOut);
-            crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA, canvasWidth, canvasHeight, 0, WebGL2RenderingContext.RGBA, WebGL2RenderingContext.UNSIGNED_BYTE, null);
-            const nValues = canvasWidth * canvasHeight * 4;
-            const noiseData = new Uint8Array(nValues);
-            for (let i = 0; i < nValues; i += 4) {
-                noiseData[i] = Math.floor(Math.random() * 256);
-                noiseData[i + 1] = Math.floor(Math.random() * 256);
-                noiseData[i + 2] = Math.floor(Math.random() * 256);
-                noiseData[i + 3] = Math.floor(Math.random() * 256);
-            }
-            crc3.bindTexture(crc3.TEXTURE_2D, RenderWebGLComponentAmbientOcclusion.texNoise);
-            crc3.texImage2D(crc3.TEXTURE_2D, 0, crc3.RGBA, canvasWidth, canvasHeight, 0, crc3.RGBA, crc3.UNSIGNED_BYTE, noiseData);
-            crc3.bindTexture(crc3.TEXTURE_2D, null);
+    FudgeCore.RenderInjectorCoatRemissiveTexturedNormals = RenderInjectorCoatRemissiveTexturedNormals;
+    class RenderInjectorCoatToon extends RenderInjectorCoat {
+        static useRenderData() {
+            super.useRenderData();
+            this.texToon.useRenderData(FudgeCore.TEXTURE_LOCATION.TOON.UNIT);
         }
     }
-    FudgeCore.RenderWebGLComponentAmbientOcclusion = RenderWebGLComponentAmbientOcclusion;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class RenderWebGLComponentBloom {
-        static initialize(_renderWebGL) {
-            const crc3 = _renderWebGL.getRenderingContext();
-            RenderWebGLComponentBloom.textures = new Array(6);
-            RenderWebGLComponentBloom.fbos = new Array(6);
-            for (let i = 0; i < RenderWebGLComponentBloom.textures.length; i++) {
-                RenderWebGLComponentBloom.textures[i] = _renderWebGL.createTexture(WebGL2RenderingContext.LINEAR, WebGL2RenderingContext.CLAMP_TO_EDGE);
-                RenderWebGLComponentBloom.fbos[i] = _renderWebGL.assert(crc3.createFramebuffer());
-                crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentBloom.fbos[i]);
-                crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.COLOR_ATTACHMENT0, WebGL2RenderingContext.TEXTURE_2D, RenderWebGLComponentBloom.textures[i], 0);
-            }
-            RenderWebGLComponentBloom.fboOut = _renderWebGL.assert(crc3.createFramebuffer());
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentBloom.fboOut);
-            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.COLOR_ATTACHMENT0, WebGL2RenderingContext.TEXTURE_2D, _renderWebGL.texColor, 0);
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, null);
-        }
-        static draw(_cmpBloom) {
-            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            FudgeCore.ShaderBloom.useProgram();
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentBloom.fbos[0]);
-            FudgeCore.RenderWebGL.clear();
-            FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderBloom, FudgeCore.RenderWebGL.texColor, WebGL2RenderingContext.TEXTURE0, "u_texSource");
-            crc3.uniform1f(FudgeCore.ShaderBloom.uniforms["u_fThreshold"], _cmpBloom.threshold);
-            crc3.uniform1i(FudgeCore.ShaderBloom.uniforms["u_iMode"], 0);
-            crc3.drawArrays(WebGL2RenderingContext.TRIANGLES, 0, 3);
-            const canvasRectangle = FudgeCore.RenderWebGL.getCanvasRectangle();
-            const canvasWidth = canvasRectangle.width;
-            const canvasHeight = canvasRectangle.height;
-            const iterations = RenderWebGLComponentBloom.textures.length;
-            for (let i = 1, divisor = 2; i < iterations; i++, divisor *= 2) {
-                let width = Math.max(Math.round(canvasWidth / divisor), 1);
-                let height = Math.max(Math.round(canvasHeight / divisor), 1);
-                crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentBloom.fbos[i]);
-                crc3.viewport(0, 0, width, height);
-                FudgeCore.RenderWebGL.clear();
-                FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderBloom, RenderWebGLComponentBloom.textures[i - 1], WebGL2RenderingContext.TEXTURE0, "u_texSource");
-                crc3.uniform1i(FudgeCore.ShaderBloom.uniforms["u_iMode"], 1);
-                crc3.uniform2f(FudgeCore.ShaderBloom.uniforms["u_vctTexel"], 0.5 / width, 0.5 / height);
-                crc3.drawArrays(WebGL2RenderingContext.TRIANGLES, 0, 3);
-            }
-            FudgeCore.RenderWebGL.setBlendMode(FudgeCore.BLEND.ADDITIVE);
-            for (let i = iterations - 1, divisor = 2 ** (iterations - 2); i > 0; i--, divisor /= 2) {
-                let width = Math.max(Math.round(canvasWidth / divisor), 1);
-                let height = Math.max(Math.round(canvasHeight / divisor), 1);
-                crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentBloom.fbos[i - 1]);
-                crc3.viewport(0, 0, Math.round(width), Math.round(height));
-                FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderBloom, RenderWebGLComponentBloom.textures[i], WebGL2RenderingContext.TEXTURE0, "u_texSource");
-                crc3.uniform1i(FudgeCore.ShaderBloom.uniforms["u_iMode"], 2);
-                crc3.uniform2f(FudgeCore.ShaderBloom.uniforms["u_vctTexel"], 0.5 / width, 0.5 / height);
-                crc3.drawArrays(WebGL2RenderingContext.TRIANGLES, 0, 3);
-            }
-            crc3.viewport(0, 0, canvasWidth, canvasHeight);
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentBloom.fboOut);
-            FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderBloom, RenderWebGLComponentBloom.textures[0], WebGL2RenderingContext.TEXTURE0, "u_texSource");
-            crc3.uniform1i(FudgeCore.ShaderBloom.uniforms["u_iMode"], 3);
-            crc3.uniform1f(FudgeCore.ShaderBloom.uniforms["u_fIntensity"], _cmpBloom.intensity);
-            crc3.uniform1f(FudgeCore.ShaderBloom.uniforms["u_fHighlightDesaturation"], _cmpBloom.highlightDesaturation);
-            crc3.drawArrays(WebGL2RenderingContext.TRIANGLES, 0, 3);
-            FudgeCore.RenderWebGL.setBlendMode(FudgeCore.BLEND.TRANSPARENT);
-        }
-        static resize(_renderWebGL, _width, _height) {
-            const crc3 = _renderWebGL.getRenderingContext();
-            const canvasWidth = _width || 1;
-            const canvasHeight = _height || 1;
-            for (let i = 0, divisor = 1; i < RenderWebGLComponentBloom.textures.length; i++, divisor *= 2) {
-                let width = Math.max(Math.round(canvasWidth / divisor), 1);
-                let height = Math.max(Math.round(canvasHeight / divisor), 1);
-                crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGLComponentBloom.textures[i]);
-                crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA, width, height, 0, WebGL2RenderingContext.RGBA, WebGL2RenderingContext.UNSIGNED_BYTE, null);
-            }
-            crc3.bindTexture(crc3.TEXTURE_2D, null);
+    FudgeCore.RenderInjectorCoatToon = RenderInjectorCoatToon;
+    class RenderInjectorCoatToonTextured extends RenderInjectorCoatTextured {
+        static useRenderData() {
+            super.useRenderData();
+            this.texToon.useRenderData(FudgeCore.TEXTURE_LOCATION.TOON.UNIT);
         }
     }
-    FudgeCore.RenderWebGLComponentBloom = RenderWebGLComponentBloom;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class RenderWebGLComponentOutline {
-        static #dataColor;
-        static #dataColorOccluded;
-        static initialize(_renderWebGL) {
-            const crc3 = _renderWebGL.getRenderingContext();
-            RenderWebGLComponentOutline.#dataColor = new Float32Array(4);
-            RenderWebGLComponentOutline.#dataColorOccluded = new Float32Array(4);
-            RenderWebGLComponentOutline.texDepthStencil = _renderWebGL.createTexture(WebGL2RenderingContext.NEAREST, WebGL2RenderingContext.CLAMP_TO_EDGE);
-            RenderWebGLComponentOutline.fboDepthPass = _renderWebGL.assert(crc3.createFramebuffer());
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentOutline.fboDepthPass);
-            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.DEPTH_STENCIL_ATTACHMENT, WebGL2RenderingContext.TEXTURE_2D, RenderWebGLComponentOutline.texDepthStencil, 0);
-            RenderWebGLComponentOutline.texOut = _renderWebGL.texColor;
-            RenderWebGLComponentOutline.fboOut = _renderWebGL.assert(crc3.createFramebuffer());
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentOutline.fboOut);
-            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.COLOR_ATTACHMENT0, WebGL2RenderingContext.TEXTURE_2D, RenderWebGLComponentOutline.texOut, 0);
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, null);
-        }
-        static draw(_nodes, _cmpCamera, _cmpOutline) {
-            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentOutline.fboDepthPass);
-            FudgeCore.RenderWebGL.clear();
-            crc3.disable(WebGL2RenderingContext.BLEND);
-            for (let selected of _nodes)
-                for (const node of selected) {
-                    if (node.getComponent(FudgeCore.ComponentMesh)?.isActive && node.getComponent(FudgeCore.ComponentMaterial)?.isActive)
-                        FudgeCore.RenderWebGL.drawNode(node, _cmpCamera);
-                }
-            crc3.enable(WebGL2RenderingContext.BLEND);
-            FudgeCore.ShaderOutline.useProgram();
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentOutline.fboOut);
-            FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderOutline, RenderWebGLComponentOutline.texDepthStencil, WebGL2RenderingContext.TEXTURE0, "u_texDepthOutline");
-            FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderOutline, FudgeCore.RenderWebGL.texDepthStencil, WebGL2RenderingContext.TEXTURE1, "u_texDepthScene");
-            crc3.uniform4fv(FudgeCore.ShaderOutline.uniforms["u_vctColor"], _cmpOutline.color.toArray(RenderWebGLComponentOutline.#dataColor));
-            crc3.uniform4fv(FudgeCore.ShaderOutline.uniforms["u_vctColorOccluded"], _cmpOutline.colorOccluded.toArray(RenderWebGLComponentOutline.#dataColorOccluded));
-            const rectCanvas = FudgeCore.RenderWebGL.getCanvasRectangle();
-            crc3.uniform2f(FudgeCore.ShaderOutline.uniforms["u_vctTexel"], 1 / Math.round(rectCanvas.width), 1 / Math.round(rectCanvas.height));
-            crc3.drawArrays(WebGL2RenderingContext.TRIANGLES, 0, 3);
-        }
-        static resize(_renderWebGL, _width, _height) {
-            const crc3 = _renderWebGL.getRenderingContext();
-            const canvasWidth = _width || 1;
-            const canvasHeight = _height || 1;
-            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGLComponentOutline.texDepthStencil);
-            crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.DEPTH24_STENCIL8, canvasWidth, canvasHeight, 0, WebGL2RenderingContext.DEPTH_STENCIL, WebGL2RenderingContext.UNSIGNED_INT_24_8, null);
-        }
-    }
-    FudgeCore.RenderWebGLComponentOutline = RenderWebGLComponentOutline;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class RenderInjectorShader {
-        static decorate(_constructor, _context) {
-            Object.defineProperty(_constructor, _constructor.useProgram.name, {
-                value: RenderInjectorShader.useProgram
-            });
-            Object.defineProperty(_constructor, _constructor.createProgram.name, {
-                value: RenderInjectorShader.createProgram
-            });
-            Object.defineProperty(_constructor, _constructor.deleteProgram.name, {
-                value: RenderInjectorShader.deleteProgram
-            });
-        }
-        static useProgram() {
-            if (!this.program)
-                this.createProgram();
-            let crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            crc3.useProgram(this.program);
-        }
-        static deleteProgram() {
-            let crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            if (this.program) {
-                crc3.deleteProgram(this.program);
-                delete this.uniforms;
-                delete this.program;
-            }
-        }
-        static createProgram() {
-            FudgeCore.Debug.fudge("Create shader program", this.name);
-            let crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            let program = crc3.createProgram();
-            try {
-                let shdVertex = compileShader(this.getVertexShaderSource(), WebGL2RenderingContext.VERTEX_SHADER);
-                let shdFragment = compileShader(this.getFragmentShaderSource(), WebGL2RenderingContext.FRAGMENT_SHADER);
-                crc3.attachShader(program, FudgeCore.RenderWebGL.assert(shdVertex));
-                crc3.attachShader(program, FudgeCore.RenderWebGL.assert(shdFragment));
-                crc3.linkProgram(program);
-                let error = FudgeCore.RenderWebGL.assert(crc3.getProgramInfoLog(program));
-                if (error !== "") {
-                    throw new Error("Error linking Shader: " + error);
-                }
-                this.program = program;
-                this.uniforms = detectUniforms();
-                bindUniformBlock(program, FudgeCore.UNIFORM_BLOCK.LIGHTS.NAME, FudgeCore.UNIFORM_BLOCK.LIGHTS.BINDING);
-                bindUniformBlock(program, FudgeCore.UNIFORM_BLOCK.CAMERA.NAME, FudgeCore.UNIFORM_BLOCK.CAMERA.BINDING);
-                bindUniformBlock(program, FudgeCore.UNIFORM_BLOCK.MATERIAL.NAME, FudgeCore.UNIFORM_BLOCK.MATERIAL.BINDING);
-                bindUniformBlock(program, FudgeCore.UNIFORM_BLOCK.NODE.NAME, FudgeCore.UNIFORM_BLOCK.NODE.BINDING);
-                bindUniformBlock(program, FudgeCore.UNIFORM_BLOCK.SKIN.NAME, FudgeCore.UNIFORM_BLOCK.SKIN.BINDING);
-                bindUniformBlock(program, FudgeCore.UNIFORM_BLOCK.FOG.NAME, FudgeCore.UNIFORM_BLOCK.FOG.BINDING);
-                crc3.useProgram(this.program);
-                let uniform = this.uniforms[FudgeCore.TEXTURE_LOCATION.COLOR.UNIFORM];
-                if (uniform)
-                    crc3.uniform1i(uniform, FudgeCore.TEXTURE_LOCATION.COLOR.INDEX);
-                uniform = this.uniforms[FudgeCore.TEXTURE_LOCATION.NORMAL.UNIFORM];
-                if (uniform)
-                    crc3.uniform1i(uniform, FudgeCore.TEXTURE_LOCATION.NORMAL.INDEX);
-                uniform = this.uniforms[FudgeCore.TEXTURE_LOCATION.TOON.UNIFORM];
-                if (uniform)
-                    crc3.uniform1i(uniform, FudgeCore.TEXTURE_LOCATION.TOON.INDEX);
-                uniform = this.uniforms[FudgeCore.TEXTURE_LOCATION.PARTICLE.UNIFORM];
-                if (uniform)
-                    crc3.uniform1i(uniform, FudgeCore.TEXTURE_LOCATION.PARTICLE.INDEX);
-            }
-            catch (_error) {
-                FudgeCore.Debug.error(_error);
-                debugger;
-            }
-            function compileShader(_shaderCode, _shaderType) {
-                let webGLShader = crc3.createShader(_shaderType);
-                crc3.shaderSource(webGLShader, _shaderCode);
-                crc3.compileShader(webGLShader);
-                let error = FudgeCore.RenderWebGL.assert(crc3.getShaderInfoLog(webGLShader));
-                if (error !== "") {
-                    FudgeCore.Debug.log(_shaderCode);
-                    throw new Error("Error compiling shader: " + error);
-                }
-                if (!crc3.getShaderParameter(webGLShader, WebGL2RenderingContext.COMPILE_STATUS)) {
-                    alert(crc3.getShaderInfoLog(webGLShader));
-                    return null;
-                }
-                return webGLShader;
-            }
-            function detectUniforms() {
-                let detectedUniforms = {};
-                let uniformCount = crc3.getProgramParameter(program, WebGL2RenderingContext.ACTIVE_UNIFORMS);
-                for (let i = 0; i < uniformCount; i++) {
-                    let info = FudgeCore.RenderWebGL.assert(crc3.getActiveUniform(program, i));
-                    if (!info) {
-                        break;
-                    }
-                    let location = crc3.getUniformLocation(program, info.name);
-                    if (location)
-                        detectedUniforms[info.name] = FudgeCore.RenderWebGL.assert(location);
-                }
-                return detectedUniforms;
-            }
-            function bindUniformBlock(_program, _uniformBlockName, _uniformBlockBinding) {
-                let blockIndex = crc3.getUniformBlockIndex(_program, _uniformBlockName);
-                if (blockIndex == WebGL2RenderingContext.INVALID_INDEX)
-                    return;
-                let referencedByVertexShader = crc3.getActiveUniformBlockParameter(_program, blockIndex, WebGL2RenderingContext.UNIFORM_BLOCK_REFERENCED_BY_VERTEX_SHADER);
-                let referencedByFragmentShader = crc3.getActiveUniformBlockParameter(_program, blockIndex, WebGL2RenderingContext.UNIFORM_BLOCK_REFERENCED_BY_FRAGMENT_SHADER);
-                if (!referencedByVertexShader && !referencedByFragmentShader)
-                    return;
-                crc3.uniformBlockBinding(_program, blockIndex, _uniformBlockBinding);
-            }
-        }
-    }
-    FudgeCore.RenderInjectorShader = RenderInjectorShader;
+    FudgeCore.RenderInjectorCoatToonTextured = RenderInjectorCoatToonTextured;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
@@ -4798,931 +4655,646 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    let ParticleData;
-    (function (ParticleData) {
-        let FUNCTION;
-        (function (FUNCTION) {
-            FUNCTION["ADDITION"] = "addition";
-            FUNCTION["SUBTRACTION"] = "subtraction";
-            FUNCTION["MULTIPLICATION"] = "multiplication";
-            FUNCTION["DIVISION"] = "division";
-            FUNCTION["MODULO"] = "modulo";
-            FUNCTION["POWER"] = "power";
-            FUNCTION["POLYNOMIAL3"] = "polynomial3";
-            FUNCTION["SQUARE_ROOT"] = "squareRoot";
-            FUNCTION["RANDOM"] = "random";
-            FUNCTION["RANDOM_RANGE"] = "randomRange";
-        })(FUNCTION = ParticleData.FUNCTION || (ParticleData.FUNCTION = {}));
-        ParticleData.FUNCTION_MINIMUM_PARAMETERS = {
-            [ParticleData.FUNCTION.ADDITION]: 2,
-            [ParticleData.FUNCTION.SUBTRACTION]: 2,
-            [ParticleData.FUNCTION.MULTIPLICATION]: 2,
-            [ParticleData.FUNCTION.DIVISION]: 2,
-            [ParticleData.FUNCTION.MODULO]: 2,
-            [ParticleData.FUNCTION.POWER]: 2,
-            [ParticleData.FUNCTION.POLYNOMIAL3]: 5,
-            [ParticleData.FUNCTION.SQUARE_ROOT]: 1,
-            [ParticleData.FUNCTION.RANDOM]: 0,
-            [ParticleData.FUNCTION.RANDOM_RANGE]: 2
-        };
-        ParticleData.PREDEFINED_VARIABLES = {
-            systemDuration: "u_fParticleSystemDuration",
-            systemSize: "u_fParticleSystemSize",
-            systemTime: "u_fParticleSystemTime",
-            particleId: "fParticleId"
-        };
-    })(ParticleData = FudgeCore.ParticleData || (FudgeCore.ParticleData = {}));
-    class RenderInjectorShaderParticleSystem {
-        static {
-            this.FUNCTIONS = {
-                [ParticleData.FUNCTION.ADDITION]: (_parameters) => {
-                    return `(${_parameters.reduce((_accumulator, _value) => `${_accumulator} + ${_value}`)})`;
-                },
-                [ParticleData.FUNCTION.SUBTRACTION]: (_parameters) => {
-                    return `(${_parameters.reduce((_accumulator, _value) => `${_accumulator} - ${_value}`)})`;
-                },
-                [ParticleData.FUNCTION.MULTIPLICATION]: (_parameters) => {
-                    return `(${_parameters.reduce((_accumulator, _value) => `${_accumulator} * ${_value}`)})`;
-                },
-                [ParticleData.FUNCTION.DIVISION]: (_parameters) => {
-                    return `(${_parameters[0]} / ${_parameters[1]})`;
-                },
-                [ParticleData.FUNCTION.MODULO]: (_parameters) => {
-                    return `(${_parameters.reduce((_accumulator, _value) => `mod(${_accumulator}, ${_value})`)})`;
-                },
-                [ParticleData.FUNCTION.POWER]: (_parameters) => {
-                    return `pow(${_parameters[0]}, ${_parameters[1]})`;
-                },
-                [ParticleData.FUNCTION.POLYNOMIAL3]: (_parameters) => {
-                    let x = _parameters[0];
-                    let a = _parameters[1];
-                    let b = _parameters[2];
-                    let c = _parameters[3];
-                    let d = _parameters[4];
-                    return `(${a} * pow(${x}, 3.0) + ${b} * pow(${x}, 2.0) + ${c} * ${x} + ${d})`;
-                },
-                [ParticleData.FUNCTION.SQUARE_ROOT]: (_parameters) => {
-                    let x = _parameters[0];
-                    return `sqrt(${x})`;
-                },
-                [ParticleData.FUNCTION.RANDOM]: (_parameters) => {
-                    return `fetchRandomNumber(${(RenderInjectorShaderParticleSystem.randomNumberIndexOffset++).toFixed(0)}, iParticleSystemRandomNumbersSize, iParticleSystemRandomNumbersLength)`;
-                },
-                [ParticleData.FUNCTION.RANDOM_RANGE]: (_parameters) => {
-                    return `(${RenderInjectorShaderParticleSystem.FUNCTIONS["random"]()} * (${_parameters[1]} - ${_parameters[0]}) + ${_parameters[0]})`;
-                }
-            };
-        }
-        static { this.randomNumberIndexOffset = 0; }
+    class RenderInjectorShader {
+        static { this.activeProgram = null; }
         static decorate(_constructor, _context) {
-            FudgeCore.RenderInjectorShader.decorate(_constructor.prototype, _context);
-            Object.defineProperty(_constructor.prototype, _constructor.prototype.getVertexShaderSource.name, {
-                value: RenderInjectorShaderParticleSystem.getVertexShaderSource
+            Object.defineProperty(_constructor, _constructor.useProgram.name, {
+                value: RenderInjectorShader.useProgram
             });
-            Object.defineProperty(_constructor.prototype, _constructor.prototype.getFragmentShaderSource.name, {
-                value: RenderInjectorShaderParticleSystem.getFragmentShaderSource
+            Object.defineProperty(_constructor, _constructor.createProgram.name, {
+                value: RenderInjectorShader.createProgram
+            });
+            Object.defineProperty(_constructor, _constructor.deleteProgram.name, {
+                value: RenderInjectorShader.deleteProgram
             });
         }
-        static getVertexShaderSource() {
-            let data = this.data;
-            let mtxLocal = data?.mtxLocal;
-            let mtxWorld = data?.mtxWorld;
-            RenderInjectorShaderParticleSystem.randomNumberIndexOffset = 0;
-            let source = this.vertexShaderSource
-                .replace("#version 300 es", `#version 300 es\n#define ${this.define[0]}${data.color ? "\n#define PARTICLE_COLOR" : ""}`)
-                .replace("/*$variables*/", RenderInjectorShaderParticleSystem.generateVariables(data?.variables, data?.variableNames))
-                .replace("/*$mtxLocal*/", RenderInjectorShaderParticleSystem.generateTransformations(mtxLocal, "Local"))
-                .replace("/*$mtxLocal*/", mtxLocal && mtxLocal.length > 0 ? "* mtxLocal" : "")
-                .replace("/*$mtxWorld*/", RenderInjectorShaderParticleSystem.generateTransformations(mtxWorld, "World"))
-                .replace("/*$mtxWorld*/", mtxWorld && mtxWorld.length > 0 ? "mtxWorld *" : "")
-                .replaceAll("/*$color*/", RenderInjectorShaderParticleSystem.generateColor(data?.color));
-            return source;
+        static decorateMethod(_method, _context) {
+            const method = Reflect.get(this, _context.name);
+            return method;
         }
-        static getFragmentShaderSource() {
-            return this.fragmentShaderSource.replace("#version 300 es", `#version 300 es\n#define ${this.define[0]}${this.data.color ? "\n#define PARTICLE_COLOR" : ""}`);
-        }
-        static generateVariables(_variables, _variableNames) {
-            if (!_variables)
-                return "";
-            return _variables
-                .map((_variable, _index) => ({ name: "fParticleSystemVariable_" + _variableNames[_index], value: RenderInjectorShaderParticleSystem.generateExpression(_variable) }))
-                .map(_variable => `float ${_variable.name} = ${_variable.value};`)
-                .reduce((_accumulator, _code) => `${_accumulator}\n${_code}`, "");
-        }
-        static generateTransformations(_transformations, _localOrWorld) {
-            if (!_transformations || _transformations.length == 0)
-                return "";
-            let transformations = _transformations
-                .map(_data => {
-                let isScale = _data.transformation === "scale";
-                let [x, y, z] = [_data.parameters[0], _data.parameters[1], _data.parameters[2]]
-                    .map((_value) => _value ? RenderInjectorShaderParticleSystem.generateExpression(_value) : (isScale ? "1.0" : "0.0"));
-                return [_data.transformation, x, y, z];
-            });
-            let code = "";
-            code += transformations
-                .map(([_transformation, _x, _y, _z], _index) => {
-                let rotateId = _index + _localOrWorld;
-                if (_transformation == "rotate") {
-                    let toRadians = (_value) => `${_value} * ${FudgeCore.Calc.deg2rad}`;
-                    return `float fXRadians${rotateId} = ${toRadians(_x)};
-              float fYRadians${rotateId} = ${toRadians(_y)};
-              float fZRadians${rotateId} = ${toRadians(_z)};
-              float fSinX${rotateId} = sin(fXRadians${rotateId});
-              float fCosX${rotateId} = cos(fXRadians${rotateId}); 
-              float fSinY${rotateId} = sin(fYRadians${rotateId});
-              float fCosY${rotateId} = cos(fYRadians${rotateId});
-              float fSinZ${rotateId} = sin(fZRadians${rotateId});
-              float fCosZ${rotateId} = cos(fZRadians${rotateId});\n`;
-                }
-                else
-                    return "";
-            })
-                .filter((_transformation) => _transformation != "")
-                .reduce((_accumulator, _code) => `${_accumulator}\n${_code}`, "");
-            code += "\n";
-            code += `mat4 mtx${_localOrWorld} = `;
-            code += transformations
-                .map(([_transformation, _x, _y, _z], _index) => {
-                let rotateId = _index + _localOrWorld;
-                switch (_transformation) {
-                    case "translate":
-                        return `mat4(
-              1.0, 0.0, 0.0, 0.0,
-              0.0, 1.0, 0.0, 0.0,
-              0.0, 0.0, 1.0, 0.0,
-              ${_x}, ${_y}, ${_z}, 1.0)`;
-                    case "rotate":
-                        return `mat4(
-              fCosZ${rotateId} * fCosY${rotateId}, fSinZ${rotateId} * fCosY${rotateId}, -fSinY${rotateId}, 0.0,
-              fCosZ${rotateId} * fSinY${rotateId} * fSinX${rotateId} - fSinZ${rotateId} * fCosX${rotateId}, fSinZ${rotateId} * fSinY${rotateId} * fSinX${rotateId} + fCosZ${rotateId} * fCosX${rotateId}, fCosY${rotateId} * fSinX${rotateId}, 0.0,
-              fCosZ${rotateId} * fSinY${rotateId} * fCosX${rotateId} + fSinZ${rotateId} * fSinX${rotateId}, fSinZ${rotateId} * fSinY${rotateId} * fCosX${rotateId} - fCosZ${rotateId} * fSinX${rotateId}, fCosY${rotateId} * fCosX${rotateId}, 0.0,
-              0.0, 0.0, 0.0, 1.0
-              )`;
-                    case "scale":
-                        return `mat4(
-              ${_x}, 0.0, 0.0, 0.0,
-              0.0, ${_y}, 0.0, 0.0,
-              0.0, 0.0, ${_z}, 0.0,
-              0.0, 0.0, 0.0, 1.0
-              )`;
-                    default:
-                        throw `Error in ${FudgeCore.ParticleSystem.name}: "${_transformation}" is not a transformation`;
-                }
-            })
-                .reduce((_accumulator, _code) => `${_accumulator} * \n${_code}`);
-            code += ";\n";
-            return code;
-        }
-        static generateColor(_color) {
-            if (!_color)
-                return "";
-            let rgba = [_color[0], _color[1], _color[2], _color[3]]
-                .map((_value) => _value ? RenderInjectorShaderParticleSystem.generateExpression(_value) : "1.0")
-                .join(", ");
-            return `vec4(${rgba});`;
-        }
-        static generateExpression(_expression) {
-            if (ParticleData.isFunction(_expression)) {
-                let parameters = [];
-                for (let param of _expression.parameters) {
-                    parameters.push(RenderInjectorShaderParticleSystem.generateExpression(param));
-                }
-                return RenderInjectorShaderParticleSystem.generateFunction(_expression.function, parameters);
-            }
-            if (ParticleData.isVariable(_expression)) {
-                return ParticleData.PREDEFINED_VARIABLES[_expression.value] || "fParticleSystemVariable_" + _expression.value;
-            }
-            if (ParticleData.isConstant(_expression)) {
-                let value = _expression.value.toString();
-                return `${value}${value.includes(".") ? "" : ".0"}`;
-            }
-            if (ParticleData.isCode(_expression)) {
-                let code = _expression.code
-                    .replaceAll(/\b[a-zA-z]+\w*(?!\()\b/g, (_match) => ParticleData.PREDEFINED_VARIABLES[_match] || "fParticleSystemVariable_" + _match)
-                    .replaceAll(/(?<!\.)\b\d+\b(?!\.)/g, (_match) => _match + ".0");
-                code = RenderInjectorShaderParticleSystem.replaceFunctions(code);
-                return code;
-            }
-            throw `Error in ${FudgeCore.ParticleSystem.name}: invalid node structure in particle system serialization`;
-        }
-        static generateFunction(_function, _parameters) {
-            if (_parameters.length < ParticleData.FUNCTION_MINIMUM_PARAMETERS[_function])
-                throw `Error in ${FudgeCore.ParticleSystem.name}: "${_function}" needs at least ${ParticleData.FUNCTION_MINIMUM_PARAMETERS[_function]} parameters`;
-            if (Object.values(ParticleData.FUNCTION).includes(_function))
-                return RenderInjectorShaderParticleSystem.FUNCTIONS[_function](_parameters);
-            else
-                throw `Error in ${FudgeCore.ParticleSystem.name}: "${_function}" is not an operation`;
-        }
-        static replaceFunctions(_code) {
-            let functionRegex = /\b[a-zA-z_]+\w*\(/g;
-            let match;
-            while ((match = functionRegex.exec(_code)) != null) {
-                let functionGenerator = RenderInjectorShaderParticleSystem.FUNCTIONS[match[0].slice(0, -1)];
-                if (!functionGenerator)
-                    continue;
-                let commaIndices = [];
-                let openBrackets = 1;
-                let argumentsLastIndex = functionRegex.lastIndex;
-                while (openBrackets > 0) {
-                    switch (_code[argumentsLastIndex]) {
-                        case "(":
-                            openBrackets++;
-                            break;
-                        case ")":
-                            openBrackets--;
-                            break;
-                        case ",":
-                            if (openBrackets == 1)
-                                commaIndices.push(argumentsLastIndex);
-                            break;
-                    }
-                    argumentsLastIndex++;
-                }
-                let args = [functionRegex.lastIndex - 1, ...commaIndices, argumentsLastIndex - 1].reduce((_accumulator, _position, _index, _positions) => {
-                    return _index == _positions.length - 1 ?
-                        _accumulator :
-                        _accumulator.concat(_code.slice(_position + 1, _positions[_index + 1]).trim());
-                }, []);
-                functionRegex.lastIndex = match.index;
-                _code = `${_code.slice(0, match.index)}(${functionGenerator(args)})${_code.slice(argumentsLastIndex)}`;
-            }
-            return _code;
-        }
-    }
-    FudgeCore.RenderInjectorShaderParticleSystem = RenderInjectorShaderParticleSystem;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class RenderInjectorComponentParticleSystem {
-        static decorate(_method, _context) {
-            return Reflect.get(this, _context.name);
-        }
-        static useRenderData() {
-            let crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            if (this.renderData) {
-                crc3.activeTexture(FudgeCore.TEXTURE_LOCATION.PARTICLE.UNIT);
-                crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, this.renderData);
+        static useProgram() {
+            if (!this.program)
+                this.createProgram();
+            const program = this.program;
+            if (RenderInjectorShader.activeProgram == program)
                 return;
+            RenderInjectorShader.activeProgram = program;
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.useProgram(program);
+        }
+        static deleteProgram() {
+            let crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            if (this.program) {
+                if (RenderInjectorShader.activeProgram == this.program)
+                    RenderInjectorShader.activeProgram = null;
+                crc3.deleteProgram(this.program);
+                delete this.uniforms;
+                delete this.program;
             }
-            const texture = FudgeCore.Render.assert(crc3.createTexture());
-            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, texture);
-            let textureSize = Math.ceil(Math.sqrt(this.size));
-            textureSize = Math.min(textureSize, crc3.getParameter(crc3.MAX_TEXTURE_SIZE));
-            let randomNumbers = [];
-            for (let i = 0; i < textureSize * textureSize; i++)
-                randomNumbers.push(Math.random());
+        }
+        static createProgram() {
+            FudgeCore.Debug.fudge("Create shader program", this.name);
+            let crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            let program = crc3.createProgram();
             try {
-                crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.R32F, textureSize, textureSize, 0, WebGL2RenderingContext.RED, WebGL2RenderingContext.FLOAT, Float32Array.from(randomNumbers));
+                let shdVertex = compileShader(this.getVertexShaderSource(), WebGL2RenderingContext.VERTEX_SHADER);
+                let shdFragment = compileShader(this.getFragmentShaderSource(), WebGL2RenderingContext.FRAGMENT_SHADER);
+                crc3.attachShader(program, FudgeCore.RenderWebGL.assert(shdVertex));
+                crc3.attachShader(program, FudgeCore.RenderWebGL.assert(shdFragment));
+                crc3.linkProgram(program);
+                let error = FudgeCore.RenderWebGL.assert(crc3.getProgramInfoLog(program));
+                if (error !== "") {
+                    throw new Error("Error linking Shader: " + error);
+                }
+                this.program = program;
+                this.uniforms = detectUniforms();
+                bindUniformBlock(program, FudgeCore.UNIFORM_BLOCK.LIGHTS.NAME, FudgeCore.UNIFORM_BLOCK.LIGHTS.BINDING);
+                bindUniformBlock(program, FudgeCore.UNIFORM_BLOCK.VIEW.NAME, FudgeCore.UNIFORM_BLOCK.VIEW.BINDING);
+                bindUniformBlock(program, FudgeCore.UNIFORM_BLOCK.MATERIAL.NAME, FudgeCore.UNIFORM_BLOCK.MATERIAL.BINDING);
+                bindUniformBlock(program, FudgeCore.UNIFORM_BLOCK.OBJECT.NAME, FudgeCore.UNIFORM_BLOCK.OBJECT.BINDING);
+                bindUniformBlock(program, FudgeCore.UNIFORM_BLOCK.SKELETON.NAME, FudgeCore.UNIFORM_BLOCK.SKELETON.BINDING);
+                bindUniformBlock(program, FudgeCore.UNIFORM_BLOCK.FOG.NAME, FudgeCore.UNIFORM_BLOCK.FOG.BINDING);
+                bindUniformBlock(program, FudgeCore.UNIFORM_BLOCK.SHADOWS.NAME, FudgeCore.UNIFORM_BLOCK.SHADOWS.BINDING);
+                crc3.useProgram(this.program);
+                let uniform = this.uniforms[FudgeCore.TEXTURE_LOCATION.COLOR.UNIFORM];
+                if (uniform)
+                    crc3.uniform1i(uniform, FudgeCore.TEXTURE_LOCATION.COLOR.INDEX);
+                uniform = this.uniforms[FudgeCore.TEXTURE_LOCATION.NORMAL.UNIFORM];
+                if (uniform)
+                    crc3.uniform1i(uniform, FudgeCore.TEXTURE_LOCATION.NORMAL.INDEX);
+                uniform = this.uniforms[FudgeCore.TEXTURE_LOCATION.TOON.UNIFORM];
+                if (uniform)
+                    crc3.uniform1i(uniform, FudgeCore.TEXTURE_LOCATION.TOON.INDEX);
+                uniform = this.uniforms[FudgeCore.TEXTURE_LOCATION.PARTICLE.UNIFORM];
+                if (uniform)
+                    crc3.uniform1i(uniform, FudgeCore.TEXTURE_LOCATION.PARTICLE.INDEX);
+                uniform = this.uniforms[FudgeCore.TEXTURE_LOCATION.SHADOW_MAP.UNIFORM];
+                if (uniform)
+                    crc3.uniform1i(uniform, FudgeCore.TEXTURE_LOCATION.SHADOW_MAP.INDEX);
             }
             catch (_error) {
                 FudgeCore.Debug.error(_error);
+                debugger;
             }
-            crc3.texParameteri(crc3.TEXTURE_2D, crc3.TEXTURE_MIN_FILTER, crc3.NEAREST);
-            crc3.texParameteri(crc3.TEXTURE_2D, crc3.TEXTURE_MAG_FILTER, crc3.NEAREST);
-            this.renderData = texture;
-            this.useRenderData();
-        }
-        static deleteRenderData() {
-            if (!this.renderData)
-                return;
-            let crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, null);
-            crc3.deleteTexture(this.renderData);
-            delete this.renderData;
-        }
-    }
-    FudgeCore.RenderInjectorComponentParticleSystem = RenderInjectorComponentParticleSystem;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class Recycler {
-        static { this.depot = {}; }
-        static get(_t) {
-            let instances = Recycler.depot[_t.name];
-            if (instances?.length > 0) {
-                let instance = instances.pop();
-                instance.recycle?.();
-                return instance;
-            }
-            else
-                return new _t();
-        }
-        static reuse(_t) {
-            return Recycler.depot[_t.name]?.pop() ?? new _t();
-        }
-        static store(_instance) {
-            (Recycler.depot[_instance.constructor.name] ??= new FudgeCore.RecycableArray()).push(_instance);
-        }
-        static dump(_t) {
-            Recycler.depot[_t.name] = new FudgeCore.RecycableArray();
-        }
-        static dumpAll() {
-            Recycler.depot = {};
-        }
-    }
-    FudgeCore.Recycler = Recycler;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    let ORIGIN2D;
-    (function (ORIGIN2D) {
-        ORIGIN2D[ORIGIN2D["TOPLEFT"] = 0] = "TOPLEFT";
-        ORIGIN2D[ORIGIN2D["TOPCENTER"] = 1] = "TOPCENTER";
-        ORIGIN2D[ORIGIN2D["TOPRIGHT"] = 2] = "TOPRIGHT";
-        ORIGIN2D[ORIGIN2D["CENTERLEFT"] = 16] = "CENTERLEFT";
-        ORIGIN2D[ORIGIN2D["CENTER"] = 17] = "CENTER";
-        ORIGIN2D[ORIGIN2D["CENTERRIGHT"] = 18] = "CENTERRIGHT";
-        ORIGIN2D[ORIGIN2D["BOTTOMLEFT"] = 32] = "BOTTOMLEFT";
-        ORIGIN2D[ORIGIN2D["BOTTOMCENTER"] = 33] = "BOTTOMCENTER";
-        ORIGIN2D[ORIGIN2D["BOTTOMRIGHT"] = 34] = "BOTTOMRIGHT";
-    })(ORIGIN2D = FudgeCore.ORIGIN2D || (FudgeCore.ORIGIN2D = {}));
-    let Rectangle = (() => {
-        let _classSuper = FudgeCore.Mutable;
-        let _position_decorators;
-        let _position_initializers = [];
-        let _position_extraInitializers = [];
-        let _size_decorators;
-        let _size_initializers = [];
-        let _size_extraInitializers = [];
-        return class Rectangle extends _classSuper {
-            static {
-                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
-                _position_decorators = [FudgeCore.edit(FudgeCore.Vector2)];
-                _size_decorators = [FudgeCore.edit(FudgeCore.Vector2)];
-                __esDecorate(null, null, _position_decorators, { kind: "field", name: "position", static: false, private: false, access: { has: obj => "position" in obj, get: obj => obj.position, set: (obj, value) => { obj.position = value; } }, metadata: _metadata }, _position_initializers, _position_extraInitializers);
-                __esDecorate(null, null, _size_decorators, { kind: "field", name: "size", static: false, private: false, access: { has: obj => "size" in obj, get: obj => obj.size, set: (obj, value) => { obj.size = value; } }, metadata: _metadata }, _size_initializers, _size_extraInitializers);
-                if (_metadata)
-                    Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
-            }
-            constructor(_x = 0, _y = 0, _width = 1, _height = 1, _origin = ORIGIN2D.TOPLEFT) {
-                super();
-                this.position = __runInitializers(this, _position_initializers, FudgeCore.Recycler.get(FudgeCore.Vector2));
-                this.size = (__runInitializers(this, _position_extraInitializers), __runInitializers(this, _size_initializers, FudgeCore.Recycler.get(FudgeCore.Vector2)));
-                __runInitializers(this, _size_extraInitializers);
-                this.setPositionAndSize(_x, _y, _width, _height, _origin);
-            }
-            static GET(_x = 0, _y = 0, _width = 1, _height = 1, _origin = ORIGIN2D.TOPLEFT, _out = FudgeCore.Recycler.reuse(Rectangle)) {
-                return _out.setPositionAndSize(_x, _y, _width, _height, _origin);
-            }
-            get x() {
-                return this.position.x;
-            }
-            set x(_x) {
-                this.position.x = _x;
-            }
-            get y() {
-                return this.position.y;
-            }
-            set y(_y) {
-                this.position.y = _y;
-            }
-            get width() {
-                return this.size.x;
-            }
-            set width(_width) {
-                this.size.x = _width;
-            }
-            get height() {
-                return this.size.y;
-            }
-            set height(_height) {
-                this.size.y = _height;
-            }
-            get left() {
-                if (this.size.x > 0)
-                    return this.position.x;
-                return (this.position.x + this.size.x);
-            }
-            set left(_value) {
-                this.size.x = this.right - _value;
-                this.position.x = _value;
-            }
-            get top() {
-                if (this.size.y > 0)
-                    return this.position.y;
-                return (this.position.y + this.size.y);
-            }
-            set top(_value) {
-                this.size.y = this.bottom - _value;
-                this.position.y = _value;
-            }
-            get right() {
-                if (this.size.x > 0)
-                    return (this.position.x + this.size.x);
-                return this.position.x;
-            }
-            set right(_value) {
-                this.size.x = this.position.x + _value;
-            }
-            get bottom() {
-                if (this.size.y > 0)
-                    return (this.position.y + this.size.y);
-                return this.position.y;
-            }
-            set bottom(_value) {
-                this.size.y = this.position.y + _value;
-            }
-            get clone() {
-                return FudgeCore.Recycler.reuse(Rectangle).copy(this);
-            }
-            recycle() {
-                this.setPositionAndSize();
-            }
-            equals(_compare, _tolerance = Number.EPSILON) {
-                return Math.abs(this.x - _compare.x) <= _tolerance &&
-                    Math.abs(this.y - _compare.y) <= _tolerance &&
-                    Math.abs(this.width - _compare.width) <= _tolerance &&
-                    Math.abs(this.height - _compare.height) <= _tolerance;
-            }
-            copy(_rect) {
-                return this.setPositionAndSize(_rect.x, _rect.y, _rect.width, _rect.height);
-            }
-            setPositionAndSize(_x = 0, _y = 0, _width = 1, _height = 1, _origin = ORIGIN2D.TOPLEFT) {
-                return this.set(_x, _y, _width, _height, _origin);
-            }
-            set(_x = 0, _y = 0, _width = 1, _height = 1, _origin = ORIGIN2D.TOPLEFT) {
-                this.size.set(_width, _height);
-                switch (_origin & 0x03) {
-                    case 0x00:
-                        this.position.x = _x;
-                        break;
-                    case 0x01:
-                        this.position.x = _x - _width / 2;
-                        break;
-                    case 0x02:
-                        this.position.x = _x - _width;
-                        break;
+            function compileShader(_shaderCode, _shaderType) {
+                let webGLShader = crc3.createShader(_shaderType);
+                crc3.shaderSource(webGLShader, _shaderCode);
+                crc3.compileShader(webGLShader);
+                let error = FudgeCore.RenderWebGL.assert(crc3.getShaderInfoLog(webGLShader));
+                if (error !== "") {
+                    FudgeCore.Debug.log(_shaderCode);
+                    throw new Error("Error compiling shader: " + error);
                 }
-                switch (_origin & 0x30) {
-                    case 0x00:
-                        this.position.y = _y;
-                        break;
-                    case 0x10:
-                        this.position.y = _y - _height / 2;
-                        break;
-                    case 0x20:
-                        this.position.y = _y - _height;
-                        break;
-                }
-                return this;
-            }
-            pointToRect(_point, _target, _out = FudgeCore.Recycler.reuse(FudgeCore.Vector2)) {
-                _out.copy(_point);
-                _out.subtract(this.position);
-                _out.x *= _target.width / this.width;
-                _out.y *= _target.height / this.height;
-                _out.add(_target.position);
-                return _out;
-            }
-            isInside(_point) {
-                return (_point.x >= this.left && _point.x <= this.right && _point.y >= this.top && _point.y <= this.bottom);
-            }
-            collides(_rect) {
-                if (this.left > _rect.right)
-                    return false;
-                if (this.right < _rect.left)
-                    return false;
-                if (this.top > _rect.bottom)
-                    return false;
-                if (this.bottom < _rect.top)
-                    return false;
-                return true;
-            }
-            covers(_rect) {
-                if (this.left > _rect.left)
-                    return false;
-                if (this.right < _rect.right)
-                    return false;
-                if (this.top > _rect.top)
-                    return false;
-                if (this.bottom < _rect.bottom)
-                    return false;
-                return true;
-            }
-            getIntersection(_rect, _out = FudgeCore.Recycler.reuse(Rectangle)) {
-                if (!this.collides(_rect))
+                if (!crc3.getShaderParameter(webGLShader, WebGL2RenderingContext.COMPILE_STATUS)) {
+                    alert(crc3.getShaderInfoLog(webGLShader));
                     return null;
-                _out.x = Math.max(this.left, _rect.left);
-                _out.y = Math.max(this.top, _rect.top);
-                _out.width = Math.min(this.right, _rect.right) - _out.x;
-                _out.height = Math.min(this.bottom, _rect.bottom) - _out.y;
-                return _out;
+                }
+                return webGLShader;
             }
-            toString() {
-                return `ƒ.Rectangle(position:${this.position.toString()}, size:${this.size.toString()}, left:${this.left.toPrecision(5)}, top:${this.top.toPrecision(5)}, right:${this.right.toPrecision(5)}, bottom:${this.bottom.toPrecision(5)})`;
+            function detectUniforms() {
+                let detectedUniforms = {};
+                let uniformCount = crc3.getProgramParameter(program, WebGL2RenderingContext.ACTIVE_UNIFORMS);
+                for (let i = 0; i < uniformCount; i++) {
+                    let info = FudgeCore.RenderWebGL.assert(crc3.getActiveUniform(program, i));
+                    if (!info) {
+                        break;
+                    }
+                    let location = crc3.getUniformLocation(program, info.name);
+                    if (location)
+                        detectedUniforms[info.name] = FudgeCore.RenderWebGL.assert(location);
+                }
+                return detectedUniforms;
             }
-            serialize() {
-                return FudgeCore.serializeDecorations(this);
+            function bindUniformBlock(_program, _uniformBlockName, _uniformBlockBinding) {
+                let blockIndex = crc3.getUniformBlockIndex(_program, _uniformBlockName);
+                if (blockIndex == WebGL2RenderingContext.INVALID_INDEX)
+                    return;
+                let referencedByVertexShader = crc3.getActiveUniformBlockParameter(_program, blockIndex, WebGL2RenderingContext.UNIFORM_BLOCK_REFERENCED_BY_VERTEX_SHADER);
+                let referencedByFragmentShader = crc3.getActiveUniformBlockParameter(_program, blockIndex, WebGL2RenderingContext.UNIFORM_BLOCK_REFERENCED_BY_FRAGMENT_SHADER);
+                if (!referencedByVertexShader && !referencedByFragmentShader)
+                    return;
+                crc3.uniformBlockBinding(_program, blockIndex, _uniformBlockBinding);
             }
-            deserialize(_serialization) {
-                return FudgeCore.deserializeDecorations(this, _serialization);
-            }
-        };
-    })();
-    FudgeCore.Rectangle = Rectangle;
+        }
+    }
+    FudgeCore.RenderInjectorShader = RenderInjectorShader;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    let BLEND;
-    (function (BLEND) {
-        BLEND[BLEND["OPAQUE"] = 0] = "OPAQUE";
-        BLEND[BLEND["TRANSPARENT"] = 1] = "TRANSPARENT";
-        BLEND[BLEND["ADDITIVE"] = 2] = "ADDITIVE";
-        BLEND[BLEND["SUBTRACTIVE"] = 3] = "SUBTRACTIVE";
-        BLEND[BLEND["MODULATE"] = 4] = "MODULATE";
-    })(BLEND = FudgeCore.BLEND || (FudgeCore.BLEND = {}));
-    let DEPTH_FUNCTION;
-    (function (DEPTH_FUNCTION) {
-        DEPTH_FUNCTION[DEPTH_FUNCTION["NEVER"] = 0] = "NEVER";
-        DEPTH_FUNCTION[DEPTH_FUNCTION["LESS"] = 1] = "LESS";
-        DEPTH_FUNCTION[DEPTH_FUNCTION["EQUAL"] = 2] = "EQUAL";
-        DEPTH_FUNCTION[DEPTH_FUNCTION["LESS_EQUAL"] = 3] = "LESS_EQUAL";
-        DEPTH_FUNCTION[DEPTH_FUNCTION["GREATER"] = 4] = "GREATER";
-        DEPTH_FUNCTION[DEPTH_FUNCTION["NOT_EQUAL"] = 5] = "NOT_EQUAL";
-        DEPTH_FUNCTION[DEPTH_FUNCTION["GREATER_EQUAL"] = 6] = "GREATER_EQUAL";
-        DEPTH_FUNCTION[DEPTH_FUNCTION["ALWAYS"] = 7] = "ALWAYS";
-    })(DEPTH_FUNCTION = FudgeCore.DEPTH_FUNCTION || (FudgeCore.DEPTH_FUNCTION = {}));
-    let SHADER_ATTRIBUTE;
-    (function (SHADER_ATTRIBUTE) {
-        SHADER_ATTRIBUTE[SHADER_ATTRIBUTE["POSITION"] = 0] = "POSITION";
-        SHADER_ATTRIBUTE[SHADER_ATTRIBUTE["NORMAL"] = 1] = "NORMAL";
-        SHADER_ATTRIBUTE[SHADER_ATTRIBUTE["TEXCOORDS"] = 2] = "TEXCOORDS";
-        SHADER_ATTRIBUTE[SHADER_ATTRIBUTE["COLOR"] = 3] = "COLOR";
-        SHADER_ATTRIBUTE[SHADER_ATTRIBUTE["TANGENT"] = 4] = "TANGENT";
-        SHADER_ATTRIBUTE[SHADER_ATTRIBUTE["BONES"] = 5] = "BONES";
-        SHADER_ATTRIBUTE[SHADER_ATTRIBUTE["WEIGHTS"] = 6] = "WEIGHTS";
-    })(SHADER_ATTRIBUTE = FudgeCore.SHADER_ATTRIBUTE || (FudgeCore.SHADER_ATTRIBUTE = {}));
-    FudgeCore.UNIFORM_BLOCK = {
-        LIGHTS: {
-            NAME: "Lights",
-            BINDING: 0
-        },
-        CAMERA: {
-            NAME: "Camera",
-            BINDING: 1
-        },
-        MATERIAL: {
-            NAME: "Material",
-            BINDING: 2
-        },
-        NODE: {
-            NAME: "Node",
-            BINDING: 3
-        },
-        SKIN: {
-            NAME: "Skin",
-            BINDING: 4
-        },
-        FOG: {
-            NAME: "Fog",
-            BINDING: 5
+    const SHADOW_INDEX = Symbol("shadowIndex");
+    const mtxTextureSpaceConversion = new FudgeCore.Matrix4x4().set(0.5, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.5, 0.5, 0.5, 1.0);
+    const directions = [
+        new FudgeCore.Vector3(1, 0, 0), new FudgeCore.Vector3(-1, 0, 0),
+        new FudgeCore.Vector3(0, 1, 0), new FudgeCore.Vector3(0, -1, 0),
+        new FudgeCore.Vector3(0, 0, 1), new FudgeCore.Vector3(0, 0, -1)
+    ];
+    const ups = [
+        new FudgeCore.Vector3(0, -1, 0), new FudgeCore.Vector3(0, -1, 0),
+        new FudgeCore.Vector3(0, 0, 1), new FudgeCore.Vector3(0, 0, -1),
+        new FudgeCore.Vector3(0, -1, 0), new FudgeCore.Vector3(0, -1, 0)
+    ];
+    const frustumCorners = new Array(8).fill(null).map(() => FudgeCore.Recycler.get(FudgeCore.Vector3));
+    class RenderWebGLComponentLight {
+        static #MAX_SHADOW_FILTER_SAMPLE_COUNT = 32;
+        static #shadowTextureSize;
+        static #shadowTextureLayers = 20;
+        static #shadowFilterQuality;
+        static #shadowFilterSampleCount;
+        static #shadowFilterRadius;
+        static #bufferLights;
+        static #dataLights;
+        static #dataLightsHeader;
+        static #dataLightsAmbient;
+        static #dataLightsDirectional;
+        static #dataLightsSpot;
+        static #dataLightsPoint;
+        static #shadowLightsDirectional = new FudgeCore.RecycableArray();
+        static #shadowLightsSpot = new FudgeCore.RecycableArray();
+        static #shadowLightsPoint = new FudgeCore.RecycableArray();
+        static #bufferShadows;
+        static #dataShadows;
+        static #dataShadowHeader;
+        static #dataShadowKernel;
+        static #dataShadowMatrices;
+        static #dataShadowParameters;
+        static #shadowMaterials = new Map();
+        static #VECTOR4_SIZE = 4;
+        static #MATRIX4_SIZE = 16;
+        static #SHADOW_STRUCT_SIZE = 8;
+        static #LIGHT_STRUCT_SIZE = RenderWebGLComponentLight.#VECTOR4_SIZE + 16 + 16 + RenderWebGLComponentLight.#VECTOR4_SIZE;
+        static #LIGHT_HEADER_SIZE = 4;
+        static get shadowTexelSize() {
+            return 1 / RenderWebGLComponentLight.#shadowTextureSize;
         }
-    };
-    FudgeCore.TEXTURE_LOCATION = {
-        COLOR: {
-            UNIFORM: "u_texColor",
-            UNIT: WebGL2RenderingContext.TEXTURE0,
-            INDEX: 0
-        },
-        NORMAL: {
-            UNIFORM: "u_texNormal",
-            UNIT: WebGL2RenderingContext.TEXTURE1,
-            INDEX: 1
-        },
-        PARTICLE: {
-            UNIFORM: "u_particleSystemRandomNumbers",
-            UNIT: WebGL2RenderingContext.TEXTURE2,
-            INDEX: 2
-        },
-        TEXT: {
-            UNIFORM: "u_texText",
-            UNIT: WebGL2RenderingContext.TEXTURE3,
-            INDEX: 3
-        },
-        TOON: {
-            UNIFORM: "u_texToon",
-            UNIT: WebGL2RenderingContext.TEXTURE4,
-            INDEX: 4
+        static get shadowTextureSize() {
+            return RenderWebGLComponentLight.#shadowTextureSize;
         }
-    };
-    class RenderWebGL extends FudgeCore.EventTargetStatic {
-        static { this.crc3 = RenderWebGL.initialize(); }
-        static { this.attachmentsColorPositionNormal = [WebGL2RenderingContext.COLOR_ATTACHMENT0, WebGL2RenderingContext.COLOR_ATTACHMENT1, WebGL2RenderingContext.COLOR_ATTACHMENT2]; }
-        static { this.attachmentsColor = [WebGL2RenderingContext.COLOR_ATTACHMENT0]; }
-        static initialize(_antialias, _alpha) {
-            let fudgeConfig = Reflect.get(globalThis, "fudgeConfig") || {};
-            const antialias = (_antialias != undefined) ? _antialias : fudgeConfig.antialias || false;
-            if (antialias)
-                FudgeCore.Debug.error("The default antialiasing is not compatible with the current post-processing effects and will therefore be disabled.");
-            let contextAttributes = {
-                alpha: (_alpha != undefined) ? _alpha : fudgeConfig.alpha || false,
-                antialias: false,
-                premultipliedAlpha: false,
-                stencil: true
-            };
-            FudgeCore.Debug.fudge("Initialize RenderWebGL", contextAttributes);
-            let canvas = document.createElement("canvas");
-            let crc3;
-            crc3 = RenderWebGL.assert(canvas.getContext("webgl2", contextAttributes), "WebGL-context couldn't be created");
-            RenderWebGL.crc3 = crc3;
-            crc3.enable(WebGL2RenderingContext.CULL_FACE);
-            crc3.enable(WebGL2RenderingContext.DEPTH_TEST);
-            crc3.enable(WebGL2RenderingContext.BLEND);
-            RenderWebGL.setBlendMode(BLEND.TRANSPARENT);
-            RenderWebGL.rectCanvas = FudgeCore.Rectangle.GET(0, 0, RenderWebGL.crc3.canvas.width, RenderWebGL.crc3.canvas.height);
-            RenderWebGL.rectRender = RenderWebGL.getCanvasRectangle().clone;
-            RenderWebGL.initializeAttachments();
-            RenderWebGL.adjustAttachments();
-            FudgeCore.RenderWebGLComponentCamera.initialize(RenderWebGL);
-            FudgeCore.RenderWebGLComponentFog.initialize(RenderWebGL);
-            FudgeCore.RenderWebGLComponentLight.initialize(RenderWebGL);
-            FudgeCore.RenderManagerNode.initialize(RenderWebGL);
-            FudgeCore.RenderManagerCoat.initialize(RenderWebGL);
-            FudgeCore.RenderManagerMaterial.initialize(RenderWebGL);
-            return crc3;
+        static get shadowTextureLayers() {
+            return RenderWebGLComponentLight.#shadowTextureLayers;
         }
-        static assert(_value, _message = "") {
-            if (_value === null)
-                throw new Error(`Assertion failed. ${_message}, WebGL-Error: ${RenderWebGL.crc3 ? RenderWebGL.crc3.getError() : ""}`);
-            return _value;
-        }
-        static getCanvas() {
-            return RenderWebGL.crc3.canvas;
-        }
-        static getRenderingContext() {
-            return RenderWebGL.crc3;
-        }
-        static getCanvasRectangle() {
-            return RenderWebGL.rectCanvas;
-        }
-        static setCanvasSize(_width, _height) {
-            let sizeChanged = false;
-            if (RenderWebGL.rectCanvas.width != _width) {
-                RenderWebGL.rectCanvas.width = _width;
-                RenderWebGL.crc3.canvas.width = _width;
-                sizeChanged = true;
-            }
-            if (RenderWebGL.rectCanvas.height != _height) {
-                RenderWebGL.rectCanvas.height = _height;
-                RenderWebGL.crc3.canvas.height = _height;
-                sizeChanged = true;
-            }
-            if (sizeChanged)
-                RenderWebGL.adjustAttachments();
-        }
-        static getRenderRectangle() {
-            return RenderWebGL.rectRender;
-        }
-        static setRenderRectangle(_rect) {
-            if (RenderWebGL.rectRender.equals(_rect))
-                return;
-            RenderWebGL.rectRender.copy(_rect);
-            RenderWebGL.crc3.viewport(_rect.x, _rect.y, _rect.width, _rect.height);
-        }
-        static clear(_color, _colors = true, _depth = true, _stencil = true) {
-            RenderWebGL.crc3.clearColor(_color?.r ?? 0, _color?.g ?? 0, _color?.b ?? 0, _color?.a ?? 1);
-            let mask = 0;
-            if (_colors)
-                mask |= WebGL2RenderingContext.COLOR_BUFFER_BIT;
-            if (_depth)
-                mask |= WebGL2RenderingContext.DEPTH_BUFFER_BIT;
-            if (_stencil)
-                mask |= WebGL2RenderingContext.STENCIL_BUFFER_BIT;
-            RenderWebGL.crc3.clear(mask);
-        }
-        static setFramebufferTarget(_buffer) {
-            RenderWebGL.fboOut = _buffer;
-        }
-        static resetFramebuffer() {
-            RenderWebGL.crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGL.fboScene);
-        }
-        static setDepthTest(_test) {
-            if (_test)
-                RenderWebGL.crc3.enable(WebGL2RenderingContext.DEPTH_TEST);
-            else
-                RenderWebGL.crc3.disable(WebGL2RenderingContext.DEPTH_TEST);
-        }
-        static setDepthFunction(_function = DEPTH_FUNCTION.LESS) {
-            RenderWebGL.crc3.depthFunc(_function + WebGL2RenderingContext.NEVER);
-        }
-        static setScissorTest(_test, _x, _y, _width, _height) {
-            if (_test)
-                RenderWebGL.crc3.enable(WebGL2RenderingContext.SCISSOR_TEST);
-            else
-                RenderWebGL.crc3.disable(WebGL2RenderingContext.SCISSOR_TEST);
-            RenderWebGL.crc3.scissor(_x, _y, _width, _height);
-        }
-        static setColorWriteMask(_r, _g, _b, _a) {
-            RenderWebGL.crc3.colorMask(_r, _g, _b, _a);
-        }
-        static setViewport(_x, _y, _width, _height) {
-            RenderWebGL.crc3.viewport(_x, _y, _width, _height);
-        }
-        static setBlendMode(_mode) {
-            switch (_mode) {
-                case BLEND.OPAQUE:
-                    RenderWebGL.crc3.blendEquation(WebGL2RenderingContext.FUNC_ADD);
-                    RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.ONE, WebGL2RenderingContext.ZERO);
-                    break;
-                case BLEND.TRANSPARENT:
-                    RenderWebGL.crc3.blendEquation(WebGL2RenderingContext.FUNC_ADD);
-                    RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.SRC_ALPHA, WebGL2RenderingContext.ONE_MINUS_SRC_ALPHA);
-                    break;
-                case BLEND.ADDITIVE:
-                    RenderWebGL.crc3.blendEquation(WebGL2RenderingContext.FUNC_ADD);
-                    RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.SRC_ALPHA, WebGL2RenderingContext.ONE);
-                    break;
-                case BLEND.SUBTRACTIVE:
-                    RenderWebGL.crc3.blendEquation(WebGL2RenderingContext.FUNC_REVERSE_SUBTRACT);
-                    RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.SRC_ALPHA, WebGL2RenderingContext.ONE);
-                    break;
-                case BLEND.MODULATE:
-                    RenderWebGL.crc3.blendEquation(WebGL2RenderingContext.FUNC_ADD);
-                    RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.DST_COLOR, WebGL2RenderingContext.ONE_MINUS_SRC_ALPHA);
-                default:
-                    break;
-            }
-        }
-        static pointRenderToWorld(_render) {
-            const crc3 = RenderWebGL.getRenderingContext();
-            const data = new Float32Array(4);
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGL.fboScene);
-            crc3.readBuffer(WebGL2RenderingContext.COLOR_ATTACHMENT1);
-            crc3.readPixels(_render.x, RenderWebGL.rectRender.height - _render.y, 1, 1, crc3.RGBA, crc3.FLOAT, data);
-            crc3.readBuffer(WebGL2RenderingContext.COLOR_ATTACHMENT0);
-            let position = FudgeCore.Recycler.get(FudgeCore.Vector3);
-            position.set(data[0], data[1], data[2]);
-            return position;
-        }
-        static initializeAttachments() {
-            const crc3 = RenderWebGL.crc3;
-            crc3.getExtension("EXT_color_buffer_float");
-            RenderWebGL.fboScene = RenderWebGL.assert(crc3.createFramebuffer());
-            RenderWebGL.fboOut = null;
-            RenderWebGL.texColor = RenderWebGL.createTexture(WebGL2RenderingContext.NEAREST, WebGL2RenderingContext.CLAMP_TO_EDGE);
-            RenderWebGL.texPosition = RenderWebGL.createTexture(WebGL2RenderingContext.NEAREST, WebGL2RenderingContext.CLAMP_TO_EDGE);
-            RenderWebGL.texNormal = RenderWebGL.createTexture(WebGL2RenderingContext.LINEAR, WebGL2RenderingContext.CLAMP_TO_EDGE);
-            RenderWebGL.texDepthStencil = RenderWebGL.createTexture(WebGL2RenderingContext.NEAREST, WebGL2RenderingContext.CLAMP_TO_EDGE);
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGL.fboScene);
-            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.COLOR_ATTACHMENT0, WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texColor, 0);
-            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.COLOR_ATTACHMENT1, WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texPosition, 0);
-            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.COLOR_ATTACHMENT2, WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texNormal, 0);
-            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.DEPTH_STENCIL_ATTACHMENT, WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texDepthStencil, 0);
+        static initialize() {
+            const MAX_LIGHTS_DIRECTIONAL = 15;
+            const MAX_LIGHTS_POINT = 100;
+            const MAX_LIGHTS_SPOT = 100;
+            RenderWebGLComponentLight.#shadowTextureSize = -1;
+            let lightsBlockSize = (RenderWebGLComponentLight.#LIGHT_HEADER_SIZE + RenderWebGLComponentLight.#VECTOR4_SIZE + (MAX_LIGHTS_DIRECTIONAL + MAX_LIGHTS_POINT + MAX_LIGHTS_SPOT) * RenderWebGLComponentLight.#LIGHT_STRUCT_SIZE) * 4;
+            lightsBlockSize = Math.ceil(lightsBlockSize / 16) * 16;
+            RenderWebGLComponentLight.#dataLights = new Float32Array(new ArrayBuffer(lightsBlockSize));
+            RenderWebGLComponentLight.#dataLightsHeader = new Uint32Array(RenderWebGLComponentLight.#dataLights.buffer, 0, RenderWebGLComponentLight.#LIGHT_HEADER_SIZE);
+            RenderWebGLComponentLight.#dataLightsAmbient = new Float32Array(RenderWebGLComponentLight.#dataLights.buffer, RenderWebGLComponentLight.#dataLightsHeader.byteOffset + RenderWebGLComponentLight.#dataLightsHeader.byteLength, RenderWebGLComponentLight.#VECTOR4_SIZE);
+            RenderWebGLComponentLight.#dataLightsDirectional = new Float32Array(RenderWebGLComponentLight.#dataLights.buffer, RenderWebGLComponentLight.#dataLightsAmbient.byteOffset + RenderWebGLComponentLight.#dataLightsAmbient.byteLength, MAX_LIGHTS_DIRECTIONAL * RenderWebGLComponentLight.#LIGHT_STRUCT_SIZE);
+            RenderWebGLComponentLight.#dataLightsPoint = new Float32Array(RenderWebGLComponentLight.#dataLights.buffer, RenderWebGLComponentLight.#dataLightsDirectional.byteOffset + RenderWebGLComponentLight.#dataLightsDirectional.byteLength, MAX_LIGHTS_POINT * RenderWebGLComponentLight.#LIGHT_STRUCT_SIZE);
+            RenderWebGLComponentLight.#dataLightsSpot = new Float32Array(RenderWebGLComponentLight.#dataLights.buffer, RenderWebGLComponentLight.#dataLightsPoint.byteOffset + RenderWebGLComponentLight.#dataLightsPoint.byteLength, MAX_LIGHTS_SPOT * RenderWebGLComponentLight.#LIGHT_STRUCT_SIZE);
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            RenderWebGLComponentLight.#bufferLights = FudgeCore.RenderWebGL.assert(crc3.createBuffer());
+            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#bufferLights);
+            crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#dataLights.byteLength, WebGL2RenderingContext.DYNAMIC_DRAW);
+            crc3.bindBufferBase(WebGL2RenderingContext.UNIFORM_BUFFER, FudgeCore.UNIFORM_BLOCK.LIGHTS.BINDING, RenderWebGLComponentLight.#bufferLights);
+            const SHADOW_HEADER_SPACE = 4;
+            let shadowsBlockSize = (SHADOW_HEADER_SPACE + RenderWebGLComponentLight.#MAX_SHADOW_FILTER_SAMPLE_COUNT * RenderWebGLComponentLight.#VECTOR4_SIZE + RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#MATRIX4_SIZE + RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE) * 4;
+            shadowsBlockSize = Math.ceil(shadowsBlockSize / 16) * 16;
+            RenderWebGLComponentLight.#dataShadows = new Float32Array(new ArrayBuffer(shadowsBlockSize));
+            RenderWebGLComponentLight.#dataShadowHeader = new DataView(RenderWebGLComponentLight.#dataShadows.buffer, 0, SHADOW_HEADER_SPACE * 4);
+            RenderWebGLComponentLight.#dataShadowKernel = new Float32Array(RenderWebGLComponentLight.#dataShadows.buffer, RenderWebGLComponentLight.#dataShadowHeader.byteOffset + RenderWebGLComponentLight.#dataShadowHeader.byteLength, RenderWebGLComponentLight.#MAX_SHADOW_FILTER_SAMPLE_COUNT * RenderWebGLComponentLight.#VECTOR4_SIZE);
+            RenderWebGLComponentLight.#dataShadowMatrices = new Float32Array(RenderWebGLComponentLight.#dataShadows.buffer, RenderWebGLComponentLight.#dataShadowKernel.byteOffset + RenderWebGLComponentLight.#dataShadowKernel.byteLength, RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#MATRIX4_SIZE);
+            RenderWebGLComponentLight.#dataShadowParameters = new Float32Array(RenderWebGLComponentLight.#dataShadows.buffer, RenderWebGLComponentLight.#dataShadowMatrices.byteOffset + RenderWebGLComponentLight.#dataShadowMatrices.byteLength, RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE);
+            RenderWebGLComponentLight.#bufferShadows = FudgeCore.RenderWebGL.assert(crc3.createBuffer());
+            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#bufferShadows);
+            crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, shadowsBlockSize, WebGL2RenderingContext.DYNAMIC_DRAW);
+            crc3.bindBufferBase(WebGL2RenderingContext.UNIFORM_BUFFER, FudgeCore.UNIFORM_BLOCK.SHADOWS.BINDING, RenderWebGLComponentLight.#bufferShadows);
+            RenderWebGLComponentLight.setShadowTextureSize(FudgeCore.ProjectSettings.get("rendering/shadows/shadowTextureSize"));
+            RenderWebGLComponentLight.fboShadowMap = FudgeCore.RenderWebGL.assert(crc3.createFramebuffer());
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentLight.fboShadowMap);
+            crc3.framebufferTextureLayer(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.DEPTH_ATTACHMENT, RenderWebGLComponentLight.texShadowMap, 0, 0);
             crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, null);
-            FudgeCore.RenderWebGLComponentAmbientOcclusion.initialize(RenderWebGL);
-            FudgeCore.RenderWebGLComponentBloom.initialize(RenderWebGL);
-            FudgeCore.RenderWebGLComponentOutline.initialize(RenderWebGL);
-            FudgeCore.RenderWebGLPicking.initialize(RenderWebGL);
+            const shadowFilterQuality = FudgeCore.ProjectSettings.get("rendering/shadows/shadowFilterQuality");
+            RenderWebGLComponentLight.setShadowFilterQuality(shadowFilterQuality);
         }
-        static adjustAttachments() {
-            const crc3 = RenderWebGL.getRenderingContext();
-            const canvasWidth = RenderWebGL.rectCanvas.width || 1;
-            const canvasHeight = RenderWebGL.rectCanvas.height || 1;
-            crc3.activeTexture(crc3.TEXTURE0);
-            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texColor);
-            crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA, canvasWidth, canvasHeight, 0, WebGL2RenderingContext.RGBA, WebGL2RenderingContext.UNSIGNED_BYTE, null);
-            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texPosition);
-            crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA32F, canvasWidth, canvasHeight, 0, WebGL2RenderingContext.RGBA, WebGL2RenderingContext.FLOAT, null);
-            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texNormal);
-            crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA16F, canvasWidth, canvasHeight, 0, WebGL2RenderingContext.RGBA, WebGL2RenderingContext.FLOAT, null);
-            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texDepthStencil);
-            crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.DEPTH24_STENCIL8, canvasWidth, canvasHeight, 0, WebGL2RenderingContext.DEPTH_STENCIL, WebGL2RenderingContext.UNSIGNED_INT_24_8, null);
-            crc3.bindTexture(crc3.TEXTURE_2D, null);
-            FudgeCore.RenderWebGLComponentAmbientOcclusion.resize(RenderWebGL, canvasWidth, canvasHeight);
-            FudgeCore.RenderWebGLComponentBloom.resize(RenderWebGL, canvasWidth, canvasHeight);
-            FudgeCore.RenderWebGLComponentOutline.resize(RenderWebGL, canvasWidth, canvasHeight);
+        static decorate(_method, _context) {
+            return Reflect.get(this, _context.name);
         }
-        static createTexture(_filter, _wrap) {
-            const crc3 = RenderWebGL.getRenderingContext();
-            const texture = RenderWebGL.assert(crc3.createTexture());
-            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, texture);
-            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D, WebGL2RenderingContext.TEXTURE_MIN_FILTER, _filter);
-            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D, WebGL2RenderingContext.TEXTURE_MAG_FILTER, _filter);
-            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D, WebGL2RenderingContext.TEXTURE_WRAP_S, _wrap);
-            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D, WebGL2RenderingContext.TEXTURE_WRAP_T, _wrap);
-            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, null);
-            return texture;
-        }
-        static bindTexture(_shader, _texture, _unit, _uniform) {
-            const crc3 = RenderWebGL.getRenderingContext();
-            crc3.activeTexture(_unit);
-            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, _texture);
-            crc3.uniform1i(_shader.uniforms[_uniform], _unit - WebGL2RenderingContext.TEXTURE0);
-        }
-        static useNodeUniforms(_shader, _mtxWorld, _mtxPivot, _color, _id) {
-            const crc3 = RenderWebGL.crc3;
-            let uniform = _shader.uniforms["u_mtxMeshToWorld"];
-            if (uniform && _mtxWorld)
-                crc3.uniformMatrix4fv(uniform, false, _mtxWorld.getArray());
-            uniform = _shader.uniforms["u_mtxPivot"];
-            if (uniform && _mtxPivot)
-                crc3.uniformMatrix3fv(_shader.uniforms["u_mtxPivot"], false, _mtxPivot.getArray());
-            uniform = _shader.uniforms["u_vctColor"];
-            if (uniform && _color)
-                crc3.uniform4fv(uniform, _color.toArray(new Float32Array(4)));
-            uniform = _shader.uniforms["u_id"];
-            if (uniform)
-                RenderWebGL.crc3.uniform1i(uniform, _id);
-        }
-        static drawNode(_node, _cmpCamera) {
-            const cmpMesh = _node.getComponent(FudgeCore.ComponentMesh);
-            const cmpMaterial = _node.getComponent(FudgeCore.ComponentMaterial);
-            const cmpParticleSystem = _node.getComponent(FudgeCore.ComponentParticleSystem);
-            if (cmpParticleSystem?.isActive) {
-                RenderWebGL.drawParticles(_node, cmpParticleSystem, cmpMesh, cmpMaterial);
+        static setShadowTextureSize(_size) {
+            if (_size == RenderWebGLComponentLight.#shadowTextureSize)
                 return;
+            if (_size == null || _size <= 0)
+                throw new Error("Invalid shadow texture size");
+            RenderWebGLComponentLight.#shadowTextureSize = _size;
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            if (RenderWebGLComponentLight.texShadowMap)
+                crc3.deleteTexture(RenderWebGLComponentLight.texShadowMap);
+            RenderWebGLComponentLight.texShadowMap = FudgeCore.RenderWebGL.assert(crc3.createTexture());
+            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D_ARRAY, RenderWebGLComponentLight.texShadowMap);
+            crc3.texStorage3D(WebGL2RenderingContext.TEXTURE_2D_ARRAY, 1, WebGL2RenderingContext.DEPTH_COMPONENT24, _size, _size, RenderWebGLComponentLight.#shadowTextureLayers);
+            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_COMPARE_MODE, WebGL2RenderingContext.COMPARE_REF_TO_TEXTURE);
+            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_MIN_FILTER, WebGL2RenderingContext.LINEAR);
+            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_MAG_FILTER, WebGL2RenderingContext.LINEAR);
+            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_WRAP_S, WebGL2RenderingContext.CLAMP_TO_EDGE);
+            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_WRAP_T, WebGL2RenderingContext.CLAMP_TO_EDGE);
+            RenderWebGLComponentLight.#dataShadowHeader.setFloat32(0, RenderWebGLComponentLight.shadowTexelSize, true);
+        }
+        static setShadowFilterQuality(_quality) {
+            if (_quality == RenderWebGLComponentLight.#shadowFilterQuality)
+                return;
+            RenderWebGLComponentLight.#shadowFilterQuality = _quality;
+            switch (_quality) {
+                case FudgeCore.SHADOW_FILTER_QUALITY.OFF:
+                    RenderWebGLComponentLight.#shadowFilterSampleCount = 0;
+                    RenderWebGLComponentLight.#shadowFilterRadius = 1.0;
+                    break;
+                case FudgeCore.SHADOW_FILTER_QUALITY.MIN:
+                    RenderWebGLComponentLight.#shadowFilterSampleCount = 1;
+                    RenderWebGLComponentLight.#shadowFilterRadius = 1.5;
+                    break;
+                case FudgeCore.SHADOW_FILTER_QUALITY.LOW:
+                    RenderWebGLComponentLight.#shadowFilterSampleCount = 4;
+                    RenderWebGLComponentLight.#shadowFilterRadius = 2.0;
+                    break;
+                case FudgeCore.SHADOW_FILTER_QUALITY.MEDIUM:
+                    RenderWebGLComponentLight.#shadowFilterSampleCount = 8;
+                    RenderWebGLComponentLight.#shadowFilterRadius = 2.0;
+                    break;
+                case FudgeCore.SHADOW_FILTER_QUALITY.HIGH:
+                    RenderWebGLComponentLight.#shadowFilterSampleCount = 16;
+                    RenderWebGLComponentLight.#shadowFilterRadius = 3.0;
+                    break;
+                case FudgeCore.SHADOW_FILTER_QUALITY.MAX:
+                    RenderWebGLComponentLight.#shadowFilterSampleCount = 32;
+                    RenderWebGLComponentLight.#shadowFilterRadius = 4.0;
+                    break;
             }
-            const cmpText = _node.getComponent(FudgeCore.ComponentText);
-            const cmpFaceCamera = _node.getComponent(FudgeCore.ComponentFaceCamera);
-            const material = cmpMaterial.material;
-            material.getShader().useProgram();
-            material.coat.useRenderData();
-            const cmpSkeleton = cmpMesh.skeleton;
-            if (cmpSkeleton?.isActive)
-                cmpSkeleton.useRenderBuffer();
-            let mtxWorldOverride;
-            if (cmpText?.isActive)
-                mtxWorldOverride = cmpText.useRenderData(cmpMesh.mtxWorld, _cmpCamera);
-            if (cmpFaceCamera?.isActive)
-                mtxWorldOverride = RenderWebGL.faceCamera(_node, mtxWorldOverride ?? cmpMesh.mtxWorld, _cmpCamera.mtxWorld);
-            _node.useRenderData(mtxWorldOverride);
-            const renderBuffers = cmpMesh.mesh.useRenderBuffers();
-            RenderWebGL.crc3.drawElements(WebGL2RenderingContext.TRIANGLES, renderBuffers.nIndices, WebGL2RenderingContext.UNSIGNED_SHORT, 0);
+            this.getVogelDisk(RenderWebGLComponentLight.#dataShadowKernel, RenderWebGLComponentLight.#shadowFilterSampleCount);
+            RenderWebGLComponentLight.#dataShadowHeader.setUint32(4, RenderWebGLComponentLight.#shadowFilterSampleCount, true);
         }
-        static pick(_nodes, _cmpCamera) {
-            return FudgeCore.RenderWebGLPicking.pickFrom(_nodes, _cmpCamera, RenderWebGL.pickNodes);
+        static processLights(_lights) {
+            const cmpLightsAmbient = _lights.get(FudgeCore.LightAmbient);
+            RenderWebGLComponentLight.prepareAmbient(cmpLightsAmbient);
+            const cmpLightsDirectional = _lights.get(FudgeCore.LightDirectional);
+            const cmpLightsPoint = _lights.get(FudgeCore.LightPoint);
+            const cmpLightsSpot = _lights.get(FudgeCore.LightSpot);
+            const nDirectional = cmpLightsDirectional?.length ?? 0;
+            const nPoint = cmpLightsPoint?.length ?? 0;
+            const nSpot = cmpLightsSpot?.length ?? 0;
+            RenderWebGLComponentLight.#dataLightsHeader[0] = nDirectional;
+            RenderWebGLComponentLight.#dataLightsHeader[1] = nPoint;
+            RenderWebGLComponentLight.#dataLightsHeader[2] = nSpot;
+            RenderWebGLComponentLight.#shadowLightsDirectional.recycle();
+            RenderWebGLComponentLight.#shadowLightsPoint.recycle();
+            RenderWebGLComponentLight.#shadowLightsSpot.recycle();
+            let nShadows = 0;
+            nShadows = RenderWebGLComponentLight.prepareLights(cmpLightsDirectional, RenderWebGLComponentLight.#dataLightsDirectional, RenderWebGLComponentLight.#shadowLightsDirectional, nShadows);
+            nShadows = RenderWebGLComponentLight.prepareLights(cmpLightsSpot, RenderWebGLComponentLight.#dataLightsSpot, RenderWebGLComponentLight.#shadowLightsSpot, nShadows);
+            nShadows = RenderWebGLComponentLight.prepareLights(cmpLightsPoint, RenderWebGLComponentLight.#dataLightsPoint, RenderWebGLComponentLight.#shadowLightsPoint, nShadows);
+            RenderWebGLComponentLight.bindLightBuffer();
+            RenderWebGLComponentLight.uploadLightHeader();
+            RenderWebGLComponentLight.uploadLights(RenderWebGLComponentLight.#dataLightsDirectional, nDirectional);
+            RenderWebGLComponentLight.uploadLights(RenderWebGLComponentLight.#dataLightsPoint, nPoint);
+            RenderWebGLComponentLight.uploadLights(RenderWebGLComponentLight.#dataLightsSpot, nSpot);
+            RenderWebGLComponentLight.bindShadowBuffer();
+            RenderWebGLComponentLight.uploadShadowHeader();
+            RenderWebGLComponentLight.uploadShadowParameters(0, nShadows);
         }
-        static pickNodes(_nodes, _cmpCamera) {
-            let picks = [];
-            for (const node of _nodes) {
-                let cmpMesh = node.getComponent(FudgeCore.ComponentMesh);
-                let cmpMaterial = node.getComponent(FudgeCore.ComponentMaterial);
-                if (!(cmpMesh && cmpMesh.isActive && cmpMaterial && cmpMaterial.isActive))
-                    continue;
-                let coat = cmpMaterial.material.coat;
-                let shader = coat instanceof FudgeCore.CoatTextured ? FudgeCore.ShaderPickTextured : FudgeCore.ShaderPick;
-                shader.useProgram();
-                coat.useRenderData();
-                let mtxMeshToWorld = RenderWebGL.faceCamera(node, cmpMesh.mtxWorld, _cmpCamera.mtxWorld);
-                RenderWebGL.useNodeUniforms(shader, mtxMeshToWorld, cmpMaterial.mtxPivot, cmpMaterial.color, picks.length);
-                const renderBuffers = cmpMesh.mesh.useRenderBuffers();
-                RenderWebGL.crc3.drawElements(WebGL2RenderingContext.TRIANGLES, renderBuffers.nIndices, WebGL2RenderingContext.UNSIGNED_SHORT, 0);
-                picks.push(new FudgeCore.Pick(node));
+        static processShadowsDirectional(_nodes, _cmpCamera) {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentLight.fboShadowMap);
+            crc3.viewport(0, 0, RenderWebGLComponentLight.#shadowTextureSize, RenderWebGLComponentLight.#shadowTextureSize);
+            for (const cmpLight of RenderWebGLComponentLight.#shadowLightsDirectional) {
+                const light = cmpLight.light;
+                let maxDistance = _cmpCamera.projection == FudgeCore.PROJECTION.CENTRAL ?
+                    Math.min(_cmpCamera.far, Math.max(light.shadowMaxDistance, 0)) :
+                    _cmpCamera.far;
+                maxDistance = Math.max(maxDistance, _cmpCamera.near + 1e-3);
+                let minDistance = Math.min(_cmpCamera.near, maxDistance);
+                const mtxProjection = FudgeCore.Recycler.get(FudgeCore.Matrix4x4);
+                switch (_cmpCamera.projection) {
+                    case FudgeCore.PROJECTION.CENTRAL:
+                        FudgeCore.Matrix4x4.PROJECTION_CENTRAL(_cmpCamera.aspectRatio, _cmpCamera.fieldOfView, minDistance, maxDistance, _cmpCamera.direction, mtxProjection);
+                        break;
+                    case FudgeCore.PROJECTION.ORTHOGRAPHIC:
+                        FudgeCore.Matrix4x4.PROJECTION_ORTHOGRAPHIC(_cmpCamera.left, _cmpCamera.right, _cmpCamera.bottom, _cmpCamera.top, minDistance, maxDistance, mtxProjection);
+                        break;
+                }
+                FudgeCore.Matrix4x4.FRUSTUM_CORNERS(mtxProjection.invert(), _cmpCamera.mtxWorld, frustumCorners);
+                const center = FudgeCore.Recycler.get(FudgeCore.Vector3);
+                for (const corner of frustumCorners)
+                    center.add(corner);
+                center.scale(1 / frustumCorners.length);
+                let radius = 0;
+                for (const corner of frustumCorners)
+                    radius = Math.max(radius, center.getDistance(corner));
+                radius *= RenderWebGLComponentLight.#shadowTextureSize / (RenderWebGLComponentLight.#shadowTextureSize - 2);
+                const xAxis = cmpLight.mtxWorld.getRight();
+                const yAxis = cmpLight.mtxWorld.getUp();
+                const zAxis = cmpLight.mtxWorld.getForward();
+                const xCenter = FudgeCore.Vector3.DOT(xAxis, center);
+                const yCenter = FudgeCore.Vector3.DOT(yAxis, center);
+                const zCenter = FudgeCore.Vector3.DOT(zAxis, center);
+                const unit = radius * 4 / RenderWebGLComponentLight.#shadowTextureSize;
+                const xMin = FudgeCore.Calc.snap(xCenter - radius, unit);
+                const xMax = FudgeCore.Calc.snap(xCenter + radius, unit);
+                const yMin = FudgeCore.Calc.snap(yCenter - radius, unit);
+                const yMax = FudgeCore.Calc.snap(yCenter + radius, unit);
+                const zMin = zCenter - radius - light.shadowPancakeOffset;
+                const zMax = zCenter + radius;
+                const halfX = (xMax - xMin) * 0.5;
+                const halfY = (yMax - yMin) * 0.5;
+                const depthRange = zMax - zMin;
+                FudgeCore.Matrix4x4.PROJECTION_ORTHOGRAPHIC(-halfX, halfX, -halfY, halfY, 0, depthRange, mtxProjection);
+                const mtxView = cmpLight.mtxWorld.clone;
+                const translation = mtxView.translation.set(0, 0, 0);
+                translation.add(FudgeCore.Vector3.SCALE(xAxis, xMin + halfX, xAxis));
+                translation.add(FudgeCore.Vector3.SCALE(yAxis, yMin + halfY, yAxis));
+                translation.add(FudgeCore.Vector3.SCALE(zAxis, zMin, zAxis));
+                mtxView.translation = translation;
+                mtxView.invert();
+                const iShadowParameter = cmpLight[SHADOW_INDEX] * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE;
+                const shadowFilterScale = light.shadowBlur * RenderWebGLComponentLight.#shadowFilterRadius;
+                const depthRangeFactor = 0.01;
+                const biasScale = depthRange * depthRangeFactor * shadowFilterScale;
+                RenderWebGLComponentLight.#dataShadowParameters[iShadowParameter + 0] = light.shadowBias * biasScale;
+                const shadowTexelSizeWorld = radius * 2 / RenderWebGLComponentLight.#shadowTextureSize;
+                RenderWebGLComponentLight.#dataShadowParameters[iShadowParameter + 1] = light.shadowNormalBias * shadowTexelSizeWorld;
+                RenderWebGLComponentLight.#dataShadowParameters[iShadowParameter + 3] = maxDistance;
+                RenderWebGLComponentLight.#dataShadowParameters[iShadowParameter + 4] = FudgeCore.Calc.clamp(light.shadowFadeDistance, 0, maxDistance - 1e-4);
+                RenderWebGLComponentLight.processShadows(_nodes, cmpLight, mtxView, mtxProjection, cmpLight[SHADOW_INDEX]);
+                FudgeCore.Recycler.store(mtxView);
+                FudgeCore.Recycler.store(mtxProjection);
+                FudgeCore.Recycler.store(center);
+                FudgeCore.Recycler.store(xAxis);
+                FudgeCore.Recycler.store(yAxis);
+                FudgeCore.Recycler.store(zAxis);
             }
-            return picks;
+            const rectViewport = FudgeCore.Render.getViewportRectangle();
+            crc3.viewport(rectViewport.x, rectViewport.y, rectViewport.width, rectViewport.height);
+            RenderWebGLComponentLight.bindShadowBuffer();
+            RenderWebGLComponentLight.uploadShadowMatrices(0, RenderWebGLComponentLight.#shadowLightsDirectional.length);
+            RenderWebGLComponentLight.uploadShadowParameters(0, RenderWebGLComponentLight.#shadowLightsDirectional.length);
         }
-        static drawNodes(_nodesOpaque, _nodesAlpha, _cmpCamera) {
-            const crc3 = RenderWebGL.getRenderingContext();
-            const node = _cmpCamera.node;
-            const cmpFog = node?.getComponent(FudgeCore.ComponentFog);
-            const cmpAmbientOcclusion = node?.getComponent(FudgeCore.ComponentAmbientOcclusion);
-            const cmpBloom = node?.getComponent(FudgeCore.ComponentBloom);
-            const cmpOutline = node?.getComponent(FudgeCore.ComponentOutline);
-            FudgeCore.RenderWebGLComponentFog.useRenderbuffer(cmpFog);
-            FudgeCore.RenderWebGLComponentCamera.useRenderbuffer(_cmpCamera);
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGL.fboScene);
-            crc3.drawBuffers(cmpAmbientOcclusion?.isActive ? RenderWebGL.attachmentsColorPositionNormal : RenderWebGL.attachmentsColor);
-            crc3.disable(WebGL2RenderingContext.BLEND);
-            for (let node of _nodesOpaque)
-                RenderWebGL.drawNode(node, _cmpCamera);
-            crc3.enable(WebGL2RenderingContext.BLEND);
-            if (cmpAmbientOcclusion?.isActive)
-                FudgeCore.RenderWebGLComponentAmbientOcclusion.draw(_cmpCamera, cmpAmbientOcclusion);
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGL.fboScene);
-            crc3.drawBuffers(RenderWebGL.attachmentsColor);
-            for (let node of _nodesAlpha)
-                RenderWebGL.drawNode(node, _cmpCamera);
-            if (cmpBloom?.isActive)
-                FudgeCore.RenderWebGLComponentBloom.draw(cmpBloom);
-            if (cmpOutline?.isActive && cmpOutline.selection)
-                FudgeCore.RenderWebGLComponentOutline.draw(cmpOutline.selection, _cmpCamera, cmpOutline);
-            crc3.bindFramebuffer(WebGL2RenderingContext.READ_FRAMEBUFFER, RenderWebGL.fboScene);
-            crc3.bindFramebuffer(WebGL2RenderingContext.DRAW_FRAMEBUFFER, RenderWebGL.fboOut);
-            crc3.blitFramebuffer(0, 0, RenderWebGL.rectCanvas.width, RenderWebGL.rectCanvas.height, 0, 0, RenderWebGL.rectCanvas.width, RenderWebGL.rectCanvas.height, WebGL2RenderingContext.COLOR_BUFFER_BIT | WebGL2RenderingContext.DEPTH_BUFFER_BIT, WebGL2RenderingContext.NEAREST);
+        static processShadowsSpot(_nodes) {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentLight.fboShadowMap);
+            crc3.viewport(0, 0, RenderWebGLComponentLight.#shadowTextureSize, RenderWebGLComponentLight.#shadowTextureSize);
+            const mtxView = FudgeCore.Recycler.get(FudgeCore.Matrix4x4);
+            const mtxProjection = FudgeCore.Recycler.get(FudgeCore.Matrix4x4);
+            for (const cmpLight of RenderWebGLComponentLight.#shadowLightsSpot) {
+                FudgeCore.Matrix4x4.INVERSE(cmpLight.mtxWorld, mtxView);
+                const scaling = cmpLight.mtxWorld.scaling;
+                const spreadX = Math.abs(scaling.x);
+                const spreadY = Math.abs(scaling.y);
+                const range = Math.abs(scaling.z);
+                const EPSILON = 0.001;
+                const aspect = spreadX / Math.max(spreadY, EPSILON);
+                const fovVerticalInDegrees = 2 * Math.atan(spreadY / Math.max(range, EPSILON)) * FudgeCore.Calc.rad2deg;
+                const near = Math.min(Math.max(0.001, range * 0.001), Math.max(range - EPSILON, EPSILON));
+                const far = Math.max(range, near + EPSILON);
+                FudgeCore.Matrix4x4.PROJECTION_CENTRAL(aspect, fovVerticalInDegrees, near, far, FudgeCore.FIELD_OF_VIEW.VERTICAL, mtxProjection);
+                RenderWebGLComponentLight.processShadows(_nodes, cmpLight, mtxView, mtxProjection, cmpLight[SHADOW_INDEX]);
+            }
+            FudgeCore.Recycler.store(mtxView);
+            FudgeCore.Recycler.store(mtxProjection);
+            const rectViewport = FudgeCore.Render.getViewportRectangle();
+            crc3.viewport(rectViewport.x, rectViewport.y, rectViewport.width, rectViewport.height);
+            RenderWebGLComponentLight.bindShadowBuffer();
+            RenderWebGLComponentLight.uploadShadowMatrices(RenderWebGLComponentLight.#shadowLightsDirectional.length, RenderWebGLComponentLight.#shadowLightsSpot.length);
         }
-        static drawParticles(_node, _cmpParticleSystem, _cmpMesh, _cmpMaterial) {
-            const crc3 = RenderWebGL.getRenderingContext();
-            const renderBuffers = _cmpMesh.mesh.useRenderBuffers();
-            const material = _cmpMaterial.material;
-            material.coat.useRenderData();
-            _cmpParticleSystem.particleSystem.getShaderFrom(material.getShader()).useProgram();
-            _cmpParticleSystem.useRenderData();
-            _node.useRenderData();
-            crc3.depthMask(_cmpParticleSystem.depthMask);
-            RenderWebGL.setBlendMode(_cmpParticleSystem.blendMode);
-            crc3.drawElementsInstanced(WebGL2RenderingContext.TRIANGLES, renderBuffers.nIndices, WebGL2RenderingContext.UNSIGNED_SHORT, 0, _cmpParticleSystem.size);
-            crc3.depthMask(true);
-            RenderWebGL.setBlendMode(BLEND.TRANSPARENT);
+        static processShadowsPoint(_nodes) {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentLight.fboShadowMap);
+            crc3.viewport(0, 0, RenderWebGLComponentLight.#shadowTextureSize, RenderWebGLComponentLight.#shadowTextureSize);
+            const mtxView = FudgeCore.Recycler.get(FudgeCore.Matrix4x4);
+            const mtxProjection = FudgeCore.Recycler.get(FudgeCore.Matrix4x4);
+            for (const cmpLight of RenderWebGLComponentLight.#shadowLightsPoint) {
+                const pointScaling = cmpLight.mtxWorld.scaling;
+                const rangePoint = Math.max(Math.abs(pointScaling.x), Math.abs(pointScaling.y), Math.abs(pointScaling.z));
+                const epsilonPoint = 0.001;
+                const nearPoint = Math.min(Math.max(0.001, rangePoint * 0.001), Math.max(rangePoint - epsilonPoint, epsilonPoint));
+                const farPoint = Math.max(rangePoint, nearPoint + epsilonPoint);
+                FudgeCore.Matrix4x4.PROJECTION_CENTRAL(1, 90, nearPoint, farPoint, FudgeCore.FIELD_OF_VIEW.VERTICAL, mtxProjection);
+                const iShadowBase = cmpLight[SHADOW_INDEX];
+                for (let iFace = 0; iFace < 6; iFace++) {
+                    const iShadow = iShadowBase + iFace;
+                    FudgeCore.Matrix4x4.LOOK_IN(directions[iFace], ups[iFace], false, cmpLight.mtxWorld.translation, undefined, mtxView);
+                    FudgeCore.Matrix4x4.INVERSE(mtxView, mtxView);
+                    RenderWebGLComponentLight.processShadows(_nodes, cmpLight, mtxView, mtxProjection, iShadow);
+                }
+            }
+            FudgeCore.Recycler.store(mtxView);
+            FudgeCore.Recycler.store(mtxProjection);
+            const rectViewport = FudgeCore.Render.getViewportRectangle();
+            crc3.viewport(rectViewport.x, rectViewport.y, rectViewport.width, rectViewport.height);
+            RenderWebGLComponentLight.bindShadowBuffer();
+            RenderWebGLComponentLight.uploadShadowMatrices(RenderWebGLComponentLight.#shadowLightsDirectional.length + RenderWebGLComponentLight.#shadowLightsSpot.length, RenderWebGLComponentLight.#shadowLightsPoint.length * RenderWebGLComponentLight.getLayerCount(FudgeCore.LightPoint));
         }
-        static faceCamera(_node, _mtxMeshToWorld, _mtxCamera) {
-            let cmpFaceCamera = _node.getComponent(FudgeCore.ComponentFaceCamera);
-            if (cmpFaceCamera?.isActive)
-                return _mtxMeshToWorld.clone.lookAt(_mtxCamera.translation, cmpFaceCamera.upLocal ? null : cmpFaceCamera.up, cmpFaceCamera.restrict);
-            return _mtxMeshToWorld;
+        static prepareAmbient(_cmpLights) {
+            const clrOut = FudgeCore.Recycler.get(FudgeCore.Color).set(0, 0, 0, 0);
+            if (_cmpLights?.length > 0) {
+                const clrCurrent = FudgeCore.Recycler.get(FudgeCore.Color);
+                for (let cmpLight of _cmpLights)
+                    FudgeCore.Color.SUM(clrOut, FudgeCore.Color.SCALE(cmpLight.light.color, cmpLight.light.intensity, clrCurrent), clrOut);
+                FudgeCore.Recycler.store(clrCurrent);
+            }
+            clrOut.toArray(RenderWebGLComponentLight.#dataLightsAmbient);
+            FudgeCore.Recycler.store(clrOut);
+        }
+        static prepareLights(_cmpLights, _data, _shadowLights, _nShadows) {
+            if (!_cmpLights)
+                return _nShadows;
+            const clrOut = FudgeCore.Recycler.get(FudgeCore.Color);
+            const mtxOut = FudgeCore.Recycler.get(FudgeCore.Matrix4x4);
+            let iLight = 0;
+            for (let cmpLight of _cmpLights) {
+                const light = cmpLight.light;
+                const isDirectional = light instanceof FudgeCore.LightDirectional;
+                FudgeCore.Color.SCALE(light.color, light.intensity, clrOut).toArray(_data, iLight);
+                mtxOut.copy(cmpLight.mtxWorld);
+                if (isDirectional)
+                    mtxOut.translation = mtxOut.translation.set(0, 0, 0);
+                mtxOut.toArray(_data, iLight + 4);
+                if (!isDirectional)
+                    FudgeCore.Matrix4x4.INVERSE(mtxOut, mtxOut).toArray(_data, iLight + 20);
+                if (light instanceof FudgeCore.LightShadowCasting && light.shadowEnabled) {
+                    const nShadowLayersRequired = RenderWebGLComponentLight.getLayerCount(light.getType());
+                    if (_nShadows + nShadowLayersRequired > RenderWebGLComponentLight.#shadowTextureLayers) {
+                        _data[iLight + 36] = cmpLight[SHADOW_INDEX] = -1;
+                        continue;
+                    }
+                    _shadowLights.push(cmpLight);
+                    const iShadowParameter = _nShadows * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE;
+                    RenderWebGLComponentLight.#dataShadowParameters[iShadowParameter + 0] = light.shadowBias;
+                    RenderWebGLComponentLight.#dataShadowParameters[iShadowParameter + 1] = light.shadowNormalBias * RenderWebGLComponentLight.shadowTexelSize;
+                    RenderWebGLComponentLight.#dataShadowParameters[iShadowParameter + 2] = light.shadowBlur * RenderWebGLComponentLight.#shadowFilterRadius;
+                    _data[iLight + 36] = cmpLight[SHADOW_INDEX] = _nShadows;
+                    _nShadows += nShadowLayersRequired;
+                }
+                else {
+                    _data[iLight + 36] = cmpLight[SHADOW_INDEX] = -1;
+                }
+                iLight += 40;
+            }
+            FudgeCore.Recycler.store(clrOut);
+            FudgeCore.Recycler.store(mtxOut);
+            return _nShadows;
+        }
+        static processShadows(_nodes, _cmpLight, _mtxView, _mtxProjection, _iShadow) {
+            const mtxViewProjection = FudgeCore.Matrix4x4.PRODUCT(_mtxProjection, _mtxView);
+            FudgeCore.RenderWebGLComponentCamera.updateViewBuffer(_mtxView, _mtxProjection, mtxViewProjection, _cmpLight.mtxWorld.translation);
+            const mtxShadow = FudgeCore.Matrix4x4.PRODUCT(mtxTextureSpaceConversion, mtxViewProjection);
+            mtxShadow.toArray(RenderWebGLComponentLight.#dataShadowMatrices, _iShadow * 16);
+            FudgeCore.Recycler.store(mtxViewProjection);
+            FudgeCore.Recycler.store(mtxShadow);
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.framebufferTextureLayer(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.DEPTH_ATTACHMENT, RenderWebGLComponentLight.texShadowMap, 0, _iShadow);
+            crc3.clear(WebGL2RenderingContext.DEPTH_BUFFER_BIT);
+            let shadowMaterial;
+            let shadowMaterialSkin;
+            const usePancake = _cmpLight.light instanceof FudgeCore.LightDirectional;
+            if (usePancake) {
+                shadowMaterial = this.getShadowMaterial(FudgeCore.ShaderLitShadowPancake);
+                shadowMaterialSkin = this.getShadowMaterial(FudgeCore.ShaderLitShadowPancakeSkin);
+            }
+            else {
+                shadowMaterial = this.getShadowMaterial(FudgeCore.ShaderLit);
+                shadowMaterialSkin = this.getShadowMaterial(FudgeCore.ShaderLitSkin);
+            }
+            for (let node of _nodes) {
+                const cmpMesh = node.getComponent(FudgeCore.ComponentMesh);
+                const material = cmpMesh?.skeleton?.active ? shadowMaterialSkin : shadowMaterial;
+                FudgeCore.RenderWebGL.drawNode(node, null, material);
+            }
+        }
+        static bindLightBuffer() {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#bufferLights);
+        }
+        static uploadLightHeader() {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, 0, RenderWebGLComponentLight.#dataLights, 0, RenderWebGLComponentLight.#dataLightsHeader.length + RenderWebGLComponentLight.#dataLightsAmbient.length);
+        }
+        static uploadLights(_data, _length) {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, _data.byteOffset, _data, 0, _length * RenderWebGLComponentLight.#LIGHT_STRUCT_SIZE);
+        }
+        static bindShadowBuffer() {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#bufferShadows);
+        }
+        static uploadShadowHeader() {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, 0, RenderWebGLComponentLight.#dataShadowHeader);
+            crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#dataShadowKernel.byteOffset, RenderWebGLComponentLight.#dataShadowKernel);
+        }
+        static uploadShadowMatrices(_offset, _length) {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#dataShadowMatrices.byteOffset + _offset * RenderWebGLComponentLight.#MATRIX4_SIZE * RenderWebGLComponentLight.#dataShadowMatrices.BYTES_PER_ELEMENT, RenderWebGLComponentLight.#dataShadowMatrices, _offset * RenderWebGLComponentLight.#MATRIX4_SIZE, _length * RenderWebGLComponentLight.#MATRIX4_SIZE);
+        }
+        static uploadShadowParameters(_offset, _length) {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#dataShadowParameters.byteOffset + _offset * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE * RenderWebGLComponentLight.#dataShadowParameters.BYTES_PER_ELEMENT, RenderWebGLComponentLight.#dataShadowParameters, _offset * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE, _length * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE);
+        }
+        static getVogelDisk(_kernel, _sampleCount) {
+            const goldenAngle = 2.4;
+            for (let i = 0; i < _sampleCount; i++) {
+                const r = Math.sqrt(i + 0.5) / Math.sqrt(_sampleCount);
+                const theta = i * goldenAngle;
+                _kernel[i * 4] = Math.cos(theta) * r;
+                _kernel[i * 4 + 1] = Math.sin(theta) * r;
+            }
+        }
+        static getLayerCount(_lightType) {
+            switch (_lightType) {
+                case FudgeCore.LightDirectional:
+                    return 1;
+                case FudgeCore.LightPoint:
+                    return 6;
+                case FudgeCore.LightSpot:
+                    return 1;
+                default:
+                    return 0;
+            }
+        }
+        static getShadowMaterial(_shader) {
+            let material = this.#shadowMaterials.get(_shader);
+            if (!material) {
+                material = new FudgeCore.Material("Material" + FudgeCore.Shader.name, _shader);
+                FudgeCore.Project.deregister(material);
+                this.#shadowMaterials.set(_shader, material);
+            }
+            return material;
         }
     }
-    FudgeCore.RenderWebGL = RenderWebGL;
+    FudgeCore.RenderWebGLComponentLight = RenderWebGLComponentLight;
+    FudgeCore.ProjectSettings.addEventListener("settingsChanged", hndSettingsChanged);
+    function hndSettingsChanged(_event) {
+        const shadowTextureSize = FudgeCore.ProjectSettings.get("rendering/shadows/shadowTextureSize");
+        RenderWebGLComponentLight.setShadowTextureSize(shadowTextureSize);
+        const shadowFilterQuality = FudgeCore.ProjectSettings.get("rendering/shadows/shadowFilterQuality");
+        RenderWebGLComponentLight.setShadowFilterQuality(shadowFilterQuality);
+    }
+    ;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    class RenderWebGLComponentCamera {
+        static #buffer;
+        static #data;
+        static initialize() {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            let blockSize = (16 + 16 + 16 + 3) * 4;
+            blockSize = Math.ceil(blockSize / 16) * 16;
+            RenderWebGLComponentCamera.#buffer = FudgeCore.RenderWebGL.assert(crc3.createBuffer());
+            RenderWebGLComponentCamera.#data = new Float32Array(new ArrayBuffer(blockSize));
+            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentCamera.#buffer);
+            crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentCamera.#data.byteLength, WebGL2RenderingContext.DYNAMIC_DRAW);
+            crc3.bindBufferBase(WebGL2RenderingContext.UNIFORM_BUFFER, FudgeCore.UNIFORM_BLOCK.VIEW.BINDING, RenderWebGLComponentCamera.#buffer);
+        }
+        static useRenderbuffer(_cmpCamera) {
+            const mtxView = _cmpCamera.mtxView;
+            const mtxProjection = _cmpCamera.mtxProjection;
+            const mtxViewProjection = _cmpCamera.mtxViewProjection;
+            const vctPosition = _cmpCamera.mtxWorld.translation;
+            RenderWebGLComponentCamera.updateViewBuffer(mtxView, mtxProjection, mtxViewProjection, vctPosition);
+        }
+        static updateViewBuffer(_mtxView, _mtxProjection, _mtxViewProjection, _vctPosition) {
+            const data = RenderWebGLComponentCamera.#data;
+            _mtxView.toArray(data, 0);
+            _mtxProjection.toArray(data, 16);
+            _mtxViewProjection.toArray(data, 32);
+            _vctPosition.toArray(data, 48);
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentCamera.#buffer);
+            crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, 0, RenderWebGLComponentCamera.#data);
+        }
+    }
+    FudgeCore.RenderWebGLComponentCamera = RenderWebGLComponentCamera;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    class RenderWebGLComponentFog {
+        static #buffer;
+        static #data;
+        static initialize() {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            let blockSize = (1 + 1 + 1 + 1 + 4) * 4;
+            blockSize = Math.ceil(blockSize / 16) * 16;
+            RenderWebGLComponentFog.#buffer = FudgeCore.RenderWebGL.assert(crc3.createBuffer());
+            RenderWebGLComponentFog.#data = new Float32Array(new ArrayBuffer(blockSize));
+            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentFog.#buffer);
+            crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentFog.#data.byteLength, WebGL2RenderingContext.DYNAMIC_DRAW);
+            crc3.bindBufferBase(WebGL2RenderingContext.UNIFORM_BUFFER, FudgeCore.UNIFORM_BLOCK.FOG.BINDING, RenderWebGLComponentFog.#buffer);
+        }
+        static useRenderbuffer(_cmpFog) {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            const data = RenderWebGLComponentFog.#data;
+            data[0] = _cmpFog?.isActive ? 1 : 0;
+            if (_cmpFog) {
+                data[1] = _cmpFog.near;
+                data[2] = _cmpFog.far;
+                _cmpFog.color.toArray(data, 4);
+            }
+            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentFog.#buffer);
+            crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, 0, RenderWebGLComponentFog.#data);
+        }
+    }
+    FudgeCore.RenderWebGLComponentFog = RenderWebGLComponentFog;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
@@ -5738,8 +5310,8 @@ var FudgeCore;
         return class Node extends _classSuper {
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
-                _updateRenderData_decorators = [(_c = FudgeCore.RenderManagerNode).decorate.bind(_c)];
-                _useRenderData_decorators = [(_d = FudgeCore.RenderManagerNode).decorate.bind(_d)];
+                _updateRenderData_decorators = [(_c = FudgeCore.RenderInjectorNode).decorate.bind(_c)];
+                _useRenderData_decorators = [(_d = FudgeCore.RenderInjectorNode).decorate.bind(_d)];
                 __esDecorate(this, null, _static_resetRenderData_decorators, { kind: "method", name: "resetRenderData", static: true, private: false, access: { has: obj => "resetRenderData" in obj, get: obj => obj.resetRenderData }, metadata: _metadata }, null, _staticExtraInitializers);
                 __esDecorate(this, null, _static_updateRenderbuffer_decorators, { kind: "method", name: "updateRenderbuffer", static: true, private: false, access: { has: obj => "updateRenderbuffer" in obj, get: obj => obj.updateRenderbuffer }, metadata: _metadata }, null, _staticExtraInitializers);
                 __esDecorate(this, null, _updateRenderData_decorators, { kind: "method", name: "updateRenderData", static: false, private: false, access: { has: obj => "updateRenderData" in obj, get: obj => obj.updateRenderData }, metadata: _metadata }, null, _instanceExtraInitializers);
@@ -5759,6 +5331,7 @@ var FudgeCore;
                 this.timestampUpdate = 0;
                 this.nNodesInBranch = 0;
                 this.radius = 0;
+                this.transformDirty = true;
                 this.parent = null;
                 this.children = [];
                 this.components = {};
@@ -5794,6 +5367,8 @@ var FudgeCore;
                 return pathToAncestor.concat(pathFromAncestor).join("/");
             }
             static FIND(_from, _path) {
+                if (_path == null)
+                    return null;
                 if (_path == "")
                     return _from;
                 let path = _path.split("/");
@@ -5831,7 +5406,7 @@ var FudgeCore;
                         yield* child.getIterator(_active);
                 }
             }
-            [(_static_resetRenderData_decorators = [(_a = FudgeCore.RenderManagerNode).decorate.bind(_a)], _static_updateRenderbuffer_decorators = [(_b = FudgeCore.RenderManagerNode).decorate.bind(_b)], Symbol.iterator)]() {
+            [(_static_resetRenderData_decorators = [(_a = FudgeCore.RenderInjectorNode).decorate.bind(_a)], _static_updateRenderbuffer_decorators = [(_b = FudgeCore.RenderInjectorNode).decorate.bind(_b)], Symbol.iterator)]() {
                 return this.getIterator();
             }
             updateRenderData(_cmpMesh, _cmpMaterial, _cmpFaceCamera, _cmpParticleSystem) { }
@@ -6182,6 +5757,41 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
+    class Graph extends FudgeCore.Node {
+        constructor(_name = "Graph") {
+            super(_name);
+            this.idResource = undefined;
+            this.hndMutate = async (_event) => {
+                _event.detail.path = Reflect.get(_event, "path");
+                this.dispatchEvent(new CustomEvent("mutateGraph", { detail: _event.detail }));
+                this.dispatchEvent(new CustomEvent("graphMutated", { detail: _event.detail }));
+            };
+            this.addEventListener("mutate", this.hndMutate);
+        }
+        get type() {
+            return this.constructor.name;
+        }
+        get isResource() {
+            return true;
+        }
+        serialize() {
+            let serialization = super.serialize();
+            serialization.idResource = this.idResource;
+            serialization.type = this.type;
+            return serialization;
+        }
+        async deserialize(_serialization) {
+            await super.deserialize(_serialization);
+            await FudgeCore.Project.resyncGraphInstances(this);
+            this.broadcastEvent(new Event("graphDeserialized"));
+            FudgeCore.Debug.log("Deserialized", this.name);
+            return this;
+        }
+    }
+    FudgeCore.Graph = Graph;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
     let Component = (() => {
         let _classSuper = FudgeCore.Mutable;
         let _instanceExtraInitializers = [];
@@ -6213,7 +5823,7 @@ var FudgeCore;
             }
             static registerSubclass(_subclass) { return Component.subclasses.push(_subclass) - 1; }
             get isActive() {
-                return this.active;
+                return this.#active;
             }
             get isSingleton() {
                 return this.singleton;
@@ -6248,6 +5858,18 @@ var FudgeCore;
                     this.#node = previousContainer;
                 }
             }
+            getAssignOptions(_key) {
+                const descriptor = FudgeCore.getPropertyDescriptor(this, _key);
+                const type = descriptor.valueDescriptor?.type ?? descriptor.type;
+                if (this.node && type == FudgeCore.Node) {
+                    const root = this.node.getAncestor();
+                    const options = {};
+                    for (const node of root)
+                        options[node.name] = node;
+                    return options;
+                }
+                return super.getAssignOptions(_key);
+            }
             serialize() {
                 return FudgeCore.serializeDecorations(this);
             }
@@ -6257,43 +5879,6 @@ var FudgeCore;
         };
     })();
     FudgeCore.Component = Component;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class RecycableArray {
-        #length = 0;
-        #array = new Array();
-        get length() {
-            return this.#length;
-        }
-        reset() {
-            this.#length = 0;
-        }
-        recycle() {
-            this.reset();
-        }
-        push(_entry) {
-            this.#array[this.#length] = _entry;
-            this.#length++;
-            return this.#length;
-        }
-        pop() {
-            if (this.#length == 0)
-                return undefined;
-            this.#length--;
-            return this.#array[this.#length];
-        }
-        *[Symbol.iterator]() {
-            for (let i = 0; i < this.#length; i++)
-                yield this.#array[i];
-        }
-        getSorted(_sort) {
-            let sorted = this.#array.slice(0, this.#length);
-            sorted.sort(_sort);
-            return sorted;
-        }
-    }
-    FudgeCore.RecycableArray = RecycableArray;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
@@ -6449,13 +6034,14 @@ var FudgeCore;
 (function (FudgeCore) {
     function getConnectOptions() {
         const options = {};
-        for (const child of this.node.getChildren())
+        for (const child of this.node.getAncestor())
             if (child.getComponent(FudgeCore.ComponentRigidbody))
                 options[child.name] = child;
+        delete options[this.node.name];
         return options;
     }
     let Joint = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -6465,7 +6051,7 @@ var FudgeCore;
         let _get_breakTorque_decorators;
         let _get_breakForce_decorators;
         let _get_internalCollision_decorators;
-        let _get_connectedChild_decorators;
+        let _get_connectedNode_decorators;
         var Joint = class extends _classSuper {
             static { _classThis = this; }
             static {
@@ -6474,12 +6060,12 @@ var FudgeCore;
                 _get_breakTorque_decorators = [FudgeCore.order(4), FudgeCore.edit(Number)];
                 _get_breakForce_decorators = [FudgeCore.order(5), FudgeCore.edit(Number)];
                 _get_internalCollision_decorators = [FudgeCore.order(1), FudgeCore.edit(Boolean)];
-                _get_connectedChild_decorators = [FudgeCore.order(2), FudgeCore.assign(getConnectOptions), FudgeCore.edit(FudgeCore.Node)];
+                _get_connectedNode_decorators = [FudgeCore.order(2), FudgeCore.assign(getConnectOptions), FudgeCore.edit(FudgeCore.Node)];
                 __esDecorate(this, null, _get_anchor_decorators, { kind: "getter", name: "anchor", static: false, private: false, access: { has: obj => "anchor" in obj, get: obj => obj.anchor }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _get_breakTorque_decorators, { kind: "getter", name: "breakTorque", static: false, private: false, access: { has: obj => "breakTorque" in obj, get: obj => obj.breakTorque }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _get_breakForce_decorators, { kind: "getter", name: "breakForce", static: false, private: false, access: { has: obj => "breakForce" in obj, get: obj => obj.breakForce }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _get_internalCollision_decorators, { kind: "getter", name: "internalCollision", static: false, private: false, access: { has: obj => "internalCollision" in obj, get: obj => obj.internalCollision }, metadata: _metadata }, null, _instanceExtraInitializers);
-                __esDecorate(this, null, _get_connectedChild_decorators, { kind: "getter", name: "connectedChild", static: false, private: false, access: { has: obj => "connectedChild" in obj, get: obj => obj.connectedChild }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate(this, null, _get_connectedNode_decorators, { kind: "getter", name: "connectedNode", static: false, private: false, access: { has: obj => "connectedNode" in obj, get: obj => obj.connectedNode }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
                 Joint = _classThis = _classDescriptor.value;
                 if (_metadata)
@@ -6494,8 +6080,7 @@ var FudgeCore;
             #internalCollision;
             #breakForce;
             #breakTorque;
-            #nameChildToConnect;
-            #connectedChild;
+            #connectedNode;
             constructor(_bodyAnchor = null, _bodyTied = null) {
                 super();
                 this.singleton = (__runInitializers(this, _instanceExtraInitializers), false);
@@ -6503,7 +6088,6 @@ var FudgeCore;
                 this.#internalCollision = false;
                 this.#breakForce = 0;
                 this.#breakTorque = 0;
-                this.#nameChildToConnect = "";
                 this.hndEvent = (_event) => {
                     switch (_event.type) {
                         case "componentAdd":
@@ -6570,19 +6154,19 @@ var FudgeCore;
                 this.#internalCollision = _value;
                 this.joint?.setAllowCollision(this.#internalCollision);
             }
-            get connectedChild() {
-                return this.#connectedChild;
+            get connectedNode() {
+                return this.#connectedNode;
             }
-            set connectedChild(_node) {
+            set connectedNode(_node) {
                 if (_node == null) {
                     this.#bodyAnchor = null;
                     this.#bodyTied = null;
                     this.disconnect();
                     this.dirtyStatus();
-                    this.#connectedChild = _node;
+                    this.#connectedNode = _node;
                 }
                 if (this.connectNode(_node)) {
-                    this.#connectedChild = _node;
+                    this.#connectedNode = _node;
                     return;
                 }
             }
@@ -6612,10 +6196,8 @@ var FudgeCore;
             connect() {
                 if (this.#connected == false) {
                     if (!this.#bodyAnchor || !this.#bodyTied) {
-                        if (this.#nameChildToConnect && !this.#connectedChild)
-                            this.#connectedChild = this.node.getChildByName(this.#nameChildToConnect);
-                        if (this.#connectedChild)
-                            this.connectNode(this.#connectedChild);
+                        if (this.#connectedNode)
+                            this.connectNode(this.#connectedNode);
                         return;
                     }
                     this.constructJoint();
@@ -6631,12 +6213,6 @@ var FudgeCore;
             }
             getOimoJoint() {
                 return this.joint;
-            }
-            async deserialize(_serialization) {
-                await super.deserialize(_serialization);
-                if (_serialization.nameChildToConnect != undefined)
-                    this.#nameChildToConnect = _serialization.nameChildToConnect;
-                return this;
             }
             async mutate(_mutator, _dispatchMutate = true) {
                 await super.mutate(_mutator, _dispatchMutate);
@@ -6673,7 +6249,7 @@ var FudgeCore;
 var FudgeCore;
 (function (FudgeCore) {
     let JointAxial = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -6889,7 +6465,7 @@ var FudgeCore;
     })(WRAP = FudgeCore.WRAP || (FudgeCore.WRAP = {}));
     let Texture = (() => {
         var _a;
-        let _classDecorators = [(_a = FudgeCore.RenderInjectorTexture).decorate.bind(_a), FudgeCore.orderFlat];
+        let _classDecorators = [(_a = FudgeCore.RenderInjectorTexture).decorate.bind(_a), FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -6961,19 +6537,14 @@ var FudgeCore;
                 return FudgeCore.serializeDecorations(this);
             }
             async deserialize(_serialization) {
-                await FudgeCore.deserializeDecorations(this, _serialization);
-                if (typeof _serialization.mipmap == "string")
-                    this.#mipmap = MIPMAP[_serialization.mipmap];
-                if (typeof _serialization.wrap == "string")
-                    this.#wrap = WRAP[_serialization.wrap];
-                return this;
+                return FudgeCore.deserializeDecorations(this, _serialization);
             }
         };
         return Texture = _classThis;
     })();
     FudgeCore.Texture = Texture;
     let TextureImage = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -7020,10 +6591,6 @@ var FudgeCore;
                 });
             }
             async deserialize(_serialization) {
-                if (_serialization[super.constructor.name] != undefined) {
-                    FudgeCore.Project.register(this, _serialization[super.constructor.name].idResource);
-                    await super.deserialize(_serialization[super.constructor.name]);
-                }
                 await super.deserialize(_serialization);
                 await this.load(_serialization.url);
                 return this;
@@ -7037,22 +6604,43 @@ var FudgeCore;
         return TextureImage = _classThis;
     })();
     FudgeCore.TextureImage = TextureImage;
-    class TextureBase64 extends Texture {
-        constructor(_name, _base64, _mipmap = MIPMAP.CRISP, _wrap = WRAP.REPEAT, _width, _height) {
-            super(_name);
-            this.image = new Image();
-            this.image.src = _base64;
-            this.mipmap = _mipmap;
-            this.wrap = _wrap;
-            if (_width)
-                this.image.width = _width;
-            if (_height)
-                this.image.height = _height;
-        }
-        get texImageSource() {
-            return this.image;
-        }
-    }
+    let TextureBase64 = (() => {
+        let _classSuper = Texture;
+        let _base64_decorators;
+        let _base64_initializers = [];
+        let _base64_extraInitializers = [];
+        return class TextureBase64 extends _classSuper {
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                _base64_decorators = [FudgeCore.serialize(String)];
+                __esDecorate(null, null, _base64_decorators, { kind: "field", name: "base64", static: false, private: false, access: { has: obj => "base64" in obj, get: obj => obj.base64, set: (obj, value) => { obj.base64 = value; } }, metadata: _metadata }, _base64_initializers, _base64_extraInitializers);
+                if (_metadata)
+                    Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            constructor(_name, _base64, _mipmap = MIPMAP.CRISP, _wrap = WRAP.REPEAT, _width, _height) {
+                super(_name);
+                this.image = new Image();
+                this.base64 = __runInitializers(this, _base64_initializers, void 0);
+                __runInitializers(this, _base64_extraInitializers);
+                this.base64 = _base64;
+                this.image.src = this.base64;
+                this.mipmap = _mipmap;
+                this.wrap = _wrap;
+                if (_width)
+                    this.image.width = _width;
+                if (_height)
+                    this.image.height = _height;
+            }
+            get texImageSource() {
+                return this.image;
+            }
+            async deserialize(_serialization) {
+                await super.deserialize(_serialization);
+                this.image.src = this.base64;
+                return this;
+            }
+        };
+    })();
     FudgeCore.TextureBase64 = TextureBase64;
     class TextureCanvas extends Texture {
         constructor(_name, _crc2) {
@@ -7065,7 +6653,7 @@ var FudgeCore;
     }
     FudgeCore.TextureCanvas = TextureCanvas;
     let TextureText = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -7146,14 +6734,6 @@ var FudgeCore;
                 }
                 super.useRenderData(_textureUnit);
             }
-            async deserialize(_serialization) {
-                if (_serialization[super.constructor.name] != undefined) {
-                    FudgeCore.Project.register(this, _serialization[super.constructor.name].idResource);
-                    await super.deserialize(_serialization[super.constructor.name]);
-                }
-                await super.deserialize(_serialization);
-                return this;
-            }
         };
         return TextureText = _classThis;
     })();
@@ -7175,7 +6755,7 @@ var FudgeCore;
 (function (FudgeCore) {
     let Mesh = (() => {
         var _a;
-        let _classDecorators = [(_a = FudgeCore.RenderInjectorMesh).decorate.bind(_a), FudgeCore.orderFlat];
+        let _classDecorators = [(_a = FudgeCore.RenderInjectorMesh).decorate.bind(_a), FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -7288,7 +6868,9 @@ var FudgeCore;
                     Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
             }
             static { this.baseClass = Shader; }
-            static { this.subclasses = []; }
+            static get subclasses() {
+                return FudgeCore.ClassRegistry.filterSubclasses(this, FudgeCore.Metadata.isSelectable);
+            }
             static getCoat() { return FudgeCore.CoatColored; }
             static getVertexShaderSource() {
                 return this.insertDefines(FudgeCore.shaderSources["ShaderUniversal.vert"], this.define);
@@ -7299,7 +6881,6 @@ var FudgeCore;
             static deleteProgram() { }
             static useProgram() { }
             static createProgram() { }
-            static registerSubclass(_subclass) { return Shader.subclasses.push(_subclass) - 1; }
             static insertDefines(_shader, _defines) {
                 if (!_defines)
                     return _shader;
@@ -7320,6 +6901,10 @@ var FudgeCore;
 (function (FudgeCore) {
     let Coat = (() => {
         var _a, _b, _c, _d;
+        let _classDecorators = [FudgeCore.creatable(), FudgeCore.editable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
         let _classSuper = FudgeCore.Mutable;
         let _staticExtraInitializers = [];
         let _instanceExtraInitializers = [];
@@ -7330,22 +6915,26 @@ var FudgeCore;
         let _alphaClip_extraInitializers = [];
         let _updateRenderData_decorators;
         let _useRenderData_decorators;
-        return class Coat extends _classSuper {
+        var Coat = class extends _classSuper {
+            static { _classThis = this; }
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
                 _alphaClip_decorators = [FudgeCore.order(0), FudgeCore.edit(Number)];
-                _static_resetRenderData_decorators = [(_a = FudgeCore.RenderManagerCoat).decorate.bind(_a)];
-                _static_updateRenderbuffer_decorators = [(_b = FudgeCore.RenderManagerCoat).decorate.bind(_b)];
-                _updateRenderData_decorators = [(_c = FudgeCore.RenderManagerCoat).decorate.bind(_c)];
-                _useRenderData_decorators = [(_d = FudgeCore.RenderManagerCoat).decorate.bind(_d)];
+                _static_resetRenderData_decorators = [(_a = FudgeCore.RenderInjectorCoat).decorate.bind(_a)];
+                _static_updateRenderbuffer_decorators = [(_b = FudgeCore.RenderInjectorCoat).decorate.bind(_b)];
+                _updateRenderData_decorators = [(_c = FudgeCore.RenderInjectorCoat).decorate.bind(_c)];
+                _useRenderData_decorators = [(_d = FudgeCore.RenderInjectorCoat).decorate.bind(_d)];
                 __esDecorate(this, null, _static_resetRenderData_decorators, { kind: "method", name: "resetRenderData", static: true, private: false, access: { has: obj => "resetRenderData" in obj, get: obj => obj.resetRenderData }, metadata: _metadata }, null, _staticExtraInitializers);
                 __esDecorate(this, null, _static_updateRenderbuffer_decorators, { kind: "method", name: "updateRenderbuffer", static: true, private: false, access: { has: obj => "updateRenderbuffer" in obj, get: obj => obj.updateRenderbuffer }, metadata: _metadata }, null, _staticExtraInitializers);
                 __esDecorate(this, null, _updateRenderData_decorators, { kind: "method", name: "updateRenderData", static: false, private: false, access: { has: obj => "updateRenderData" in obj, get: obj => obj.updateRenderData }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _useRenderData_decorators, { kind: "method", name: "useRenderData", static: false, private: false, access: { has: obj => "useRenderData" in obj, get: obj => obj.useRenderData }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(null, null, _alphaClip_decorators, { kind: "field", name: "alphaClip", static: false, private: false, access: { has: obj => "alphaClip" in obj, get: obj => obj.alphaClip, set: (obj, value) => { obj.alphaClip = value; } }, metadata: _metadata }, _alphaClip_initializers, _alphaClip_extraInitializers);
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                Coat = _classThis = _classDescriptor.value;
                 if (_metadata)
-                    Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
-                __runInitializers(this, _staticExtraInitializers);
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                __runInitializers(_classThis, _staticExtraInitializers);
+                __runInitializers(_classThis, _classExtraInitializers);
             }
             static resetRenderData() { }
             ;
@@ -7367,13 +6956,26 @@ var FudgeCore;
                 __runInitializers(this, _alphaClip_extraInitializers);
             }
         };
+        return Coat = _classThis;
     })();
     FudgeCore.Coat = Coat;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
+    let BLEND_MODE;
+    (function (BLEND_MODE) {
+        BLEND_MODE[BLEND_MODE["OPAQUE"] = 0] = "OPAQUE";
+        BLEND_MODE[BLEND_MODE["ALPHA"] = 1] = "ALPHA";
+        BLEND_MODE[BLEND_MODE["ADD"] = 2] = "ADD";
+        BLEND_MODE[BLEND_MODE["SUBTRACT"] = 3] = "SUBTRACT";
+        BLEND_MODE[BLEND_MODE["MULTIPLY"] = 4] = "MULTIPLY";
+    })(BLEND_MODE = FudgeCore.BLEND_MODE || (FudgeCore.BLEND_MODE = {}));
+    function getCoatCreateOptions() {
+        const coatType = this.shader.getCoat();
+        return { [coatType.name]: coatType };
+    }
     let Material = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.creatable(), FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -7385,9 +6987,10 @@ var FudgeCore;
         let _idResource_decorators;
         let _idResource_initializers = [];
         let _idResource_extraInitializers = [];
-        let _shader_decorators;
-        let _shader_initializers = [];
-        let _shader_extraInitializers = [];
+        let _blendMode_decorators;
+        let _blendMode_initializers = [];
+        let _blendMode_extraInitializers = [];
+        let _get_shader_decorators;
         let _get_coat_decorators;
         var Material = class extends _classSuper {
             static { _classThis = this; }
@@ -7395,12 +6998,14 @@ var FudgeCore;
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
                 _name_decorators = [FudgeCore.order(0), FudgeCore.edit(String)];
                 _idResource_decorators = [FudgeCore.order(1), FudgeCore.edit(String)];
-                _shader_decorators = [FudgeCore.serializeFunction(FudgeCore.Shader)];
-                _get_coat_decorators = [FudgeCore.order(2), FudgeCore.edit(FudgeCore.Coat)];
+                _blendMode_decorators = [FudgeCore.order(3), FudgeCore.edit(BLEND_MODE)];
+                _get_shader_decorators = [FudgeCore.order(4), FudgeCore.editFunction(FudgeCore.Shader)];
+                _get_coat_decorators = [FudgeCore.order(5), FudgeCore.create(getCoatCreateOptions), FudgeCore.edit(FudgeCore.Coat)];
+                __esDecorate(this, null, _get_shader_decorators, { kind: "getter", name: "shader", static: false, private: false, access: { has: obj => "shader" in obj, get: obj => obj.shader }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _get_coat_decorators, { kind: "getter", name: "coat", static: false, private: false, access: { has: obj => "coat" in obj, get: obj => obj.coat }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(null, null, _name_decorators, { kind: "field", name: "name", static: false, private: false, access: { has: obj => "name" in obj, get: obj => obj.name, set: (obj, value) => { obj.name = value; } }, metadata: _metadata }, _name_initializers, _name_extraInitializers);
                 __esDecorate(null, null, _idResource_decorators, { kind: "field", name: "idResource", static: false, private: false, access: { has: obj => "idResource" in obj, get: obj => obj.idResource, set: (obj, value) => { obj.idResource = value; } }, metadata: _metadata }, _idResource_initializers, _idResource_extraInitializers);
-                __esDecorate(null, null, _shader_decorators, { kind: "field", name: "shader", static: false, private: false, access: { has: obj => "shader" in obj, get: obj => obj.shader, set: (obj, value) => { obj.shader = value; } }, metadata: _metadata }, _shader_initializers, _shader_extraInitializers);
+                __esDecorate(null, null, _blendMode_decorators, { kind: "field", name: "blendMode", static: false, private: false, access: { has: obj => "blendMode" in obj, get: obj => obj.blendMode, set: (obj, value) => { obj.blendMode = value; } }, metadata: _metadata }, _blendMode_initializers, _blendMode_extraInitializers);
                 __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
                 Material = _classThis = _classDescriptor.value;
                 if (_metadata)
@@ -7408,15 +7013,17 @@ var FudgeCore;
                 __runInitializers(_classThis, _classExtraInitializers);
             }
             #coat;
-            constructor(_name = Material.name, _shader, _coat) {
+            #shader;
+            constructor(_name = Material.name, _shader, _coat, _blendMode = BLEND_MODE.OPAQUE) {
                 super();
                 this.timestampUpdate = (__runInitializers(this, _instanceExtraInitializers), 0);
                 this.name = __runInitializers(this, _name_initializers, void 0);
                 this.idResource = (__runInitializers(this, _name_extraInitializers), __runInitializers(this, _idResource_initializers, void 0));
-                this.shader = (__runInitializers(this, _idResource_extraInitializers), __runInitializers(this, _shader_initializers, void 0));
-                this.#coat = __runInitializers(this, _shader_extraInitializers);
+                this.blendMode = (__runInitializers(this, _idResource_extraInitializers), __runInitializers(this, _blendMode_initializers, void 0));
+                this.#coat = __runInitializers(this, _blendMode_extraInitializers);
                 this.name = _name;
-                this.shader = _shader;
+                this.#shader = _shader;
+                this.blendMode = _blendMode;
                 if (_shader) {
                     if (_coat)
                         this.coat = _coat;
@@ -7425,11 +7032,24 @@ var FudgeCore;
                 }
                 FudgeCore.Project.register(this);
             }
+            get shader() {
+                return this.#shader;
+            }
+            set shader(_shader) {
+                this.#shader = _shader;
+                if (this.coat?.constructor == _shader?.getCoat())
+                    return;
+                const coat = this.createCoatMatchingShader();
+                const mutator = this.coat?.getMutator();
+                if (coat && mutator)
+                    coat.mutate(mutator);
+                this.coat = coat;
+            }
             get coat() {
                 return this.#coat;
             }
             set coat(_coat) {
-                if (this.shader)
+                if (_coat && this.shader)
                     if (_coat.constructor != this.shader.getCoat())
                         if (_coat instanceof this.shader.getCoat())
                             FudgeCore.Debug.fudge("Coat is extension of Coat required by shader");
@@ -7441,14 +7061,11 @@ var FudgeCore;
                 return true;
             }
             createCoatMatchingShader() {
-                let coat = new (this.shader.getCoat())();
+                let coat = this.shader ? new (this.shader.getCoat())() : undefined;
                 return coat;
             }
             setShader(_shader) {
                 this.shader = _shader;
-                let coat = this.createCoatMatchingShader();
-                coat.mutate(this.#coat?.getMutator());
-                this.coat = coat;
             }
             getShader() {
                 return this.shader;
@@ -7457,14 +7074,6 @@ var FudgeCore;
                 return FudgeCore.serializeDecorations(this);
             }
             async deserialize(_serialization) {
-                const coat = _serialization.coat;
-                if (coat && !("@type" in coat)) {
-                    this.#coat = await FudgeCore.Serializer.deserialize(coat);
-                    delete _serialization.coat;
-                    const promise = FudgeCore.deserializeDecorations(this, _serialization);
-                    _serialization.coat = coat;
-                    return promise;
-                }
                 return FudgeCore.deserializeDecorations(this, _serialization);
             }
         };
@@ -7502,7 +7111,7 @@ var FudgeCore;
         ParticleData.isTransformation = isTransformation;
     })(ParticleData = FudgeCore.ParticleData || (FudgeCore.ParticleData = {}));
     let ParticleSystem = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -7589,7 +7198,7 @@ var FudgeCore;
             const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
             const renderBuffer = this.renderBuffer;
             if (renderBuffer)
-                crc3.bindBufferBase(WebGL2RenderingContext.UNIFORM_BUFFER, FudgeCore.UNIFORM_BLOCK.SKIN.BINDING, renderBuffer);
+                crc3.bindBufferBase(WebGL2RenderingContext.UNIFORM_BUFFER, FudgeCore.UNIFORM_BLOCK.SKELETON.BINDING, renderBuffer);
         }
         static updateRenderBuffer() {
             const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
@@ -7630,19 +7239,31 @@ var FudgeCore;
         let _classExtraInitializers = [];
         let _classThis;
         let _classSuper = FudgeCore.Component;
+        let _bones_decorators;
+        let _bones_initializers = [];
+        let _bones_extraInitializers = [];
+        let _mtxBindInverses_decorators;
+        let _mtxBindInverses_initializers = [];
+        let _mtxBindInverses_extraInitializers = [];
         var ComponentSkeleton = class extends _classSuper {
             static { _classThis = this; }
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                _bones_decorators = [FudgeCore.edit(Array, FudgeCore.Node)];
+                _mtxBindInverses_decorators = [FudgeCore.edit(Array, FudgeCore.Matrix4x4)];
+                __esDecorate(null, null, _bones_decorators, { kind: "field", name: "bones", static: false, private: false, access: { has: obj => "bones" in obj, get: obj => obj.bones, set: (obj, value) => { obj.bones = value; } }, metadata: _metadata }, _bones_initializers, _bones_extraInitializers);
+                __esDecorate(null, null, _mtxBindInverses_decorators, { kind: "field", name: "mtxBindInverses", static: false, private: false, access: { has: obj => "mtxBindInverses" in obj, get: obj => obj.mtxBindInverses, set: (obj, value) => { obj.mtxBindInverses = value; } }, metadata: _metadata }, _mtxBindInverses_initializers, _mtxBindInverses_extraInitializers);
                 __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
                 ComponentSkeleton = _classThis = _classDescriptor.value;
                 if (_metadata)
                     Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
-                __runInitializers(_classThis, _classExtraInitializers);
             }
+            static { this.iSubclass = FudgeCore.Component.registerSubclass(ComponentSkeleton); }
             constructor(_bones = [], _mtxBoneInverses = []) {
                 super();
-                this.singleton = false;
+                this.bones = __runInitializers(this, _bones_initializers, void 0);
+                this.mtxBindInverses = (__runInitializers(this, _bones_extraInitializers), __runInitializers(this, _mtxBindInverses_initializers, void 0));
+                this.singleton = (__runInitializers(this, _mtxBindInverses_extraInitializers), false);
                 this.bonesDirty = true;
                 this.bones = _bones;
                 this.mtxBindInverses = _mtxBoneInverses;
@@ -7670,32 +7291,1225 @@ var FudgeCore;
                 for (let i = 0; i < this.bones.length; i++)
                     this.bones[i].mtxLocal.copy(FudgeCore.Matrix4x4.INVERSE(this.mtxBindInverses[i]));
             }
-            serialize() {
-                const serialization = {};
-                serialization[super.constructor.name] = super.serialize();
-                serialization.bones = this.bones.map(_bone => FudgeCore.Node.PATH_FROM_TO(this, _bone));
-                serialization.mtxBindInverses = FudgeCore.Serializer.serializeArray(this.mtxBindInverses, FudgeCore.Matrix4x4);
-                return serialization;
-            }
-            async deserialize(_serialization) {
-                await super.deserialize(_serialization[super.constructor.name]);
-                const hndNodeDeserialized = () => {
-                    this.bones = _serialization.bones.map((_path) => {
-                        let bone = FudgeCore.Node.FIND(this, _path);
-                        if (!bone)
-                            throw new Error(`${FudgeCore.Node.name} "${this.node.name}" ${ComponentSkeleton.name}: Could not find bone ${_path}`);
-                        return bone;
-                    });
-                    this.removeEventListener("nodeDeserialized", hndNodeDeserialized);
-                };
-                this.addEventListener("nodeDeserialized", hndNodeDeserialized);
-                this.mtxBindInverses = await FudgeCore.Serializer.deserializeArray(_serialization.mtxBindInverses, FudgeCore.Matrix4x4);
-                return this;
+            static {
+                __runInitializers(_classThis, _classExtraInitializers);
             }
         };
         return ComponentSkeleton = _classThis;
     })();
     FudgeCore.ComponentSkeleton = ComponentSkeleton;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    let SHADOW_FILTER_QUALITY;
+    (function (SHADOW_FILTER_QUALITY) {
+        SHADOW_FILTER_QUALITY["OFF"] = "off";
+        SHADOW_FILTER_QUALITY["MIN"] = "min";
+        SHADOW_FILTER_QUALITY["LOW"] = "low";
+        SHADOW_FILTER_QUALITY["MEDIUM"] = "medium";
+        SHADOW_FILTER_QUALITY["HIGH"] = "high";
+        SHADOW_FILTER_QUALITY["MAX"] = "max";
+    })(SHADOW_FILTER_QUALITY = FudgeCore.SHADOW_FILTER_QUALITY || (FudgeCore.SHADOW_FILTER_QUALITY = {}));
+    FudgeCore.ProjectSettings.define("application/name", "", String);
+    FudgeCore.ProjectSettings.define("application/mainGraph", null, FudgeCore.Graph);
+    FudgeCore.ProjectSettings.define("rendering/shadows/shadowTextureSize", 2048, Number);
+    FudgeCore.ProjectSettings.define("rendering/shadows/shadowFilterQuality", SHADOW_FILTER_QUALITY.LOW, SHADOW_FILTER_QUALITY);
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    class RenderWebGLPicking {
+        static #sizeMax;
+        static #data;
+        static #dataClearColor = [0, 0, 0, 0];
+        static initialize(_renderWebGL) {
+            const crc3 = _renderWebGL.getRenderingContext();
+            RenderWebGLPicking.fboPick = _renderWebGL.assert(crc3.createFramebuffer());
+            RenderWebGLPicking.texPick = _renderWebGL.createTexture(WebGL2RenderingContext.NEAREST, WebGL2RenderingContext.CLAMP_TO_EDGE);
+            RenderWebGLPicking.texDepth = _renderWebGL.createTexture(WebGL2RenderingContext.NEAREST, WebGL2RenderingContext.CLAMP_TO_EDGE);
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLPicking.fboPick);
+            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.COLOR_ATTACHMENT0, WebGL2RenderingContext.TEXTURE_2D, RenderWebGLPicking.texPick, 0);
+            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.DEPTH_ATTACHMENT, WebGL2RenderingContext.TEXTURE_2D, RenderWebGLPicking.texDepth, 0);
+            RenderWebGLPicking.resize(_renderWebGL, 10);
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, null);
+        }
+        static pickFrom(_from, _cmpCamera, _pick) {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            const size = Math.ceil(Math.sqrt(_from.length));
+            if (size > RenderWebGLPicking.#sizeMax)
+                RenderWebGLPicking.resize(FudgeCore.RenderWebGL, size);
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLPicking.fboPick);
+            crc3.viewport(0, 0, size, size);
+            crc3.clearBufferiv(WebGL2RenderingContext.COLOR, 0, RenderWebGLPicking.#dataClearColor);
+            crc3.clearBufferfi(WebGL2RenderingContext.DEPTH_STENCIL, 0, 1, 0);
+            FudgeCore.RenderWebGLComponentCamera.useRenderbuffer(_cmpCamera);
+            FudgeCore.ShaderPick.useProgram();
+            crc3.uniform1i(FudgeCore.ShaderPick.uniforms["u_size"], size);
+            FudgeCore.ShaderPickTextured.useProgram();
+            crc3.uniform1i(FudgeCore.ShaderPickTextured.uniforms["u_size"], size);
+            crc3.disable(WebGL2RenderingContext.BLEND);
+            const picks = _pick(_from, _cmpCamera);
+            crc3.enable(WebGL2RenderingContext.BLEND);
+            const data = RenderWebGLPicking.#data;
+            crc3.readPixels(0, 0, size, size, WebGL2RenderingContext.RGBA_INTEGER, WebGL2RenderingContext.INT, data);
+            const picked = [];
+            const mtxViewToWorld = FudgeCore.Matrix4x4.INVERSE(_cmpCamera.mtxViewProjection);
+            for (let i = 0; i < picks.length; i++) {
+                let zBuffer = data[4 * i + 0] + data[4 * i + 1] / 256;
+                if (zBuffer == 0)
+                    continue;
+                let pick = picks[i];
+                pick.zBuffer = RenderWebGLPicking.convertInt32toFloat32(data, 4 * i + 0) * 2 - 1;
+                pick.color = RenderWebGLPicking.convertInt32toColor(data, 4 * i + 1);
+                pick.textureUV = FudgeCore.Recycler.reuse(FudgeCore.Vector2);
+                pick.textureUV.set(RenderWebGLPicking.convertInt32toFloat32(data, 4 * i + 2), RenderWebGLPicking.convertInt32toFloat32(data, 4 * i + 3));
+                pick.mtxViewToWorld = mtxViewToWorld;
+                picked.push(pick);
+            }
+            FudgeCore.Recycler.store(mtxViewToWorld);
+            FudgeCore.RenderWebGL.resetFramebuffer();
+            const renderRectangle = FudgeCore.RenderWebGL.getViewportRectangle();
+            crc3.viewport(0, 0, renderRectangle.width, renderRectangle.height);
+            return picked;
+        }
+        static convertInt32toFloat32(_int32Array, _index) {
+            let buffer = new ArrayBuffer(4);
+            let view = new DataView(buffer);
+            view.setInt32(0, _int32Array[_index]);
+            return view.getFloat32(0);
+        }
+        static convertInt32toColor(_int32Array, _index) {
+            let buffer = new ArrayBuffer(4);
+            let view = new DataView(buffer);
+            view.setInt32(0, _int32Array[_index]);
+            let color = FudgeCore.Color.CSS(`rgb(${view.getUint8(0)}, ${view.getUint8(1)}, ${view.getUint8(2)})`, view.getUint8(3) / 255);
+            return color;
+        }
+        static resize(_renderWebGL, _size) {
+            const crc3 = _renderWebGL.getRenderingContext();
+            RenderWebGLPicking.#sizeMax = _size;
+            RenderWebGLPicking.#data = new Int32Array(_size * _size * 4);
+            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGLPicking.texPick);
+            crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA32I, _size, _size, 0, WebGL2RenderingContext.RGBA_INTEGER, WebGL2RenderingContext.INT, null);
+            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGLPicking.texDepth);
+            crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.DEPTH_COMPONENT24, _size, _size, 0, WebGL2RenderingContext.DEPTH_COMPONENT, WebGL2RenderingContext.UNSIGNED_INT, null);
+        }
+    }
+    FudgeCore.RenderWebGLPicking = RenderWebGLPicking;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    class RenderWebGLComponentAmbientOcclusion {
+        static #dataCamera = new Float32Array(3);
+        static initialize(_renderWebGL) {
+            const crc3 = _renderWebGL.getRenderingContext();
+            RenderWebGLComponentAmbientOcclusion.texOut = _renderWebGL.texColor;
+            RenderWebGLComponentAmbientOcclusion.texNoise = _renderWebGL.createTexture(WebGL2RenderingContext.NEAREST, WebGL2RenderingContext.CLAMP_TO_EDGE);
+            RenderWebGLComponentAmbientOcclusion.fboOut = _renderWebGL.assert(crc3.createFramebuffer());
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentAmbientOcclusion.fboOut);
+            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.COLOR_ATTACHMENT0, WebGL2RenderingContext.TEXTURE_2D, RenderWebGLComponentAmbientOcclusion.texOut, 0);
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, null);
+        }
+        static draw(_cmpCamera, _cmpAmbientOcclusion) {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            FudgeCore.ShaderAmbientOcclusion.useProgram();
+            FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderAmbientOcclusion, FudgeCore.RenderWebGL.texPosition, WebGL2RenderingContext.TEXTURE0, "u_texPosition");
+            FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderAmbientOcclusion, FudgeCore.RenderWebGL.texNormal, WebGL2RenderingContext.TEXTURE1, "u_texNormal");
+            FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderAmbientOcclusion, RenderWebGLComponentAmbientOcclusion.texNoise, WebGL2RenderingContext.TEXTURE2, "u_texNoise");
+            crc3.uniform1f(FudgeCore.ShaderAmbientOcclusion.uniforms["u_fNear"], _cmpCamera.near);
+            crc3.uniform1f(FudgeCore.ShaderAmbientOcclusion.uniforms["u_fFar"], _cmpCamera.far);
+            crc3.uniform1f(FudgeCore.ShaderAmbientOcclusion.uniforms["u_fBias"], _cmpAmbientOcclusion.bias);
+            crc3.uniform1f(FudgeCore.ShaderAmbientOcclusion.uniforms["u_fSampleRadius"], _cmpAmbientOcclusion.sampleRadius);
+            crc3.uniform1f(FudgeCore.ShaderAmbientOcclusion.uniforms["u_fAttenuationConstant"], _cmpAmbientOcclusion.attenuationConstant);
+            crc3.uniform1f(FudgeCore.ShaderAmbientOcclusion.uniforms["u_fAttenuationLinear"], _cmpAmbientOcclusion.attenuationLinear);
+            crc3.uniform1f(FudgeCore.ShaderAmbientOcclusion.uniforms["u_fAttenuationQuadratic"], _cmpAmbientOcclusion.attenuationQuadratic);
+            crc3.uniform3fv(FudgeCore.ShaderAmbientOcclusion.uniforms["u_vctCamera"], _cmpCamera.mtxWorld.translation.toArray(RenderWebGLComponentAmbientOcclusion.#dataCamera));
+            const rectViewport = FudgeCore.RenderWebGL.getViewportRectangle();
+            crc3.uniform2f(FudgeCore.ShaderAmbientOcclusion.uniforms["u_vctFramebufferSize"], crc3.drawingBufferWidth, crc3.drawingBufferHeight);
+            crc3.uniform4f(FudgeCore.ShaderAmbientOcclusion.uniforms["u_vctViewport"], rectViewport.x, rectViewport.y, rectViewport.width, rectViewport.height);
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentAmbientOcclusion.fboOut);
+            FudgeCore.RenderWebGL.setBlendMode(FudgeCore.BLEND_MODE.SUBTRACT);
+            crc3.drawArrays(WebGL2RenderingContext.TRIANGLES, 0, 3);
+            FudgeCore.RenderWebGL.setBlendMode(FudgeCore.BLEND_MODE.ALPHA);
+        }
+        static resize(_renderWebGL, _width, _height) {
+            const crc3 = _renderWebGL.getRenderingContext();
+            const canvasWidth = _width || 1;
+            const canvasHeight = _height || 1;
+            crc3.activeTexture(crc3.TEXTURE0);
+            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGLComponentAmbientOcclusion.texOut);
+            crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA, canvasWidth, canvasHeight, 0, WebGL2RenderingContext.RGBA, WebGL2RenderingContext.UNSIGNED_BYTE, null);
+            const nValues = canvasWidth * canvasHeight * 4;
+            const noiseData = new Uint8Array(nValues);
+            for (let i = 0; i < nValues; i += 4) {
+                noiseData[i] = Math.floor(Math.random() * 256);
+                noiseData[i + 1] = Math.floor(Math.random() * 256);
+                noiseData[i + 2] = Math.floor(Math.random() * 256);
+                noiseData[i + 3] = Math.floor(Math.random() * 256);
+            }
+            crc3.bindTexture(crc3.TEXTURE_2D, RenderWebGLComponentAmbientOcclusion.texNoise);
+            crc3.texImage2D(crc3.TEXTURE_2D, 0, crc3.RGBA, canvasWidth, canvasHeight, 0, crc3.RGBA, crc3.UNSIGNED_BYTE, noiseData);
+            crc3.bindTexture(crc3.TEXTURE_2D, null);
+        }
+    }
+    FudgeCore.RenderWebGLComponentAmbientOcclusion = RenderWebGLComponentAmbientOcclusion;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    class RenderWebGLComponentBloom {
+        static initialize(_renderWebGL) {
+            const crc3 = _renderWebGL.getRenderingContext();
+            RenderWebGLComponentBloom.textures = new Array(6);
+            RenderWebGLComponentBloom.fbos = new Array(6);
+            RenderWebGLComponentBloom.textureWidths = new Array(6);
+            RenderWebGLComponentBloom.textureHeights = new Array(6);
+            for (let i = 0; i < RenderWebGLComponentBloom.textures.length; i++) {
+                RenderWebGLComponentBloom.textures[i] = _renderWebGL.createTexture(WebGL2RenderingContext.LINEAR, WebGL2RenderingContext.CLAMP_TO_EDGE);
+                RenderWebGLComponentBloom.fbos[i] = _renderWebGL.assert(crc3.createFramebuffer());
+                crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentBloom.fbos[i]);
+                crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.COLOR_ATTACHMENT0, WebGL2RenderingContext.TEXTURE_2D, RenderWebGLComponentBloom.textures[i], 0);
+            }
+            RenderWebGLComponentBloom.fboOut = _renderWebGL.assert(crc3.createFramebuffer());
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentBloom.fboOut);
+            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.COLOR_ATTACHMENT0, WebGL2RenderingContext.TEXTURE_2D, _renderWebGL.texColor, 0);
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, null);
+        }
+        static draw(_cmpBloom) {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            FudgeCore.ShaderBloom.useProgram();
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentBloom.fbos[0]);
+            FudgeCore.RenderWebGL.clear();
+            const rectViewport = FudgeCore.RenderWebGL.getViewportRectangle();
+            const renderWidth = rectViewport.width;
+            const renderHeight = rectViewport.height;
+            const renderX = rectViewport.x;
+            const renderY = rectViewport.y;
+            FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderBloom, FudgeCore.RenderWebGL.texColor, WebGL2RenderingContext.TEXTURE0, "u_texSource");
+            crc3.uniform1f(FudgeCore.ShaderBloom.uniforms["u_fThreshold"], _cmpBloom.threshold);
+            crc3.uniform1i(FudgeCore.ShaderBloom.uniforms["u_iMode"], 0);
+            crc3.uniform2f(FudgeCore.ShaderBloom.uniforms["u_vctFramebufferSize"], crc3.drawingBufferWidth, crc3.drawingBufferHeight);
+            crc3.uniform4f(FudgeCore.ShaderBloom.uniforms["u_vctViewport"], renderX, renderY, renderWidth, renderHeight);
+            crc3.drawArrays(WebGL2RenderingContext.TRIANGLES, 0, 3);
+            const iterations = RenderWebGLComponentBloom.textures.length;
+            for (let i = 1, divisor = 2; i < iterations; i++, divisor *= 2) {
+                const viewportX = Math.floor(renderX / divisor);
+                const viewportY = Math.floor(renderY / divisor);
+                const viewportWidth = Math.max(Math.floor(renderWidth / divisor), 1);
+                const viewportHeight = Math.max(Math.floor(renderHeight / divisor), 1);
+                const textureWidth = RenderWebGLComponentBloom.textureWidths[i];
+                const textureHeight = RenderWebGLComponentBloom.textureHeights[i];
+                crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentBloom.fbos[i]);
+                crc3.viewport(viewportX, viewportY, viewportWidth, viewportHeight);
+                FudgeCore.RenderWebGL.clear();
+                FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderBloom, RenderWebGLComponentBloom.textures[i - 1], WebGL2RenderingContext.TEXTURE0, "u_texSource");
+                crc3.uniform1i(FudgeCore.ShaderBloom.uniforms["u_iMode"], 1);
+                crc3.uniform2f(FudgeCore.ShaderBloom.uniforms["u_vctHalfTexel"], 0.5 / textureWidth, 0.5 / textureHeight);
+                crc3.uniform2f(FudgeCore.ShaderBloom.uniforms["u_vctFramebufferSize"], textureWidth, textureHeight);
+                crc3.uniform4f(FudgeCore.ShaderBloom.uniforms["u_vctViewport"], viewportX, viewportY, viewportWidth, viewportHeight);
+                crc3.drawArrays(WebGL2RenderingContext.TRIANGLES, 0, 3);
+            }
+            FudgeCore.RenderWebGL.setBlendMode(FudgeCore.BLEND_MODE.ADD);
+            for (let i = iterations - 1, divisor = 2 ** (iterations - 2); i > 0; i--, divisor /= 2) {
+                const viewportX = Math.floor(renderX / divisor);
+                const viewportY = Math.floor(renderY / divisor);
+                const viewportWidth = Math.max(Math.floor(renderWidth / divisor), 1);
+                const viewportHeight = Math.max(Math.floor(renderHeight / divisor), 1);
+                const textureWidth = RenderWebGLComponentBloom.textureWidths[i - 1];
+                const textureHeight = RenderWebGLComponentBloom.textureHeights[i - 1];
+                crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentBloom.fbos[i - 1]);
+                crc3.viewport(viewportX, viewportY, viewportWidth, viewportHeight);
+                FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderBloom, RenderWebGLComponentBloom.textures[i], WebGL2RenderingContext.TEXTURE0, "u_texSource");
+                crc3.uniform1i(FudgeCore.ShaderBloom.uniforms["u_iMode"], 2);
+                crc3.uniform2f(FudgeCore.ShaderBloom.uniforms["u_vctHalfTexel"], 0.5 / textureWidth, 0.5 / textureHeight);
+                crc3.uniform2f(FudgeCore.ShaderBloom.uniforms["u_vctFramebufferSize"], textureWidth, textureHeight);
+                crc3.uniform4f(FudgeCore.ShaderBloom.uniforms["u_vctViewport"], viewportX, viewportY, viewportWidth, viewportHeight);
+                crc3.drawArrays(WebGL2RenderingContext.TRIANGLES, 0, 3);
+            }
+            crc3.viewport(renderX, renderY, renderWidth, renderHeight);
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentBloom.fboOut);
+            FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderBloom, RenderWebGLComponentBloom.textures[0], WebGL2RenderingContext.TEXTURE0, "u_texSource");
+            crc3.uniform1i(FudgeCore.ShaderBloom.uniforms["u_iMode"], 3);
+            crc3.uniform1f(FudgeCore.ShaderBloom.uniforms["u_fIntensity"], _cmpBloom.intensity);
+            crc3.uniform1f(FudgeCore.ShaderBloom.uniforms["u_fHighlightDesaturation"], _cmpBloom.highlightDesaturation);
+            crc3.drawArrays(WebGL2RenderingContext.TRIANGLES, 0, 3);
+            FudgeCore.RenderWebGL.setBlendMode(FudgeCore.BLEND_MODE.ALPHA);
+        }
+        static resize(_renderWebGL, _width, _height) {
+            const crc3 = _renderWebGL.getRenderingContext();
+            const canvasWidth = _width || 1;
+            const canvasHeight = _height || 1;
+            for (let i = 0, divisor = 1; i < RenderWebGLComponentBloom.textures.length; i++, divisor *= 2) {
+                const textureWidth = Math.max(Math.floor(canvasWidth / divisor), 1);
+                const textureHeight = Math.max(Math.floor(canvasHeight / divisor), 1);
+                crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGLComponentBloom.textures[i]);
+                crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA, textureWidth, textureHeight, 0, WebGL2RenderingContext.RGBA, WebGL2RenderingContext.UNSIGNED_BYTE, null);
+                RenderWebGLComponentBloom.textureWidths[i] = textureWidth;
+                RenderWebGLComponentBloom.textureHeights[i] = textureHeight;
+            }
+            crc3.bindTexture(crc3.TEXTURE_2D, null);
+        }
+    }
+    FudgeCore.RenderWebGLComponentBloom = RenderWebGLComponentBloom;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    class RenderWebGLComponentOutline {
+        static #dataColor;
+        static #dataColorOccluded;
+        static initialize(_renderWebGL) {
+            const crc3 = _renderWebGL.getRenderingContext();
+            RenderWebGLComponentOutline.#dataColor = new Float32Array(4);
+            RenderWebGLComponentOutline.#dataColorOccluded = new Float32Array(4);
+            RenderWebGLComponentOutline.texDepthStencil = _renderWebGL.createTexture(WebGL2RenderingContext.NEAREST, WebGL2RenderingContext.CLAMP_TO_EDGE);
+            RenderWebGLComponentOutline.fboDepthPass = _renderWebGL.assert(crc3.createFramebuffer());
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentOutline.fboDepthPass);
+            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.DEPTH_STENCIL_ATTACHMENT, WebGL2RenderingContext.TEXTURE_2D, RenderWebGLComponentOutline.texDepthStencil, 0);
+            RenderWebGLComponentOutline.texOut = _renderWebGL.texColor;
+            RenderWebGLComponentOutline.fboOut = _renderWebGL.assert(crc3.createFramebuffer());
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentOutline.fboOut);
+            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.COLOR_ATTACHMENT0, WebGL2RenderingContext.TEXTURE_2D, RenderWebGLComponentOutline.texOut, 0);
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, null);
+        }
+        static draw(_nodes, _cmpCamera, _cmpOutline) {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentOutline.fboDepthPass);
+            FudgeCore.RenderWebGL.clear();
+            crc3.disable(WebGL2RenderingContext.BLEND);
+            for (const selected of _nodes)
+                if (selected)
+                    for (const node of selected) {
+                        const cmpMesh = node.getComponent(FudgeCore.ComponentMesh);
+                        const cmpMaterial = node.getComponent(FudgeCore.ComponentMaterial);
+                        const cmpParticleSystem = node.getComponent(FudgeCore.ComponentParticleSystem);
+                        if (cmpMesh?.active && cmpMesh.mesh && cmpMaterial?.active && cmpMaterial.material && (!cmpParticleSystem || cmpParticleSystem.active && cmpParticleSystem.particleSystem))
+                            FudgeCore.RenderWebGL.drawNode(node, _cmpCamera);
+                    }
+            crc3.enable(WebGL2RenderingContext.BLEND);
+            FudgeCore.ShaderOutline.useProgram();
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentOutline.fboOut);
+            FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderOutline, RenderWebGLComponentOutline.texDepthStencil, WebGL2RenderingContext.TEXTURE0, "u_texDepthOutline");
+            FudgeCore.RenderWebGL.bindTexture(FudgeCore.ShaderOutline, FudgeCore.RenderWebGL.texDepthStencil, WebGL2RenderingContext.TEXTURE1, "u_texDepthScene");
+            crc3.uniform4fv(FudgeCore.ShaderOutline.uniforms["u_vctColor"], _cmpOutline.color.toArray(RenderWebGLComponentOutline.#dataColor));
+            crc3.uniform4fv(FudgeCore.ShaderOutline.uniforms["u_vctColorOccluded"], _cmpOutline.colorOccluded.toArray(RenderWebGLComponentOutline.#dataColorOccluded));
+            const rectViewport = FudgeCore.RenderWebGL.getViewportRectangle();
+            crc3.uniform2f(FudgeCore.ShaderOutline.uniforms["u_vctFramebufferSize"], crc3.drawingBufferWidth, crc3.drawingBufferHeight);
+            crc3.uniform4f(FudgeCore.ShaderOutline.uniforms["u_vctViewport"], rectViewport.x, rectViewport.y, rectViewport.width, rectViewport.height);
+            crc3.uniform2f(FudgeCore.ShaderOutline.uniforms["u_vctTexel"], 1 / crc3.drawingBufferWidth, 1 / crc3.drawingBufferHeight);
+            crc3.drawArrays(WebGL2RenderingContext.TRIANGLES, 0, 3);
+        }
+        static resize(_renderWebGL, _width, _height) {
+            const crc3 = _renderWebGL.getRenderingContext();
+            const canvasWidth = _width || 1;
+            const canvasHeight = _height || 1;
+            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGLComponentOutline.texDepthStencil);
+            crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.DEPTH24_STENCIL8, canvasWidth, canvasHeight, 0, WebGL2RenderingContext.DEPTH_STENCIL, WebGL2RenderingContext.UNSIGNED_INT_24_8, null);
+        }
+    }
+    FudgeCore.RenderWebGLComponentOutline = RenderWebGLComponentOutline;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    let ParticleData;
+    (function (ParticleData) {
+        let FUNCTION;
+        (function (FUNCTION) {
+            FUNCTION["ADDITION"] = "addition";
+            FUNCTION["SUBTRACTION"] = "subtraction";
+            FUNCTION["MULTIPLICATION"] = "multiplication";
+            FUNCTION["DIVISION"] = "division";
+            FUNCTION["MODULO"] = "modulo";
+            FUNCTION["POWER"] = "power";
+            FUNCTION["POLYNOMIAL3"] = "polynomial3";
+            FUNCTION["SQUARE_ROOT"] = "squareRoot";
+            FUNCTION["RANDOM"] = "random";
+            FUNCTION["RANDOM_RANGE"] = "randomRange";
+        })(FUNCTION = ParticleData.FUNCTION || (ParticleData.FUNCTION = {}));
+        ParticleData.FUNCTION_MINIMUM_PARAMETERS = {
+            [ParticleData.FUNCTION.ADDITION]: 2,
+            [ParticleData.FUNCTION.SUBTRACTION]: 2,
+            [ParticleData.FUNCTION.MULTIPLICATION]: 2,
+            [ParticleData.FUNCTION.DIVISION]: 2,
+            [ParticleData.FUNCTION.MODULO]: 2,
+            [ParticleData.FUNCTION.POWER]: 2,
+            [ParticleData.FUNCTION.POLYNOMIAL3]: 5,
+            [ParticleData.FUNCTION.SQUARE_ROOT]: 1,
+            [ParticleData.FUNCTION.RANDOM]: 0,
+            [ParticleData.FUNCTION.RANDOM_RANGE]: 2
+        };
+        ParticleData.PREDEFINED_VARIABLES = {
+            systemDuration: "u_fParticleSystemDuration",
+            systemSize: "u_fParticleSystemSize",
+            systemTime: "u_fParticleSystemTime",
+            particleId: "fParticleId"
+        };
+    })(ParticleData = FudgeCore.ParticleData || (FudgeCore.ParticleData = {}));
+    class RenderInjectorShaderParticleSystem {
+        static {
+            this.FUNCTIONS = {
+                [ParticleData.FUNCTION.ADDITION]: (_parameters) => {
+                    return `(${_parameters.reduce((_accumulator, _value) => `${_accumulator} + ${_value}`)})`;
+                },
+                [ParticleData.FUNCTION.SUBTRACTION]: (_parameters) => {
+                    return `(${_parameters.reduce((_accumulator, _value) => `${_accumulator} - ${_value}`)})`;
+                },
+                [ParticleData.FUNCTION.MULTIPLICATION]: (_parameters) => {
+                    return `(${_parameters.reduce((_accumulator, _value) => `${_accumulator} * ${_value}`)})`;
+                },
+                [ParticleData.FUNCTION.DIVISION]: (_parameters) => {
+                    return `(${_parameters[0]} / ${_parameters[1]})`;
+                },
+                [ParticleData.FUNCTION.MODULO]: (_parameters) => {
+                    return `(${_parameters.reduce((_accumulator, _value) => `mod(${_accumulator}, ${_value})`)})`;
+                },
+                [ParticleData.FUNCTION.POWER]: (_parameters) => {
+                    return `pow(${_parameters[0]}, ${_parameters[1]})`;
+                },
+                [ParticleData.FUNCTION.POLYNOMIAL3]: (_parameters) => {
+                    let x = _parameters[0];
+                    let a = _parameters[1];
+                    let b = _parameters[2];
+                    let c = _parameters[3];
+                    let d = _parameters[4];
+                    return `(${a} * pow(${x}, 3.0) + ${b} * pow(${x}, 2.0) + ${c} * ${x} + ${d})`;
+                },
+                [ParticleData.FUNCTION.SQUARE_ROOT]: (_parameters) => {
+                    let x = _parameters[0];
+                    return `sqrt(${x})`;
+                },
+                [ParticleData.FUNCTION.RANDOM]: (_parameters) => {
+                    return `fetchRandomNumber(${(RenderInjectorShaderParticleSystem.randomNumberIndexOffset++).toFixed(0)}, iParticleSystemRandomNumbersSize, iParticleSystemRandomNumbersLength)`;
+                },
+                [ParticleData.FUNCTION.RANDOM_RANGE]: (_parameters) => {
+                    return `(${RenderInjectorShaderParticleSystem.FUNCTIONS["random"]()} * (${_parameters[1]} - ${_parameters[0]}) + ${_parameters[0]})`;
+                }
+            };
+        }
+        static { this.randomNumberIndexOffset = 0; }
+        static decorate(_constructor, _context) {
+            FudgeCore.RenderInjectorShader.decorate(_constructor.prototype, _context);
+            Object.defineProperty(_constructor.prototype, _constructor.prototype.getVertexShaderSource.name, {
+                value: RenderInjectorShaderParticleSystem.getVertexShaderSource
+            });
+            Object.defineProperty(_constructor.prototype, _constructor.prototype.getFragmentShaderSource.name, {
+                value: RenderInjectorShaderParticleSystem.getFragmentShaderSource
+            });
+        }
+        static getVertexShaderSource() {
+            let data = this.data;
+            let mtxLocal = data?.mtxLocal;
+            let mtxWorld = data?.mtxWorld;
+            RenderInjectorShaderParticleSystem.randomNumberIndexOffset = 0;
+            let source = this.vertexShaderSource
+                .replace("#version 300 es", `#version 300 es\n#define ${this.define[0]}${data.color ? "\n#define PARTICLE_COLOR" : ""}`)
+                .replace("/*$variables*/", RenderInjectorShaderParticleSystem.generateVariables(data?.variables, data?.variableNames))
+                .replace("/*$mtxLocal*/", RenderInjectorShaderParticleSystem.generateTransformations(mtxLocal, "Local"))
+                .replace("/*$mtxLocal*/", mtxLocal && mtxLocal.length > 0 ? "* mtxLocal" : "")
+                .replace("/*$mtxWorld*/", RenderInjectorShaderParticleSystem.generateTransformations(mtxWorld, "World"))
+                .replace("/*$mtxWorld*/", mtxWorld && mtxWorld.length > 0 ? "mtxWorld *" : "")
+                .replaceAll("/*$color*/", RenderInjectorShaderParticleSystem.generateColor(data?.color));
+            return source;
+        }
+        static getFragmentShaderSource() {
+            return this.fragmentShaderSource.replace("#version 300 es", `#version 300 es\n#define ${this.define[0]}${this.data.color ? "\n#define PARTICLE_COLOR" : ""}`);
+        }
+        static generateVariables(_variables, _variableNames) {
+            if (!_variables)
+                return "";
+            return _variables
+                .map((_variable, _index) => ({ name: "fParticleSystemVariable_" + _variableNames[_index], value: RenderInjectorShaderParticleSystem.generateExpression(_variable) }))
+                .map(_variable => `float ${_variable.name} = ${_variable.value};`)
+                .reduce((_accumulator, _code) => `${_accumulator}\n${_code}`, "");
+        }
+        static generateTransformations(_transformations, _localOrWorld) {
+            if (!_transformations || _transformations.length == 0)
+                return "";
+            let transformations = _transformations
+                .map(_data => {
+                let isScale = _data.transformation === "scale";
+                let [x, y, z] = [_data.parameters[0], _data.parameters[1], _data.parameters[2]]
+                    .map((_value) => _value ? RenderInjectorShaderParticleSystem.generateExpression(_value) : (isScale ? "1.0" : "0.0"));
+                return [_data.transformation, x, y, z];
+            });
+            let code = "";
+            code += transformations
+                .map(([_transformation, _x, _y, _z], _index) => {
+                let rotateId = _index + _localOrWorld;
+                if (_transformation == "rotate") {
+                    let toRadians = (_value) => `${_value} * ${FudgeCore.Calc.deg2rad}`;
+                    return `float fXRadians${rotateId} = ${toRadians(_x)};
+              float fYRadians${rotateId} = ${toRadians(_y)};
+              float fZRadians${rotateId} = ${toRadians(_z)};
+              float fSinX${rotateId} = sin(fXRadians${rotateId});
+              float fCosX${rotateId} = cos(fXRadians${rotateId}); 
+              float fSinY${rotateId} = sin(fYRadians${rotateId});
+              float fCosY${rotateId} = cos(fYRadians${rotateId});
+              float fSinZ${rotateId} = sin(fZRadians${rotateId});
+              float fCosZ${rotateId} = cos(fZRadians${rotateId});\n`;
+                }
+                else
+                    return "";
+            })
+                .filter((_transformation) => _transformation != "")
+                .reduce((_accumulator, _code) => `${_accumulator}\n${_code}`, "");
+            code += "\n";
+            code += `mat4 mtx${_localOrWorld} = `;
+            code += transformations
+                .map(([_transformation, _x, _y, _z], _index) => {
+                let rotateId = _index + _localOrWorld;
+                switch (_transformation) {
+                    case "translate":
+                        return `mat4(
+              1.0, 0.0, 0.0, 0.0,
+              0.0, 1.0, 0.0, 0.0,
+              0.0, 0.0, 1.0, 0.0,
+              ${_x}, ${_y}, ${_z}, 1.0)`;
+                    case "rotate":
+                        return `mat4(
+              fCosZ${rotateId} * fCosY${rotateId}, fSinZ${rotateId} * fCosY${rotateId}, -fSinY${rotateId}, 0.0,
+              fCosZ${rotateId} * fSinY${rotateId} * fSinX${rotateId} - fSinZ${rotateId} * fCosX${rotateId}, fSinZ${rotateId} * fSinY${rotateId} * fSinX${rotateId} + fCosZ${rotateId} * fCosX${rotateId}, fCosY${rotateId} * fSinX${rotateId}, 0.0,
+              fCosZ${rotateId} * fSinY${rotateId} * fCosX${rotateId} + fSinZ${rotateId} * fSinX${rotateId}, fSinZ${rotateId} * fSinY${rotateId} * fCosX${rotateId} - fCosZ${rotateId} * fSinX${rotateId}, fCosY${rotateId} * fCosX${rotateId}, 0.0,
+              0.0, 0.0, 0.0, 1.0
+              )`;
+                    case "scale":
+                        return `mat4(
+              ${_x}, 0.0, 0.0, 0.0,
+              0.0, ${_y}, 0.0, 0.0,
+              0.0, 0.0, ${_z}, 0.0,
+              0.0, 0.0, 0.0, 1.0
+              )`;
+                    default:
+                        throw `Error in ${FudgeCore.ParticleSystem.name}: "${_transformation}" is not a transformation`;
+                }
+            })
+                .reduce((_accumulator, _code) => `${_accumulator} * \n${_code}`);
+            code += ";\n";
+            return code;
+        }
+        static generateColor(_color) {
+            if (!_color)
+                return "";
+            let rgba = [_color[0], _color[1], _color[2], _color[3]]
+                .map((_value) => _value ? RenderInjectorShaderParticleSystem.generateExpression(_value) : "1.0")
+                .join(", ");
+            return `vec4(${rgba});`;
+        }
+        static generateExpression(_expression) {
+            if (ParticleData.isFunction(_expression)) {
+                let parameters = [];
+                for (let param of _expression.parameters) {
+                    parameters.push(RenderInjectorShaderParticleSystem.generateExpression(param));
+                }
+                return RenderInjectorShaderParticleSystem.generateFunction(_expression.function, parameters);
+            }
+            if (ParticleData.isVariable(_expression)) {
+                return ParticleData.PREDEFINED_VARIABLES[_expression.value] || "fParticleSystemVariable_" + _expression.value;
+            }
+            if (ParticleData.isConstant(_expression)) {
+                let value = _expression.value.toString();
+                return `${value}${value.includes(".") ? "" : ".0"}`;
+            }
+            if (ParticleData.isCode(_expression)) {
+                let code = _expression.code
+                    .replaceAll(/\b[a-zA-z]+\w*(?!\()\b/g, (_match) => ParticleData.PREDEFINED_VARIABLES[_match] || "fParticleSystemVariable_" + _match)
+                    .replaceAll(/(?<!\.)\b\d+\b(?!\.)/g, (_match) => _match + ".0");
+                code = RenderInjectorShaderParticleSystem.replaceFunctions(code);
+                return code;
+            }
+            throw `Error in ${FudgeCore.ParticleSystem.name}: invalid node structure in particle system serialization`;
+        }
+        static generateFunction(_function, _parameters) {
+            if (_parameters.length < ParticleData.FUNCTION_MINIMUM_PARAMETERS[_function])
+                throw `Error in ${FudgeCore.ParticleSystem.name}: "${_function}" needs at least ${ParticleData.FUNCTION_MINIMUM_PARAMETERS[_function]} parameters`;
+            if (Object.values(ParticleData.FUNCTION).includes(_function))
+                return RenderInjectorShaderParticleSystem.FUNCTIONS[_function](_parameters);
+            else
+                throw `Error in ${FudgeCore.ParticleSystem.name}: "${_function}" is not an operation`;
+        }
+        static replaceFunctions(_code) {
+            let functionRegex = /\b[a-zA-z_]+\w*\(/g;
+            let match;
+            while ((match = functionRegex.exec(_code)) != null) {
+                let functionGenerator = RenderInjectorShaderParticleSystem.FUNCTIONS[match[0].slice(0, -1)];
+                if (!functionGenerator)
+                    continue;
+                let commaIndices = [];
+                let openBrackets = 1;
+                let argumentsLastIndex = functionRegex.lastIndex;
+                while (openBrackets > 0) {
+                    switch (_code[argumentsLastIndex]) {
+                        case "(":
+                            openBrackets++;
+                            break;
+                        case ")":
+                            openBrackets--;
+                            break;
+                        case ",":
+                            if (openBrackets == 1)
+                                commaIndices.push(argumentsLastIndex);
+                            break;
+                    }
+                    argumentsLastIndex++;
+                }
+                let args = [functionRegex.lastIndex - 1, ...commaIndices, argumentsLastIndex - 1].reduce((_accumulator, _position, _index, _positions) => {
+                    return _index == _positions.length - 1 ?
+                        _accumulator :
+                        _accumulator.concat(_code.slice(_position + 1, _positions[_index + 1]).trim());
+                }, []);
+                functionRegex.lastIndex = match.index;
+                _code = `${_code.slice(0, match.index)}(${functionGenerator(args)})${_code.slice(argumentsLastIndex)}`;
+            }
+            return _code;
+        }
+    }
+    FudgeCore.RenderInjectorShaderParticleSystem = RenderInjectorShaderParticleSystem;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    class RenderInjectorComponentParticleSystem {
+        static decorate(_method, _context) {
+            return Reflect.get(this, _context.name);
+        }
+        static useRenderData() {
+            let crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            if (this.renderData) {
+                crc3.activeTexture(FudgeCore.TEXTURE_LOCATION.PARTICLE.UNIT);
+                crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, this.renderData);
+                return;
+            }
+            const texture = FudgeCore.Render.assert(crc3.createTexture());
+            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, texture);
+            let textureSize = Math.ceil(Math.sqrt(this.size));
+            textureSize = Math.min(textureSize, crc3.getParameter(crc3.MAX_TEXTURE_SIZE));
+            let randomNumbers = [];
+            for (let i = 0; i < textureSize * textureSize; i++)
+                randomNumbers.push(Math.random());
+            try {
+                crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.R32F, textureSize, textureSize, 0, WebGL2RenderingContext.RED, WebGL2RenderingContext.FLOAT, Float32Array.from(randomNumbers));
+            }
+            catch (_error) {
+                FudgeCore.Debug.error(_error);
+            }
+            crc3.texParameteri(crc3.TEXTURE_2D, crc3.TEXTURE_MIN_FILTER, crc3.NEAREST);
+            crc3.texParameteri(crc3.TEXTURE_2D, crc3.TEXTURE_MAG_FILTER, crc3.NEAREST);
+            this.renderData = texture;
+            this.useRenderData();
+        }
+        static deleteRenderData() {
+            if (!this.renderData)
+                return;
+            let crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, null);
+            crc3.deleteTexture(this.renderData);
+            delete this.renderData;
+        }
+    }
+    FudgeCore.RenderInjectorComponentParticleSystem = RenderInjectorComponentParticleSystem;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    let ORIGIN2D;
+    (function (ORIGIN2D) {
+        ORIGIN2D[ORIGIN2D["TOPLEFT"] = 0] = "TOPLEFT";
+        ORIGIN2D[ORIGIN2D["TOPCENTER"] = 1] = "TOPCENTER";
+        ORIGIN2D[ORIGIN2D["TOPRIGHT"] = 2] = "TOPRIGHT";
+        ORIGIN2D[ORIGIN2D["CENTERLEFT"] = 16] = "CENTERLEFT";
+        ORIGIN2D[ORIGIN2D["CENTER"] = 17] = "CENTER";
+        ORIGIN2D[ORIGIN2D["CENTERRIGHT"] = 18] = "CENTERRIGHT";
+        ORIGIN2D[ORIGIN2D["BOTTOMLEFT"] = 32] = "BOTTOMLEFT";
+        ORIGIN2D[ORIGIN2D["BOTTOMCENTER"] = 33] = "BOTTOMCENTER";
+        ORIGIN2D[ORIGIN2D["BOTTOMRIGHT"] = 34] = "BOTTOMRIGHT";
+    })(ORIGIN2D = FudgeCore.ORIGIN2D || (FudgeCore.ORIGIN2D = {}));
+    let Rectangle = (() => {
+        let _classSuper = FudgeCore.Mutable;
+        let _position_decorators;
+        let _position_initializers = [];
+        let _position_extraInitializers = [];
+        let _size_decorators;
+        let _size_initializers = [];
+        let _size_extraInitializers = [];
+        return class Rectangle extends _classSuper {
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                _position_decorators = [FudgeCore.edit(FudgeCore.Vector2)];
+                _size_decorators = [FudgeCore.edit(FudgeCore.Vector2)];
+                __esDecorate(null, null, _position_decorators, { kind: "field", name: "position", static: false, private: false, access: { has: obj => "position" in obj, get: obj => obj.position, set: (obj, value) => { obj.position = value; } }, metadata: _metadata }, _position_initializers, _position_extraInitializers);
+                __esDecorate(null, null, _size_decorators, { kind: "field", name: "size", static: false, private: false, access: { has: obj => "size" in obj, get: obj => obj.size, set: (obj, value) => { obj.size = value; } }, metadata: _metadata }, _size_initializers, _size_extraInitializers);
+                if (_metadata)
+                    Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            constructor(_x = 0, _y = 0, _width = 1, _height = 1, _origin = ORIGIN2D.TOPLEFT) {
+                super();
+                this.position = __runInitializers(this, _position_initializers, FudgeCore.Recycler.get(FudgeCore.Vector2));
+                this.size = (__runInitializers(this, _position_extraInitializers), __runInitializers(this, _size_initializers, FudgeCore.Recycler.get(FudgeCore.Vector2)));
+                __runInitializers(this, _size_extraInitializers);
+                this.set(_x, _y, _width, _height, _origin);
+            }
+            static GET(_x = 0, _y = 0, _width = 1, _height = 1, _origin = ORIGIN2D.TOPLEFT, _out = FudgeCore.Recycler.reuse(Rectangle)) {
+                return _out.set(_x, _y, _width, _height, _origin);
+            }
+            get x() {
+                return this.position.x;
+            }
+            set x(_x) {
+                this.position.x = _x;
+            }
+            get y() {
+                return this.position.y;
+            }
+            set y(_y) {
+                this.position.y = _y;
+            }
+            get width() {
+                return this.size.x;
+            }
+            set width(_width) {
+                this.size.x = _width;
+            }
+            get height() {
+                return this.size.y;
+            }
+            set height(_height) {
+                this.size.y = _height;
+            }
+            get left() {
+                if (this.size.x > 0)
+                    return this.position.x;
+                return (this.position.x + this.size.x);
+            }
+            set left(_value) {
+                this.size.x = this.right - _value;
+                this.position.x = _value;
+            }
+            get top() {
+                if (this.size.y > 0)
+                    return this.position.y;
+                return (this.position.y + this.size.y);
+            }
+            set top(_value) {
+                this.size.y = this.bottom - _value;
+                this.position.y = _value;
+            }
+            get right() {
+                if (this.size.x > 0)
+                    return (this.position.x + this.size.x);
+                return this.position.x;
+            }
+            set right(_value) {
+                this.size.x = this.position.x + _value;
+            }
+            get bottom() {
+                if (this.size.y > 0)
+                    return (this.position.y + this.size.y);
+                return this.position.y;
+            }
+            set bottom(_value) {
+                this.size.y = this.position.y + _value;
+            }
+            get clone() {
+                return FudgeCore.Recycler.reuse(Rectangle).copy(this);
+            }
+            recycle() {
+                this.set();
+            }
+            equals(_compare, _tolerance = Number.EPSILON) {
+                return Math.abs(this.x - _compare.x) <= _tolerance &&
+                    Math.abs(this.y - _compare.y) <= _tolerance &&
+                    Math.abs(this.width - _compare.width) <= _tolerance &&
+                    Math.abs(this.height - _compare.height) <= _tolerance;
+            }
+            copy(_rect) {
+                return this.set(_rect.x, _rect.y, _rect.width, _rect.height);
+            }
+            setPositionAndSize(_x = 0, _y = 0, _width = 1, _height = 1, _origin = ORIGIN2D.TOPLEFT) {
+                return this.set(_x, _y, _width, _height, _origin);
+            }
+            set(_x = 0, _y = 0, _width = 1, _height = 1, _origin = ORIGIN2D.TOPLEFT) {
+                this.size.set(_width, _height);
+                switch (_origin & 0x03) {
+                    case 0x00:
+                        this.position.x = _x;
+                        break;
+                    case 0x01:
+                        this.position.x = _x - _width / 2;
+                        break;
+                    case 0x02:
+                        this.position.x = _x - _width;
+                        break;
+                }
+                switch (_origin & 0x30) {
+                    case 0x00:
+                        this.position.y = _y;
+                        break;
+                    case 0x10:
+                        this.position.y = _y - _height / 2;
+                        break;
+                    case 0x20:
+                        this.position.y = _y - _height;
+                        break;
+                }
+                return this;
+            }
+            pointToRect(_point, _target, _out = FudgeCore.Recycler.reuse(FudgeCore.Vector2)) {
+                _out.copy(_point);
+                _out.subtract(this.position);
+                _out.x *= _target.width / this.width;
+                _out.y *= _target.height / this.height;
+                _out.add(_target.position);
+                return _out;
+            }
+            isInside(_point) {
+                return (_point.x >= this.left && _point.x <= this.right && _point.y >= this.top && _point.y <= this.bottom);
+            }
+            collides(_rect) {
+                if (this.left > _rect.right)
+                    return false;
+                if (this.right < _rect.left)
+                    return false;
+                if (this.top > _rect.bottom)
+                    return false;
+                if (this.bottom < _rect.top)
+                    return false;
+                return true;
+            }
+            covers(_rect) {
+                if (this.left > _rect.left)
+                    return false;
+                if (this.right < _rect.right)
+                    return false;
+                if (this.top > _rect.top)
+                    return false;
+                if (this.bottom < _rect.bottom)
+                    return false;
+                return true;
+            }
+            getIntersection(_rect, _out = FudgeCore.Recycler.reuse(Rectangle)) {
+                if (!this.collides(_rect))
+                    return null;
+                _out.x = Math.max(this.left, _rect.left);
+                _out.y = Math.max(this.top, _rect.top);
+                _out.width = Math.min(this.right, _rect.right) - _out.x;
+                _out.height = Math.min(this.bottom, _rect.bottom) - _out.y;
+                return _out;
+            }
+            trunc() {
+                this.position.trunc();
+                this.size.trunc();
+                return this;
+            }
+            toString() {
+                return `ƒ.Rectangle(position:${this.position.toString()}, size:${this.size.toString()}, left:${this.left.toPrecision(5)}, top:${this.top.toPrecision(5)}, right:${this.right.toPrecision(5)}, bottom:${this.bottom.toPrecision(5)})`;
+            }
+            serialize() {
+                return FudgeCore.serializeDecorations(this);
+            }
+            deserialize(_serialization) {
+                return FudgeCore.deserializeDecorations(this, _serialization);
+            }
+        };
+    })();
+    FudgeCore.Rectangle = Rectangle;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    let DEPTH_FUNCTION;
+    (function (DEPTH_FUNCTION) {
+        DEPTH_FUNCTION[DEPTH_FUNCTION["NEVER"] = 0] = "NEVER";
+        DEPTH_FUNCTION[DEPTH_FUNCTION["LESS"] = 1] = "LESS";
+        DEPTH_FUNCTION[DEPTH_FUNCTION["EQUAL"] = 2] = "EQUAL";
+        DEPTH_FUNCTION[DEPTH_FUNCTION["LESS_EQUAL"] = 3] = "LESS_EQUAL";
+        DEPTH_FUNCTION[DEPTH_FUNCTION["GREATER"] = 4] = "GREATER";
+        DEPTH_FUNCTION[DEPTH_FUNCTION["NOT_EQUAL"] = 5] = "NOT_EQUAL";
+        DEPTH_FUNCTION[DEPTH_FUNCTION["GREATER_EQUAL"] = 6] = "GREATER_EQUAL";
+        DEPTH_FUNCTION[DEPTH_FUNCTION["ALWAYS"] = 7] = "ALWAYS";
+    })(DEPTH_FUNCTION = FudgeCore.DEPTH_FUNCTION || (FudgeCore.DEPTH_FUNCTION = {}));
+    let SHADER_ATTRIBUTE;
+    (function (SHADER_ATTRIBUTE) {
+        SHADER_ATTRIBUTE[SHADER_ATTRIBUTE["POSITION"] = 0] = "POSITION";
+        SHADER_ATTRIBUTE[SHADER_ATTRIBUTE["NORMAL"] = 1] = "NORMAL";
+        SHADER_ATTRIBUTE[SHADER_ATTRIBUTE["TEXCOORDS"] = 2] = "TEXCOORDS";
+        SHADER_ATTRIBUTE[SHADER_ATTRIBUTE["COLOR"] = 3] = "COLOR";
+        SHADER_ATTRIBUTE[SHADER_ATTRIBUTE["TANGENT"] = 4] = "TANGENT";
+        SHADER_ATTRIBUTE[SHADER_ATTRIBUTE["BONES"] = 5] = "BONES";
+        SHADER_ATTRIBUTE[SHADER_ATTRIBUTE["WEIGHTS"] = 6] = "WEIGHTS";
+    })(SHADER_ATTRIBUTE = FudgeCore.SHADER_ATTRIBUTE || (FudgeCore.SHADER_ATTRIBUTE = {}));
+    FudgeCore.UNIFORM_BLOCK = {
+        LIGHTS: {
+            NAME: "Lights",
+            BINDING: 0
+        },
+        VIEW: {
+            NAME: "View",
+            BINDING: 1
+        },
+        MATERIAL: {
+            NAME: "Material",
+            BINDING: 2
+        },
+        OBJECT: {
+            NAME: "Object",
+            BINDING: 3
+        },
+        SKELETON: {
+            NAME: "Skeleton",
+            BINDING: 4
+        },
+        FOG: {
+            NAME: "Fog",
+            BINDING: 5
+        },
+        SHADOWS: {
+            NAME: "Shadows",
+            BINDING: 6
+        }
+    };
+    FudgeCore.TEXTURE_LOCATION = {
+        COLOR: {
+            UNIFORM: "u_texColor",
+            UNIT: WebGL2RenderingContext.TEXTURE0,
+            INDEX: 0
+        },
+        NORMAL: {
+            UNIFORM: "u_texNormal",
+            UNIT: WebGL2RenderingContext.TEXTURE1,
+            INDEX: 1
+        },
+        PARTICLE: {
+            UNIFORM: "u_particleSystemRandomNumbers",
+            UNIT: WebGL2RenderingContext.TEXTURE2,
+            INDEX: 2
+        },
+        TEXT: {
+            UNIFORM: "u_texText",
+            UNIT: WebGL2RenderingContext.TEXTURE3,
+            INDEX: 3
+        },
+        TOON: {
+            UNIFORM: "u_texToon",
+            UNIT: WebGL2RenderingContext.TEXTURE4,
+            INDEX: 4
+        },
+        SHADOW_MAP: {
+            UNIFORM: "u_texShadowMap",
+            UNIT: WebGL2RenderingContext.TEXTURE5,
+            INDEX: 5
+        }
+    };
+    class RenderWebGL extends FudgeCore.EventTargetStatic {
+        static { this.attachmentsColorPositionNormal = [WebGL2RenderingContext.COLOR_ATTACHMENT0, WebGL2RenderingContext.COLOR_ATTACHMENT1, WebGL2RenderingContext.COLOR_ATTACHMENT2]; }
+        static { this.attachmentsColor = [WebGL2RenderingContext.COLOR_ATTACHMENT0]; }
+        static initialize(_antialias, _alpha) {
+            const fudgeConfig = Reflect.get(globalThis, "fudgeConfig");
+            const antialias = _antialias ?? fudgeConfig?.antialias ?? false;
+            if (antialias)
+                FudgeCore.Debug.error("The default antialiasing is not compatible with the current post-processing effects and will therefore be disabled.");
+            let contextAttributes = {
+                alpha: _alpha ?? fudgeConfig?.alpha ?? false,
+                antialias: false,
+                premultipliedAlpha: false,
+                stencil: true
+            };
+            FudgeCore.Debug.fudge("Initialize RenderWebGL", contextAttributes);
+            RenderWebGL.canvas = document.createElement("canvas");
+            let crc3;
+            crc3 = RenderWebGL.assert(RenderWebGL.canvas.getContext("webgl2", contextAttributes), "WebGL-context couldn't be created");
+            RenderWebGL.crc3 = crc3;
+            crc3.enable(WebGL2RenderingContext.CULL_FACE);
+            crc3.enable(WebGL2RenderingContext.DEPTH_TEST);
+            crc3.enable(WebGL2RenderingContext.BLEND);
+            RenderWebGL.setBlendMode(FudgeCore.BLEND_MODE.ALPHA);
+            RenderWebGL.initializeAttachments();
+            FudgeCore.RenderInjectorNode.initialize();
+            FudgeCore.RenderInjectorCoat.initialize();
+            FudgeCore.RenderWebGLComponentLight.initialize();
+            FudgeCore.RenderWebGLComponentCamera.initialize();
+            FudgeCore.RenderWebGLComponentFog.initialize();
+            const pixelRatio = window.devicePixelRatio ?? 1;
+            const width = Math.floor(screen.width * pixelRatio);
+            const height = Math.floor(screen.height * pixelRatio);
+            RenderWebGL.rectViewport = FudgeCore.Rectangle.GET(0, 0, width, height);
+            RenderWebGL.setCanvasSize(width, height);
+        }
+        static assert(_value, _message = "") {
+            if (_value === null)
+                throw new Error(`Assertion failed. ${_message}, WebGL-Error: ${RenderWebGL.crc3 ? RenderWebGL.crc3.getError() : ""}`);
+            return _value;
+        }
+        static getCanvas() {
+            return RenderWebGL.canvas;
+        }
+        static getRenderingContext() {
+            return RenderWebGL.crc3;
+        }
+        static setCanvasSize(_width, _height) {
+            const canvas = RenderWebGL.getCanvas();
+            const sizeChanged = (canvas.width !== _width || canvas.height !== _height);
+            if (!sizeChanged)
+                return;
+            canvas.width = _width;
+            canvas.height = _height;
+            RenderWebGL.adjustAttachments();
+        }
+        static getViewportRectangle() {
+            return RenderWebGL.rectViewport;
+        }
+        static setViewportRectangle(_rect) {
+            RenderWebGL.rectViewport.copy(_rect);
+            RenderWebGL.crc3.viewport(_rect.x, _rect.y, _rect.width, _rect.height);
+        }
+        static clear(_color, _colors = true, _depth = true, _stencil = true) {
+            RenderWebGL.crc3.clearColor(_color?.r ?? 0, _color?.g ?? 0, _color?.b ?? 0, _color?.a ?? 1);
+            let mask = 0;
+            if (_colors)
+                mask |= WebGL2RenderingContext.COLOR_BUFFER_BIT;
+            if (_depth)
+                mask |= WebGL2RenderingContext.DEPTH_BUFFER_BIT;
+            if (_stencil)
+                mask |= WebGL2RenderingContext.STENCIL_BUFFER_BIT;
+            RenderWebGL.crc3.clear(mask);
+        }
+        static setFramebufferTarget(_buffer) {
+            RenderWebGL.fboOut = _buffer;
+        }
+        static resetFramebuffer() {
+            RenderWebGL.crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGL.fboScene);
+            RenderWebGL.crc3.drawBuffers(RenderWebGL.attachmentsColorPositionNormal);
+        }
+        static setDepthTest(_test) {
+            if (_test)
+                RenderWebGL.crc3.enable(WebGL2RenderingContext.DEPTH_TEST);
+            else
+                RenderWebGL.crc3.disable(WebGL2RenderingContext.DEPTH_TEST);
+        }
+        static setDepthFunction(_function = DEPTH_FUNCTION.LESS) {
+            RenderWebGL.crc3.depthFunc(_function + WebGL2RenderingContext.NEVER);
+        }
+        static setScissorTest(_test, _x, _y, _width, _height) {
+            if (_test)
+                RenderWebGL.crc3.enable(WebGL2RenderingContext.SCISSOR_TEST);
+            else
+                RenderWebGL.crc3.disable(WebGL2RenderingContext.SCISSOR_TEST);
+            RenderWebGL.crc3.scissor(_x, _y, _width, _height);
+        }
+        static setColorWriteMask(_r, _g, _b, _a) {
+            RenderWebGL.crc3.colorMask(_r, _g, _b, _a);
+        }
+        static setViewport(_x, _y, _width, _height) {
+            RenderWebGL.rectViewport.set(_x, _y, _width, _height);
+            RenderWebGL.crc3.viewport(_x, _y, _width, _height);
+        }
+        static setBlendMode(_mode) {
+            if (RenderWebGL.blendMode === _mode)
+                return;
+            RenderWebGL.blendMode = _mode;
+            switch (_mode) {
+                case FudgeCore.BLEND_MODE.OPAQUE:
+                    RenderWebGL.crc3.blendEquation(WebGL2RenderingContext.FUNC_ADD);
+                    RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.ONE, WebGL2RenderingContext.ZERO);
+                    break;
+                case FudgeCore.BLEND_MODE.ALPHA:
+                    RenderWebGL.crc3.blendEquation(WebGL2RenderingContext.FUNC_ADD);
+                    RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.SRC_ALPHA, WebGL2RenderingContext.ONE_MINUS_SRC_ALPHA);
+                    break;
+                case FudgeCore.BLEND_MODE.ADD:
+                    RenderWebGL.crc3.blendEquation(WebGL2RenderingContext.FUNC_ADD);
+                    RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.SRC_ALPHA, WebGL2RenderingContext.ONE);
+                    break;
+                case FudgeCore.BLEND_MODE.SUBTRACT:
+                    RenderWebGL.crc3.blendEquation(WebGL2RenderingContext.FUNC_REVERSE_SUBTRACT);
+                    RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.SRC_ALPHA, WebGL2RenderingContext.ONE);
+                    break;
+                case FudgeCore.BLEND_MODE.MULTIPLY:
+                    RenderWebGL.crc3.blendEquation(WebGL2RenderingContext.FUNC_ADD);
+                    RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.DST_COLOR, WebGL2RenderingContext.ONE_MINUS_SRC_ALPHA);
+                default:
+                    break;
+            }
+        }
+        static pointRenderToWorld(_render) {
+            const crc3 = RenderWebGL.getRenderingContext();
+            const data = new Float32Array(4);
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGL.fboScene);
+            crc3.readBuffer(WebGL2RenderingContext.COLOR_ATTACHMENT1);
+            crc3.readPixels(_render.x, RenderWebGL.rectViewport.height - _render.y, 1, 1, crc3.RGBA, crc3.FLOAT, data);
+            crc3.readBuffer(WebGL2RenderingContext.COLOR_ATTACHMENT0);
+            let position = FudgeCore.Recycler.get(FudgeCore.Vector3);
+            position.set(data[0], data[1], data[2]);
+            return position;
+        }
+        static initializeAttachments() {
+            const crc3 = RenderWebGL.crc3;
+            crc3.getExtension("EXT_color_buffer_float");
+            RenderWebGL.fboScene = RenderWebGL.assert(crc3.createFramebuffer());
+            RenderWebGL.fboOut = null;
+            RenderWebGL.texColor = RenderWebGL.createTexture(WebGL2RenderingContext.NEAREST, WebGL2RenderingContext.CLAMP_TO_EDGE);
+            RenderWebGL.texPosition = RenderWebGL.createTexture(WebGL2RenderingContext.NEAREST, WebGL2RenderingContext.CLAMP_TO_EDGE);
+            RenderWebGL.texNormal = RenderWebGL.createTexture(WebGL2RenderingContext.LINEAR, WebGL2RenderingContext.CLAMP_TO_EDGE);
+            RenderWebGL.texDepthStencil = RenderWebGL.createTexture(WebGL2RenderingContext.NEAREST, WebGL2RenderingContext.CLAMP_TO_EDGE);
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGL.fboScene);
+            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.COLOR_ATTACHMENT0, WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texColor, 0);
+            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.COLOR_ATTACHMENT1, WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texPosition, 0);
+            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.COLOR_ATTACHMENT2, WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texNormal, 0);
+            crc3.framebufferTexture2D(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.DEPTH_STENCIL_ATTACHMENT, WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texDepthStencil, 0);
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, null);
+            FudgeCore.RenderWebGLComponentAmbientOcclusion.initialize(RenderWebGL);
+            FudgeCore.RenderWebGLComponentBloom.initialize(RenderWebGL);
+            FudgeCore.RenderWebGLComponentOutline.initialize(RenderWebGL);
+            FudgeCore.RenderWebGLPicking.initialize(RenderWebGL);
+        }
+        static adjustAttachments() {
+            const crc3 = RenderWebGL.getRenderingContext();
+            const width = RenderWebGL.getCanvas().width || 1;
+            const height = RenderWebGL.getCanvas().height || 1;
+            crc3.activeTexture(crc3.TEXTURE0);
+            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texColor);
+            crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA, width, height, 0, WebGL2RenderingContext.RGBA, WebGL2RenderingContext.UNSIGNED_BYTE, null);
+            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texPosition);
+            crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA32F, width, height, 0, WebGL2RenderingContext.RGBA, WebGL2RenderingContext.FLOAT, null);
+            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texNormal);
+            crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.RGBA16F, width, height, 0, WebGL2RenderingContext.RGBA, WebGL2RenderingContext.FLOAT, null);
+            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, RenderWebGL.texDepthStencil);
+            crc3.texImage2D(WebGL2RenderingContext.TEXTURE_2D, 0, WebGL2RenderingContext.DEPTH24_STENCIL8, width, height, 0, WebGL2RenderingContext.DEPTH_STENCIL, WebGL2RenderingContext.UNSIGNED_INT_24_8, null);
+            crc3.bindTexture(crc3.TEXTURE_2D, null);
+            FudgeCore.RenderWebGLComponentAmbientOcclusion.resize(RenderWebGL, width, height);
+            FudgeCore.RenderWebGLComponentBloom.resize(RenderWebGL, width, height);
+            FudgeCore.RenderWebGLComponentOutline.resize(RenderWebGL, width, height);
+        }
+        static createTexture(_filter, _wrap) {
+            const crc3 = RenderWebGL.getRenderingContext();
+            const texture = RenderWebGL.assert(crc3.createTexture());
+            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, texture);
+            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D, WebGL2RenderingContext.TEXTURE_MIN_FILTER, _filter);
+            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D, WebGL2RenderingContext.TEXTURE_MAG_FILTER, _filter);
+            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D, WebGL2RenderingContext.TEXTURE_WRAP_S, _wrap);
+            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D, WebGL2RenderingContext.TEXTURE_WRAP_T, _wrap);
+            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, null);
+            return texture;
+        }
+        static bindTexture(_shader, _texture, _unit, _uniform) {
+            const crc3 = RenderWebGL.getRenderingContext();
+            crc3.activeTexture(_unit);
+            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D, _texture);
+            crc3.uniform1i(_shader.uniforms[_uniform], _unit - WebGL2RenderingContext.TEXTURE0);
+        }
+        static useNodeUniforms(_shader, _mtxWorld, _mtxPivot, _color, _id) {
+            const crc3 = RenderWebGL.crc3;
+            let uniform = _shader.uniforms["u_mtxModel"];
+            if (uniform && _mtxWorld)
+                crc3.uniformMatrix4fv(uniform, false, _mtxWorld.getArray());
+            uniform = _shader.uniforms["u_mtxPivot"];
+            if (uniform && _mtxPivot)
+                crc3.uniformMatrix3fv(_shader.uniforms["u_mtxPivot"], false, _mtxPivot.getArray());
+            uniform = _shader.uniforms["u_vctColor"];
+            if (uniform && _color)
+                crc3.uniform4fv(uniform, _color.toArray(new Float32Array(4)));
+            uniform = _shader.uniforms["u_id"];
+            if (uniform)
+                RenderWebGL.crc3.uniform1i(uniform, _id);
+        }
+        static drawNode(_node, _cmpCamera, _materialOverride) {
+            const cmpMesh = _node.getComponent(FudgeCore.ComponentMesh);
+            const cmpParticleSystem = _node.getComponent(FudgeCore.ComponentParticleSystem);
+            const mesh = cmpMesh.mesh;
+            const material = _materialOverride ?? _node.getComponent(FudgeCore.ComponentMaterial).material;
+            RenderWebGL.setBlendMode(material.blendMode);
+            if (cmpParticleSystem?.active) {
+                RenderWebGL.drawParticles(_node, cmpParticleSystem, mesh, material);
+                return;
+            }
+            const cmpText = _node.getComponent(FudgeCore.ComponentText);
+            const cmpFaceCamera = _node.getComponent(FudgeCore.ComponentFaceCamera);
+            material.getShader().useProgram();
+            material.coat.useRenderData();
+            const cmpSkeleton = cmpMesh.skeleton;
+            if (cmpSkeleton?.active)
+                cmpSkeleton.useRenderBuffer();
+            let mtxWorldOverride;
+            if (cmpText?.isActive)
+                mtxWorldOverride = cmpText.useRenderData(cmpMesh.mtxWorld, _cmpCamera);
+            if (cmpFaceCamera?.isActive)
+                mtxWorldOverride = RenderWebGL.faceCamera(_node, mtxWorldOverride ?? cmpMesh.mtxWorld, _cmpCamera.mtxWorld);
+            _node.useRenderData(mtxWorldOverride);
+            const renderBuffers = mesh.useRenderBuffers();
+            RenderWebGL.crc3.drawElements(WebGL2RenderingContext.TRIANGLES, renderBuffers.nIndices, WebGL2RenderingContext.UNSIGNED_SHORT, 0);
+        }
+        static pick(_nodes, _cmpCamera) {
+            return FudgeCore.RenderWebGLPicking.pickFrom(_nodes, _cmpCamera, RenderWebGL.pickNodes);
+        }
+        static pickNodes(_nodes, _cmpCamera) {
+            let picks = [];
+            for (const node of _nodes) {
+                let cmpMesh = node.getComponent(FudgeCore.ComponentMesh);
+                let cmpMaterial = node.getComponent(FudgeCore.ComponentMaterial);
+                if (!(cmpMesh && cmpMesh.isActive && cmpMaterial && cmpMaterial.isActive))
+                    continue;
+                let coat = cmpMaterial.material.coat;
+                let shader = coat instanceof FudgeCore.CoatTextured ? FudgeCore.ShaderPickTextured : FudgeCore.ShaderPick;
+                shader.useProgram();
+                coat.useRenderData();
+                let mtxMeshToWorld = RenderWebGL.faceCamera(node, cmpMesh.mtxWorld, _cmpCamera.mtxWorld);
+                RenderWebGL.useNodeUniforms(shader, mtxMeshToWorld, cmpMaterial.mtxPivot, cmpMaterial.color, picks.length);
+                const renderBuffers = cmpMesh.mesh.useRenderBuffers();
+                RenderWebGL.crc3.drawElements(WebGL2RenderingContext.TRIANGLES, renderBuffers.nIndices, WebGL2RenderingContext.UNSIGNED_SHORT, 0);
+                picks.push(new FudgeCore.Pick(node));
+            }
+            return picks;
+        }
+        static drawNodes(_nodesOpaque, _nodesAlpha, _cmpCamera) {
+            const crc3 = RenderWebGL.getRenderingContext();
+            const node = _cmpCamera.node;
+            const cmpFog = node?.getComponent(FudgeCore.ComponentFog);
+            const cmpAmbientOcclusion = node?.getComponent(FudgeCore.ComponentAmbientOcclusion);
+            const cmpBloom = node?.getComponent(FudgeCore.ComponentBloom);
+            const cmpOutline = node?.getComponent(FudgeCore.ComponentOutline);
+            FudgeCore.RenderWebGLComponentFog.useRenderbuffer(cmpFog);
+            FudgeCore.RenderWebGLComponentCamera.useRenderbuffer(_cmpCamera);
+            crc3.activeTexture(FudgeCore.TEXTURE_LOCATION.SHADOW_MAP.UNIT);
+            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D_ARRAY, FudgeCore.RenderWebGLComponentLight.texShadowMap);
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGL.fboScene);
+            crc3.drawBuffers(cmpAmbientOcclusion?.active ? RenderWebGL.attachmentsColorPositionNormal : RenderWebGL.attachmentsColor);
+            crc3.disable(WebGL2RenderingContext.BLEND);
+            for (let node of _nodesOpaque)
+                RenderWebGL.drawNode(node, _cmpCamera);
+            crc3.enable(WebGL2RenderingContext.BLEND);
+            if (cmpAmbientOcclusion?.active)
+                FudgeCore.RenderWebGLComponentAmbientOcclusion.draw(_cmpCamera, cmpAmbientOcclusion);
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGL.fboScene);
+            crc3.drawBuffers(RenderWebGL.attachmentsColor);
+            for (let node of _nodesAlpha)
+                RenderWebGL.drawNode(node, _cmpCamera);
+            if (cmpBloom?.active)
+                FudgeCore.RenderWebGLComponentBloom.draw(cmpBloom);
+            if (cmpOutline?.active && cmpOutline.selection)
+                FudgeCore.RenderWebGLComponentOutline.draw(cmpOutline.selection, _cmpCamera, cmpOutline);
+            crc3.bindFramebuffer(WebGL2RenderingContext.READ_FRAMEBUFFER, RenderWebGL.fboScene);
+            crc3.bindFramebuffer(WebGL2RenderingContext.DRAW_FRAMEBUFFER, RenderWebGL.fboOut);
+            const rectViewport = RenderWebGL.rectViewport;
+            const x0 = rectViewport.x;
+            ;
+            const y0 = rectViewport.y;
+            const x1 = rectViewport.x + rectViewport.width;
+            const y1 = rectViewport.y + rectViewport.height;
+            crc3.blitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, WebGL2RenderingContext.COLOR_BUFFER_BIT | WebGL2RenderingContext.DEPTH_BUFFER_BIT, WebGL2RenderingContext.NEAREST);
+        }
+        static drawParticles(_node, _cmpParticleSystem, _mesh, _material) {
+            const crc3 = RenderWebGL.getRenderingContext();
+            const renderBuffers = _mesh.useRenderBuffers();
+            _material.coat.useRenderData();
+            _cmpParticleSystem.particleSystem.getShaderFrom(_material.getShader()).useProgram();
+            _cmpParticleSystem.useRenderData();
+            _node.useRenderData();
+            crc3.depthMask(_cmpParticleSystem.depthMask);
+            crc3.drawElementsInstanced(WebGL2RenderingContext.TRIANGLES, renderBuffers.nIndices, WebGL2RenderingContext.UNSIGNED_SHORT, 0, _cmpParticleSystem.size);
+            crc3.depthMask(true);
+        }
+        static faceCamera(_node, _mtxMeshToWorld, _mtxCamera) {
+            let cmpFaceCamera = _node.getComponent(FudgeCore.ComponentFaceCamera);
+            if (cmpFaceCamera?.isActive)
+                return _mtxMeshToWorld.clone.lookAt(_mtxCamera.translation, cmpFaceCamera.upLocal ? null : cmpFaceCamera.up, cmpFaceCamera.restrict);
+            return _mtxMeshToWorld;
+        }
+    }
+    FudgeCore.RenderWebGL = RenderWebGL;
+    RenderWebGL.initialize();
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
@@ -7721,7 +8535,7 @@ var FudgeCore;
         ANIMATION_QUANTIZATION["FRAMES"] = "frames";
     })(ANIMATION_QUANTIZATION = FudgeCore.ANIMATION_QUANTIZATION || (FudgeCore.ANIMATION_QUANTIZATION = {}));
     let Animation = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -7893,8 +8707,6 @@ var FudgeCore;
             }
             async deserialize(_serialization) {
                 await FudgeCore.deserializeDecorations(this, _serialization);
-                if (_serialization.framesPerSecond != undefined)
-                    this.fps = _serialization.framesPerSecond;
                 this.labels = {};
                 for (let name in _serialization.labels)
                     this.labels[name] = _serialization.labels[name];
@@ -8728,12 +9540,6 @@ var FudgeCore;
                 return serialization;
             }
             async deserialize(_serialization) {
-                if (_serialization[super.constructor.name] != undefined) {
-                    FudgeCore.Project.register(this, _serialization[super.constructor.name].idResource);
-                    await super.deserialize(_serialization[super.constructor.name]);
-                }
-                if (_serialization.idTexture)
-                    this.#texture = await FudgeCore.Project.getResource(_serialization.idTexture);
                 await super.deserialize(_serialization);
                 this.create(this.texture, _serialization.frames, _serialization.wrapAfter, this.start, this.size, this.next, this.wrap, this.framesPerSecond);
                 return this;
@@ -8921,7 +9727,7 @@ var FudgeCore;
 var FudgeCore;
 (function (FudgeCore) {
     let ComponentAnimation = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -8945,7 +9751,7 @@ var FudgeCore;
             static { _classThis = this; }
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
-                _animation_decorators = [FudgeCore.order(1), FudgeCore.edit(FudgeCore.Animation)];
+                _animation_decorators = [FudgeCore.order(1), FudgeCore.clearable, FudgeCore.edit(FudgeCore.Animation)];
                 _playmode_decorators = [FudgeCore.order(2), FudgeCore.edit(FudgeCore.ANIMATION_PLAYMODE)];
                 _quantization_decorators = [FudgeCore.order(3), FudgeCore.edit(FudgeCore.ANIMATION_QUANTIZATION)];
                 _scaleWithGameTime_decorators = [FudgeCore.order(5), FudgeCore.edit(Boolean)];
@@ -8977,19 +9783,20 @@ var FudgeCore;
                 this.#scale = 1;
                 this.#previous = 0;
                 this.updateAnimationLoop = (_e, _time) => {
-                    if (this.animation.totalTime == 0)
+                    const animation = this.animation;
+                    if (!animation || animation.totalTime == 0)
                         return null;
                     let time = _time || _time === 0 ? _time : this.#timeLocal.get();
                     if (this.quantization == FudgeCore.ANIMATION_QUANTIZATION.FRAMES) {
-                        time = this.#previous + (1000 / this.animation.fps);
+                        time = this.#previous + (1000 / animation.fps);
                     }
-                    let direction = this.animation.calculateDirection(time, this.playmode);
-                    time = this.animation.getModalTime(time, this.playmode, this.#timeLocal.getOffset());
-                    this.executeEvents(this.animation.getEventsToFire(this.#previous, time, this.quantization, direction));
+                    let direction = animation.calculateDirection(time, this.playmode);
+                    time = animation.getModalTime(time, this.playmode, this.#timeLocal.getOffset());
+                    this.executeEvents(animation.getEventsToFire(this.#previous, time, this.quantization, direction));
                     if (this.#previous != time) {
                         this.#previous = time;
-                        time = time % this.animation.totalTime;
-                        const mutator = this.animation.getState(time, direction, this.quantization);
+                        time = time % animation.totalTime;
+                        const mutator = animation.getState(time, direction, this.quantization);
                         if (this.node)
                             this.node.applyAnimation(mutator);
                         return mutator;
@@ -9058,12 +9865,6 @@ var FudgeCore;
                 this.#previous = undefined;
                 return this.updateAnimationLoop(null, _time);
             }
-            async deserialize(_serialization) {
-                await super.deserialize(_serialization);
-                if (_serialization.idAnimation != undefined)
-                    this.animation = await FudgeCore.Project.getResource(_serialization.idAnimation);
-                return this;
-            }
             activateListeners(_on) {
                 if (!this.node)
                     return;
@@ -9131,7 +9932,7 @@ var FudgeCore;
         AUDIO_NODE_TYPE[AUDIO_NODE_TYPE["GAIN"] = 2] = "GAIN";
     })(AUDIO_NODE_TYPE = FudgeCore.AUDIO_NODE_TYPE || (FudgeCore.AUDIO_NODE_TYPE = {}));
     let ComponentAudio = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -9153,7 +9954,7 @@ var FudgeCore;
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
                 _mtxPivot_decorators = [FudgeCore.order(1), FudgeCore.edit(FudgeCore.Matrix4x4)];
-                _audio_decorators = [FudgeCore.order(2), FudgeCore.edit(FudgeCore.Audio)];
+                _audio_decorators = [FudgeCore.order(2), FudgeCore.clearable, FudgeCore.edit(FudgeCore.Audio)];
                 _playing_decorators = [FudgeCore.order(4), FudgeCore.edit(Boolean)];
                 _get_volume_decorators = [FudgeCore.order(3), FudgeCore.edit(Number)];
                 _get_loop_decorators = [FudgeCore.order(5), FudgeCore.edit(Boolean)];
@@ -9322,8 +10123,6 @@ var FudgeCore;
             ;
             async deserialize(_serialization) {
                 await super.deserialize(_serialization);
-                if (_serialization.idResource != undefined)
-                    this.audio = await FudgeCore.Project.getResource(_serialization.idResource);
                 this.createSource(this.audio, this.loop);
                 this.play(this.playing);
                 return this;
@@ -9490,7 +10289,7 @@ var FudgeCore;
         PROJECTION["STEREO"] = "stereo";
     })(PROJECTION = FudgeCore.PROJECTION || (FudgeCore.PROJECTION = {}));
     let ComponentCamera = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -9511,6 +10310,11 @@ var FudgeCore;
         let _get_fieldOfView_decorators;
         let _get_near_decorators;
         let _get_far_decorators;
+        let _get_left_decorators;
+        let _get_right_decorators;
+        let _get_bottom_decorators;
+        let _get_top_decorators;
+        let _get_size_decorators;
         var ComponentCamera = class extends _classSuper {
             static { _classThis = this; }
             constructor() {
@@ -9525,9 +10329,14 @@ var FudgeCore;
                 this.#direction = FIELD_OF_VIEW.DIAGONAL;
                 this.#near = 0.01;
                 this.#far = 1000;
+                this.#size = 10;
+                this.#left = -1;
+                this.#right = 1;
+                this.#bottom = -1;
+                this.#top = 1;
                 this.#projectionDirty = true;
-                this.#mtxWorldToView = FudgeCore.Matrix4x4.IDENTITY();
-                this.#mtxCameraInverse = FudgeCore.Matrix4x4.IDENTITY();
+                this.#mtxViewProjection = FudgeCore.Matrix4x4.IDENTITY();
+                this.#mtxView = FudgeCore.Matrix4x4.IDENTITY();
                 this.#mtxProjection = FudgeCore.Matrix4x4.IDENTITY();
             }
             static {
@@ -9541,12 +10350,22 @@ var FudgeCore;
                 _get_fieldOfView_decorators = [FudgeCore.order(6), FudgeCore.edit(Number)];
                 _get_near_decorators = [FudgeCore.order(7), FudgeCore.edit(Number)];
                 _get_far_decorators = [FudgeCore.order(8), FudgeCore.edit(Number)];
+                _get_left_decorators = [FudgeCore.order(9), FudgeCore.edit(Number)];
+                _get_right_decorators = [FudgeCore.order(10), FudgeCore.edit(Number)];
+                _get_bottom_decorators = [FudgeCore.order(11), FudgeCore.edit(Number)];
+                _get_top_decorators = [FudgeCore.order(12), FudgeCore.edit(Number)];
+                _get_size_decorators = [FudgeCore.order(13), FudgeCore.edit(Number)];
                 __esDecorate(this, null, _get_projection_decorators, { kind: "getter", name: "projection", static: false, private: false, access: { has: obj => "projection" in obj, get: obj => obj.projection }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _get_aspectRatio_decorators, { kind: "getter", name: "aspectRatio", static: false, private: false, access: { has: obj => "aspectRatio" in obj, get: obj => obj.aspectRatio }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _get_direction_decorators, { kind: "getter", name: "direction", static: false, private: false, access: { has: obj => "direction" in obj, get: obj => obj.direction }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _get_fieldOfView_decorators, { kind: "getter", name: "fieldOfView", static: false, private: false, access: { has: obj => "fieldOfView" in obj, get: obj => obj.fieldOfView }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _get_near_decorators, { kind: "getter", name: "near", static: false, private: false, access: { has: obj => "near" in obj, get: obj => obj.near }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _get_far_decorators, { kind: "getter", name: "far", static: false, private: false, access: { has: obj => "far" in obj, get: obj => obj.far }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate(this, null, _get_left_decorators, { kind: "getter", name: "left", static: false, private: false, access: { has: obj => "left" in obj, get: obj => obj.left }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate(this, null, _get_right_decorators, { kind: "getter", name: "right", static: false, private: false, access: { has: obj => "right" in obj, get: obj => obj.right }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate(this, null, _get_bottom_decorators, { kind: "getter", name: "bottom", static: false, private: false, access: { has: obj => "bottom" in obj, get: obj => obj.bottom }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate(this, null, _get_top_decorators, { kind: "getter", name: "top", static: false, private: false, access: { has: obj => "top" in obj, get: obj => obj.top }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate(this, null, _get_size_decorators, { kind: "getter", name: "size", static: false, private: false, access: { has: obj => "size" in obj, get: obj => obj.size }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(null, null, _mtxPivot_decorators, { kind: "field", name: "mtxPivot", static: false, private: false, access: { has: obj => "mtxPivot" in obj, get: obj => obj.mtxPivot, set: (obj, value) => { obj.mtxPivot = value; } }, metadata: _metadata }, _mtxPivot_initializers, _mtxPivot_extraInitializers);
                 __esDecorate(null, null, _clrBackground_decorators, { kind: "field", name: "clrBackground", static: false, private: false, access: { has: obj => "clrBackground" in obj, get: obj => obj.clrBackground, set: (obj, value) => { obj.clrBackground = value; } }, metadata: _metadata }, _clrBackground_initializers, _clrBackground_extraInitializers);
                 __esDecorate(null, null, _backgroundEnabled_decorators, { kind: "field", name: "backgroundEnabled", static: false, private: false, access: { has: obj => "backgroundEnabled" in obj, get: obj => obj.backgroundEnabled, set: (obj, value) => { obj.backgroundEnabled = value; } }, metadata: _metadata }, _backgroundEnabled_initializers, _backgroundEnabled_extraInitializers);
@@ -9562,24 +10381,35 @@ var FudgeCore;
             #direction;
             #near;
             #far;
+            #size;
+            #left;
+            #right;
+            #bottom;
+            #top;
             #projectionDirty;
-            #mtxWorldToView;
-            #mtxCameraInverse;
+            #mtxViewProjection;
+            #mtxView;
             #mtxProjection;
             get mtxWorldToView() {
-                if (this.#mtxProjection.modified || this.mtxCameraInverse.modified) {
-                    FudgeCore.Matrix4x4.PRODUCT(this.#mtxProjection, this.mtxCameraInverse, this.#mtxWorldToView);
-                    this.#mtxProjection.modified = false;
-                    this.mtxCameraInverse.modified = false;
-                }
-                return this.#mtxWorldToView;
+                return this.mtxViewProjection;
             }
             get mtxCameraInverse() {
-                if (this.mtxWorld.modified) {
-                    FudgeCore.Matrix4x4.INVERSE(this.mtxWorld, this.#mtxCameraInverse);
-                    this.mtxWorld.modified = false;
+                return this.mtxView;
+            }
+            get mtxViewProjection() {
+                if (this.#mtxProjection.dirty || this.mtxView.dirty) {
+                    FudgeCore.Matrix4x4.PRODUCT(this.#mtxProjection, this.mtxView, this.#mtxViewProjection);
+                    this.#mtxProjection.dirty = false;
+                    this.mtxView.dirty = false;
                 }
-                return this.#mtxCameraInverse;
+                return this.#mtxViewProjection;
+            }
+            get mtxView() {
+                if (this.mtxWorld.dirty) {
+                    FudgeCore.Matrix4x4.INVERSE(this.mtxWorld, this.#mtxView);
+                    this.mtxWorld.dirty = false;
+                }
+                return this.#mtxView;
             }
             get mtxProjection() {
                 if (this.#projectionDirty) {
@@ -9637,73 +10467,135 @@ var FudgeCore;
                 this.#far = _value;
                 this.#projectionDirty = true;
             }
+            get left() {
+                return this.#left;
+            }
+            set left(_value) {
+                this.#left = _value;
+                this.#projectionDirty = true;
+            }
+            get right() {
+                return this.#right;
+            }
+            set right(_value) {
+                this.#right = _value;
+                this.#projectionDirty = true;
+            }
+            get bottom() {
+                return this.#bottom;
+            }
+            set bottom(_value) {
+                this.#bottom = _value;
+                this.#projectionDirty = true;
+            }
+            get top() {
+                return this.#top;
+            }
+            set top(_value) {
+                this.#top = _value;
+                this.#projectionDirty = true;
+            }
+            get size() {
+                return this.#size;
+            }
+            set size(_value) {
+                this.#size = _value;
+                this.#projectionDirty = true;
+            }
             projectCentral(_aspect = this.#aspectRatio, _fieldOfView = this.#fieldOfView, _direction = this.#direction, _near = this.#near, _far = this.#far) {
+                this.#projection = PROJECTION.CENTRAL;
                 this.#aspectRatio = _aspect;
                 this.#fieldOfView = _fieldOfView;
                 this.#direction = _direction;
-                this.#projection = PROJECTION.CENTRAL;
                 this.#near = _near;
                 this.#far = _far;
-                FudgeCore.Matrix4x4.PROJECTION_CENTRAL(_aspect, this.#fieldOfView, _near, _far, this.#direction, this.#mtxProjection);
+                FudgeCore.Matrix4x4.PROJECTION_CENTRAL(_aspect, _fieldOfView, _near, _far, _direction, this.#mtxProjection);
             }
-            projectOrthographic(_left, _right, _bottom, _top) {
-                const rectCanvas = FudgeCore.Render.getCanvasRectangle();
-                const width = rectCanvas.width;
-                const height = rectCanvas.height;
-                _left = -width / 2;
-                _right = width / 2;
-                _bottom = height / 2;
-                _top = -height / 2;
+            projectOrthographic(_size = this.#size, _aspect = this.#aspectRatio, _direction = this.#direction, _near = this.#near, _far = this.#far) {
                 this.#projection = PROJECTION.ORTHOGRAPHIC;
-                FudgeCore.Matrix4x4.PROJECTION_ORTHOGRAPHIC(_left, _right, _bottom, _top, 400, -400, this.#mtxProjection);
+                this.#size = _size;
+                this.#aspectRatio = _aspect;
+                this.#direction = _direction;
+                let width = _size;
+                let height = _size;
+                switch (_direction) {
+                    case FIELD_OF_VIEW.DIAGONAL:
+                        _aspect = Math.sqrt(_aspect);
+                        width = _size * _aspect;
+                        height = _size / _aspect;
+                        break;
+                    case FIELD_OF_VIEW.VERTICAL:
+                        width = _size * _aspect;
+                        break;
+                    case FIELD_OF_VIEW.HORIZONTAL:
+                        height = _size / _aspect;
+                        break;
+                }
+                this.#left = -width / 2;
+                this.#right = width / 2;
+                this.#bottom = -height / 2;
+                this.#top = height / 2;
+                this.#near = _near;
+                this.#far = _far;
+                FudgeCore.Matrix4x4.PROJECTION_ORTHOGRAPHIC(this.#left, this.#right, this.#bottom, this.#top, this.#near, this.#far, this.#mtxProjection);
+            }
+            projectOrthographicBounds(_left = this.#left, _right = this.#right, _bottom = this.#bottom, _top = this.#top, _near = this.#near, _far = this.#far) {
+                this.#projection = PROJECTION.ORTHOGRAPHIC;
+                this.#left = _left;
+                this.#right = _right;
+                this.#bottom = _bottom;
+                this.#top = _top;
+                this.#near = _near;
+                this.#far = _far;
+                FudgeCore.Matrix4x4.PROJECTION_ORTHOGRAPHIC(this.#left, this.#right, this.#bottom, this.#top, this.#near, this.#far, this.#mtxProjection);
             }
             getProjectionRectangle(_out = FudgeCore.Recycler.reuse(FudgeCore.Rectangle)) {
                 let tanFov = Math.tan(Math.PI * this.#fieldOfView / 360);
                 let tanHorizontal = 0;
                 let tanVertical = 0;
-                if (this.#direction == FIELD_OF_VIEW.DIAGONAL) {
-                    let aspect = Math.sqrt(this.#aspectRatio);
-                    tanHorizontal = tanFov * aspect;
-                    tanVertical = tanFov / aspect;
-                }
-                else if (this.#direction == FIELD_OF_VIEW.VERTICAL) {
-                    tanVertical = tanFov;
-                    tanHorizontal = tanVertical * this.#aspectRatio;
-                }
-                else {
-                    tanHorizontal = tanFov;
-                    tanVertical = tanHorizontal / this.#aspectRatio;
+                switch (this.#direction) {
+                    case FIELD_OF_VIEW.DIAGONAL:
+                        let aspect = Math.sqrt(this.#aspectRatio);
+                        tanHorizontal = tanFov * aspect;
+                        tanVertical = tanFov / aspect;
+                        break;
+                    case FIELD_OF_VIEW.VERTICAL:
+                        tanVertical = tanFov;
+                        tanHorizontal = tanVertical * this.#aspectRatio;
+                        break;
+                    case FIELD_OF_VIEW.HORIZONTAL:
+                        tanHorizontal = tanFov;
+                        tanVertical = tanHorizontal / this.#aspectRatio;
+                        break;
                 }
                 return _out.set(0, 0, tanHorizontal * 2, tanVertical * 2);
             }
             pointWorldToClip(_pointInWorldSpace, _out = FudgeCore.Recycler.reuse(FudgeCore.Vector3)) {
-                const m = this.mtxWorldToView.getArray();
+                const m = this.mtxViewProjection.getArray();
                 const w = m[3] * _pointInWorldSpace.x + m[7] * _pointInWorldSpace.y + m[11] * _pointInWorldSpace.z + m[15];
-                return FudgeCore.Vector3.TRANSFORMATION(_pointInWorldSpace, this.mtxWorldToView, true, _out).scale(1 / w);
+                return FudgeCore.Vector3.TRANSFORMATION(_pointInWorldSpace, this.mtxViewProjection, true, _out).scale(1 / w);
             }
             pointClipToWorld(_pointInClipSpace, _out = FudgeCore.Recycler.reuse(FudgeCore.Vector3)) {
-                const mtxViewToWorld = FudgeCore.Matrix4x4.INVERSE(this.mtxWorldToView);
+                const mtxViewToWorld = FudgeCore.Matrix4x4.INVERSE(this.mtxViewProjection);
                 const m = mtxViewToWorld.getArray();
                 const w = m[3] * _pointInClipSpace.x + m[7] * _pointInClipSpace.y + m[11] * _pointInClipSpace.z + m[15];
                 FudgeCore.Recycler.store(mtxViewToWorld);
                 return FudgeCore.Vector3.TRANSFORMATION(_pointInClipSpace, mtxViewToWorld, true, _out).scale(1 / w);
             }
             getWorldToPixelScale(_posWorld) {
-                let distance = this.mtxWorld.translation.getDistance(_posWorld);
-                let scale;
-                let rect = FudgeCore.Render.getRenderRectangle();
-                switch (this.#direction) {
-                    case FIELD_OF_VIEW.VERTICAL:
-                        scale = 1 / rect.height * window.devicePixelRatio;
-                        break;
-                    case FIELD_OF_VIEW.HORIZONTAL:
-                        scale = 1 / rect.width * window.devicePixelRatio;
-                        break;
-                    case FIELD_OF_VIEW.DIAGONAL:
-                        scale = 1 / Math.sqrt((rect.width * rect.height) * window.devicePixelRatio);
-                        break;
+                const rectViewport = FudgeCore.Render.getViewportRectangle();
+                const width = rectViewport.width;
+                switch (this.#projection) {
+                    case PROJECTION.ORTHOGRAPHIC:
+                    case PROJECTION.CENTRAL:
+                        const posCamera = FudgeCore.Vector3.TRANSFORMATION(_posWorld, this.mtxView, true);
+                        const depth = Math.abs(posCamera.z);
+                        const pixelsPerUnit = FudgeCore.Matrix4x4.PIXELS_PER_UNIT(this.mtxProjection, width, depth);
+                        FudgeCore.Recycler.store(posCamera);
+                        return 1 / pixelsPerUnit;
+                    default:
+                        throw new Error(`World to pixel scale not implemented for projection type ${this.#projection}`);
                 }
-                return scale * distance;
             }
             drawGizmos() {
                 const mtxWorld = this.mtxWorld.clone;
@@ -9714,14 +10606,27 @@ var FudgeCore;
                 FudgeCore.Recycler.store(color);
             }
             drawGizmosSelected() {
-                FudgeCore.Gizmos.drawWireFrustum(this.#aspectRatio, this.#fieldOfView, this.#near, this.#far, this.#direction, this.mtxWorld, FudgeCore.Color.CSS("lightgrey"));
-            }
-            ;
-            async deserialize(_serialization) {
-                await super.deserialize(_serialization);
-                if (_serialization.backgroundColor != undefined)
-                    this.clrBackground.deserialize(_serialization.backgroundColor);
-                return this;
+                const color = FudgeCore.Color.CSS("lightgrey");
+                switch (this.#projection) {
+                    case PROJECTION.CENTRAL:
+                        FudgeCore.Gizmos.drawWireFrustum(this.#aspectRatio, this.#fieldOfView, this.#near, this.#far, this.#direction, this.mtxWorld, color);
+                        break;
+                    case PROJECTION.ORTHOGRAPHIC:
+                        const width = this.#right - this.#left;
+                        const height = this.#top - this.#bottom;
+                        const depth = this.#far - this.#near;
+                        const center = FudgeCore.Recycler.reuse(FudgeCore.Vector3).set((this.#left + this.#right) / 2, (this.#bottom + this.#top) / 2, (this.#near + this.#far) / 2);
+                        const scaling = FudgeCore.Recycler.reuse(FudgeCore.Vector3).set(width, height, depth);
+                        const mtxWorld = this.mtxWorld.clone;
+                        mtxWorld.translate(center);
+                        mtxWorld.scale(scaling);
+                        FudgeCore.Gizmos.drawWireCube(mtxWorld, color);
+                        FudgeCore.Recycler.store(center);
+                        FudgeCore.Recycler.store(scaling);
+                        FudgeCore.Recycler.store(mtxWorld);
+                        break;
+                }
+                FudgeCore.Recycler.store(color);
             }
             static {
                 __runInitializers(_classThis, _classExtraInitializers);
@@ -9820,94 +10725,277 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    let LIGHT_TYPE;
-    (function (LIGHT_TYPE) {
-        LIGHT_TYPE["AMBIENT"] = "LightAmbient";
-        LIGHT_TYPE["DIRECTIONAL"] = "LightDirectional";
-        LIGHT_TYPE["POINT"] = "LightPoint";
-        LIGHT_TYPE["SPOT"] = "LightSpot";
-    })(LIGHT_TYPE = FudgeCore.LIGHT_TYPE || (FudgeCore.LIGHT_TYPE = {}));
-    let ComponentLight = (() => {
-        var _a;
-        let _classSuper = FudgeCore.Component;
-        let _staticExtraInitializers = [];
-        let _static_updateRenderbuffer_decorators;
-        let _lightType_decorators;
-        let _lightType_initializers = [];
-        let _lightType_extraInitializers = [];
+    let Light = (() => {
+        let _classDecorators = [FudgeCore.editable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = FudgeCore.Mutable;
         let _color_decorators;
         let _color_initializers = [];
         let _color_extraInitializers = [];
         let _intensity_decorators;
         let _intensity_initializers = [];
         let _intensity_extraInitializers = [];
+        var Light = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                _color_decorators = [FudgeCore.edit(FudgeCore.Color)];
+                _intensity_decorators = [FudgeCore.edit(Number)];
+                __esDecorate(null, null, _color_decorators, { kind: "field", name: "color", static: false, private: false, access: { has: obj => "color" in obj, get: obj => obj.color, set: (obj, value) => { obj.color = value; } }, metadata: _metadata }, _color_initializers, _color_extraInitializers);
+                __esDecorate(null, null, _intensity_decorators, { kind: "field", name: "intensity", static: false, private: false, access: { has: obj => "intensity" in obj, get: obj => obj.intensity, set: (obj, value) => { obj.intensity = value; } }, metadata: _metadata }, _intensity_initializers, _intensity_extraInitializers);
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                Light = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+            constructor(_color = new FudgeCore.Color(1, 1, 1, 1), _intensity = 1) {
+                super();
+                this.color = __runInitializers(this, _color_initializers, void 0);
+                this.intensity = (__runInitializers(this, _color_extraInitializers), __runInitializers(this, _intensity_initializers, void 0));
+                __runInitializers(this, _intensity_extraInitializers);
+                this.color = _color;
+                this.intensity = _intensity;
+            }
+            getType() {
+                return this.constructor;
+            }
+            serialize() {
+                return FudgeCore.serializeDecorations(this);
+            }
+            async deserialize(_serialization) {
+                return FudgeCore.deserializeDecorations(this, _serialization);
+            }
+        };
+        return Light = _classThis;
+    })();
+    FudgeCore.Light = Light;
+    let LightShadowCasting = (() => {
+        let _classDecorators = [FudgeCore.editable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = Light;
+        let _shadowEnabled_decorators;
+        let _shadowEnabled_initializers = [];
+        let _shadowEnabled_extraInitializers = [];
+        let _shadowBias_decorators;
+        let _shadowBias_initializers = [];
+        let _shadowBias_extraInitializers = [];
+        let _shadowNormalBias_decorators;
+        let _shadowNormalBias_initializers = [];
+        let _shadowNormalBias_extraInitializers = [];
+        let _shadowBlur_decorators;
+        let _shadowBlur_initializers = [];
+        let _shadowBlur_extraInitializers = [];
+        var LightShadowCasting = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                _shadowEnabled_decorators = [FudgeCore.edit(Boolean)];
+                _shadowBias_decorators = [FudgeCore.edit(Number)];
+                _shadowNormalBias_decorators = [FudgeCore.edit(Number)];
+                _shadowBlur_decorators = [FudgeCore.edit(Number)];
+                __esDecorate(null, null, _shadowEnabled_decorators, { kind: "field", name: "shadowEnabled", static: false, private: false, access: { has: obj => "shadowEnabled" in obj, get: obj => obj.shadowEnabled, set: (obj, value) => { obj.shadowEnabled = value; } }, metadata: _metadata }, _shadowEnabled_initializers, _shadowEnabled_extraInitializers);
+                __esDecorate(null, null, _shadowBias_decorators, { kind: "field", name: "shadowBias", static: false, private: false, access: { has: obj => "shadowBias" in obj, get: obj => obj.shadowBias, set: (obj, value) => { obj.shadowBias = value; } }, metadata: _metadata }, _shadowBias_initializers, _shadowBias_extraInitializers);
+                __esDecorate(null, null, _shadowNormalBias_decorators, { kind: "field", name: "shadowNormalBias", static: false, private: false, access: { has: obj => "shadowNormalBias" in obj, get: obj => obj.shadowNormalBias, set: (obj, value) => { obj.shadowNormalBias = value; } }, metadata: _metadata }, _shadowNormalBias_initializers, _shadowNormalBias_extraInitializers);
+                __esDecorate(null, null, _shadowBlur_decorators, { kind: "field", name: "shadowBlur", static: false, private: false, access: { has: obj => "shadowBlur" in obj, get: obj => obj.shadowBlur, set: (obj, value) => { obj.shadowBlur = value; } }, metadata: _metadata }, _shadowBlur_initializers, _shadowBlur_extraInitializers);
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                LightShadowCasting = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+            constructor(_color = new FudgeCore.Color(1, 1, 1, 1), _intensity = 1, _shadowEnabled = false, _shadowBias = 0.1, _shadowNormalBias = 2, _shadowBlur = 1) {
+                super(_color, _intensity);
+                this.shadowEnabled = __runInitializers(this, _shadowEnabled_initializers, void 0);
+                this.shadowBias = (__runInitializers(this, _shadowEnabled_extraInitializers), __runInitializers(this, _shadowBias_initializers, void 0));
+                this.shadowNormalBias = (__runInitializers(this, _shadowBias_extraInitializers), __runInitializers(this, _shadowNormalBias_initializers, void 0));
+                this.shadowBlur = (__runInitializers(this, _shadowNormalBias_extraInitializers), __runInitializers(this, _shadowBlur_initializers, void 0));
+                __runInitializers(this, _shadowBlur_extraInitializers);
+                this.shadowEnabled = _shadowEnabled;
+                this.shadowBias = _shadowBias;
+                this.shadowNormalBias = _shadowNormalBias;
+                this.shadowBlur = _shadowBlur;
+            }
+        };
+        return LightShadowCasting = _classThis;
+    })();
+    FudgeCore.LightShadowCasting = LightShadowCasting;
+    let LightAmbient = (() => {
+        let _classDecorators = [FudgeCore.creatable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = Light;
+        var LightAmbient = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                LightAmbient = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+        };
+        return LightAmbient = _classThis;
+    })();
+    FudgeCore.LightAmbient = LightAmbient;
+    let LightDirectional = (() => {
+        let _classDecorators = [FudgeCore.creatable(), FudgeCore.editable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = LightShadowCasting;
+        let _shadowMaxDistance_decorators;
+        let _shadowMaxDistance_initializers = [];
+        let _shadowMaxDistance_extraInitializers = [];
+        let _shadowFadeDistance_decorators;
+        let _shadowFadeDistance_initializers = [];
+        let _shadowFadeDistance_extraInitializers = [];
+        let _shadowPancakeOffset_decorators;
+        let _shadowPancakeOffset_initializers = [];
+        let _shadowPancakeOffset_extraInitializers = [];
+        var LightDirectional = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                _shadowMaxDistance_decorators = [FudgeCore.edit(Number)];
+                _shadowFadeDistance_decorators = [FudgeCore.edit(Number)];
+                _shadowPancakeOffset_decorators = [FudgeCore.edit(Number)];
+                __esDecorate(null, null, _shadowMaxDistance_decorators, { kind: "field", name: "shadowMaxDistance", static: false, private: false, access: { has: obj => "shadowMaxDistance" in obj, get: obj => obj.shadowMaxDistance, set: (obj, value) => { obj.shadowMaxDistance = value; } }, metadata: _metadata }, _shadowMaxDistance_initializers, _shadowMaxDistance_extraInitializers);
+                __esDecorate(null, null, _shadowFadeDistance_decorators, { kind: "field", name: "shadowFadeDistance", static: false, private: false, access: { has: obj => "shadowFadeDistance" in obj, get: obj => obj.shadowFadeDistance, set: (obj, value) => { obj.shadowFadeDistance = value; } }, metadata: _metadata }, _shadowFadeDistance_initializers, _shadowFadeDistance_extraInitializers);
+                __esDecorate(null, null, _shadowPancakeOffset_decorators, { kind: "field", name: "shadowPancakeOffset", static: false, private: false, access: { has: obj => "shadowPancakeOffset" in obj, get: obj => obj.shadowPancakeOffset, set: (obj, value) => { obj.shadowPancakeOffset = value; } }, metadata: _metadata }, _shadowPancakeOffset_initializers, _shadowPancakeOffset_extraInitializers);
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                LightDirectional = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+            constructor(_color = new FudgeCore.Color(1, 1, 1, 1), _intensity = 1, _shadowEnabled = false, _shadowBias = 0.1, _shadowNormalBias = 2, _shadowBlur = 1, _shadowMaxDistance = 50, _shadowFadeDistance = 45, _shadowPancakeOffset = 10) {
+                super(_color, _intensity, _shadowEnabled, _shadowBias, _shadowNormalBias, _shadowBlur);
+                this.shadowMaxDistance = __runInitializers(this, _shadowMaxDistance_initializers, void 0);
+                this.shadowFadeDistance = (__runInitializers(this, _shadowMaxDistance_extraInitializers), __runInitializers(this, _shadowFadeDistance_initializers, void 0));
+                this.shadowPancakeOffset = (__runInitializers(this, _shadowFadeDistance_extraInitializers), __runInitializers(this, _shadowPancakeOffset_initializers, void 0));
+                __runInitializers(this, _shadowPancakeOffset_extraInitializers);
+                this.shadowMaxDistance = _shadowMaxDistance;
+                this.shadowFadeDistance = _shadowFadeDistance;
+                this.shadowPancakeOffset = _shadowPancakeOffset;
+            }
+        };
+        return LightDirectional = _classThis;
+    })();
+    FudgeCore.LightDirectional = LightDirectional;
+    let LightPoint = (() => {
+        let _classDecorators = [FudgeCore.creatable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = LightShadowCasting;
+        var LightPoint = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                LightPoint = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+        };
+        return LightPoint = _classThis;
+    })();
+    FudgeCore.LightPoint = LightPoint;
+    let LightSpot = (() => {
+        let _classDecorators = [FudgeCore.creatable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = LightShadowCasting;
+        var LightSpot = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                LightSpot = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+        };
+        return LightSpot = _classThis;
+    })();
+    FudgeCore.LightSpot = LightSpot;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    let ComponentLight = (() => {
+        var _a, _b, _c, _d;
+        let _classSuper = FudgeCore.Component;
+        let _staticExtraInitializers = [];
+        let _static_processLights_decorators;
+        let _static_processShadowsDirectional_decorators;
+        let _static_processShadowsSpot_decorators;
+        let _static_processShadowsPoint_decorators;
         let _mtxPivot_decorators;
         let _mtxPivot_initializers = [];
         let _mtxPivot_extraInitializers = [];
+        let _light_decorators;
+        let _light_initializers = [];
+        let _light_extraInitializers = [];
         return class ComponentLight extends _classSuper {
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
-                _lightType_decorators = [FudgeCore.edit(LIGHT_TYPE)];
-                _color_decorators = [FudgeCore.edit(FudgeCore.Color)];
-                _intensity_decorators = [FudgeCore.edit(Number)];
                 _mtxPivot_decorators = [FudgeCore.edit(FudgeCore.Matrix4x4)];
-                _static_updateRenderbuffer_decorators = [(_a = FudgeCore.RenderWebGLComponentLight).decorate.bind(_a)];
-                __esDecorate(this, null, _static_updateRenderbuffer_decorators, { kind: "method", name: "updateRenderbuffer", static: true, private: false, access: { has: obj => "updateRenderbuffer" in obj, get: obj => obj.updateRenderbuffer }, metadata: _metadata }, null, _staticExtraInitializers);
-                __esDecorate(null, null, _lightType_decorators, { kind: "field", name: "lightType", static: false, private: false, access: { has: obj => "lightType" in obj, get: obj => obj.lightType, set: (obj, value) => { obj.lightType = value; } }, metadata: _metadata }, _lightType_initializers, _lightType_extraInitializers);
-                __esDecorate(null, null, _color_decorators, { kind: "field", name: "color", static: false, private: false, access: { has: obj => "color" in obj, get: obj => obj.color, set: (obj, value) => { obj.color = value; } }, metadata: _metadata }, _color_initializers, _color_extraInitializers);
-                __esDecorate(null, null, _intensity_decorators, { kind: "field", name: "intensity", static: false, private: false, access: { has: obj => "intensity" in obj, get: obj => obj.intensity, set: (obj, value) => { obj.intensity = value; } }, metadata: _metadata }, _intensity_initializers, _intensity_extraInitializers);
+                _light_decorators = [FudgeCore.edit(FudgeCore.Light)];
+                _static_processLights_decorators = [(_a = FudgeCore.RenderWebGLComponentLight).decorate.bind(_a)];
+                _static_processShadowsDirectional_decorators = [(_b = FudgeCore.RenderWebGLComponentLight).decorate.bind(_b)];
+                _static_processShadowsSpot_decorators = [(_c = FudgeCore.RenderWebGLComponentLight).decorate.bind(_c)];
+                _static_processShadowsPoint_decorators = [(_d = FudgeCore.RenderWebGLComponentLight).decorate.bind(_d)];
+                __esDecorate(this, null, _static_processLights_decorators, { kind: "method", name: "processLights", static: true, private: false, access: { has: obj => "processLights" in obj, get: obj => obj.processLights }, metadata: _metadata }, null, _staticExtraInitializers);
+                __esDecorate(this, null, _static_processShadowsDirectional_decorators, { kind: "method", name: "processShadowsDirectional", static: true, private: false, access: { has: obj => "processShadowsDirectional" in obj, get: obj => obj.processShadowsDirectional }, metadata: _metadata }, null, _staticExtraInitializers);
+                __esDecorate(this, null, _static_processShadowsSpot_decorators, { kind: "method", name: "processShadowsSpot", static: true, private: false, access: { has: obj => "processShadowsSpot" in obj, get: obj => obj.processShadowsSpot }, metadata: _metadata }, null, _staticExtraInitializers);
+                __esDecorate(this, null, _static_processShadowsPoint_decorators, { kind: "method", name: "processShadowsPoint", static: true, private: false, access: { has: obj => "processShadowsPoint" in obj, get: obj => obj.processShadowsPoint }, metadata: _metadata }, null, _staticExtraInitializers);
                 __esDecorate(null, null, _mtxPivot_decorators, { kind: "field", name: "mtxPivot", static: false, private: false, access: { has: obj => "mtxPivot" in obj, get: obj => obj.mtxPivot, set: (obj, value) => { obj.mtxPivot = value; } }, metadata: _metadata }, _mtxPivot_initializers, _mtxPivot_extraInitializers);
+                __esDecorate(null, null, _light_decorators, { kind: "field", name: "light", static: false, private: false, access: { has: obj => "light" in obj, get: obj => obj.light, set: (obj, value) => { obj.light = value; } }, metadata: _metadata }, _light_initializers, _light_extraInitializers);
                 if (_metadata)
                     Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
             }
             static { this.iSubclass = (__runInitializers(this, _staticExtraInitializers), FudgeCore.Component.registerSubclass(ComponentLight)); }
-            constructor(_lightType = LIGHT_TYPE.AMBIENT, _color = new FudgeCore.Color(1, 1, 1, 1), _intensity = 1) {
+            constructor(_light = null) {
                 super();
-                this.lightType = __runInitializers(this, _lightType_initializers, void 0);
-                this.color = (__runInitializers(this, _lightType_extraInitializers), __runInitializers(this, _color_initializers, void 0));
-                this.intensity = (__runInitializers(this, _color_extraInitializers), __runInitializers(this, _intensity_initializers, void 0));
-                this.mtxPivot = (__runInitializers(this, _intensity_extraInitializers), __runInitializers(this, _mtxPivot_initializers, FudgeCore.Matrix4x4.IDENTITY()));
-                __runInitializers(this, _mtxPivot_extraInitializers);
+                this.mtxPivot = __runInitializers(this, _mtxPivot_initializers, FudgeCore.Matrix4x4.IDENTITY());
+                this.light = (__runInitializers(this, _mtxPivot_extraInitializers), __runInitializers(this, _light_initializers, void 0));
+                this.mtxWorld = (__runInitializers(this, _light_extraInitializers), FudgeCore.Matrix4x4.IDENTITY());
                 this.singleton = false;
-                this.lightType = _lightType;
-                this.color = _color;
-                this.intensity = _intensity;
+                this.light = _light;
             }
-            static updateRenderbuffer(_lights) { }
+            static processLights(_lights) { }
             ;
-            async deserialize(_serialization) {
-                await super.deserialize(_serialization);
-                let mtxPivot = _serialization.pivot;
-                if (mtxPivot != undefined)
-                    this.mtxPivot.deserialize(mtxPivot);
-                let light = _serialization.light;
-                if (light != undefined) {
-                    for (const path in light) {
-                        this.lightType = FudgeCore.Serializer.getFunction(path).name;
-                        light = light[path];
-                        if (light.color != undefined)
-                            await this.color.deserialize(light.color);
-                        if (light.intensity != undefined)
-                            this.intensity = light.intensity;
-                    }
-                }
-                return this;
-            }
-            drawGizmos() {
+            static processShadowsDirectional(_nodes, _cmpCamera) { }
+            ;
+            static processShadowsSpot(_nodes) { }
+            ;
+            static processShadowsPoint(_nodes) { }
+            ;
+            drawGizmos(_cmpCamera) {
                 let mtxShape = FudgeCore.Matrix4x4.PRODUCT(this.node.mtxWorld, this.mtxPivot);
                 mtxShape.scaling = new FudgeCore.Vector3(0.5, 0.5, 0.5);
-                FudgeCore.Gizmos.drawIcon(FudgeCore.TextureDefault.iconLight, mtxShape, this.color);
+                FudgeCore.Gizmos.drawIcon(FudgeCore.TextureDefault.iconLight, mtxShape, this.light?.color ?? FudgeCore.Color.CSS("WHITE"));
                 FudgeCore.Recycler.store(mtxShape);
             }
             ;
             drawGizmosSelected() {
                 let mtxShape = FudgeCore.Matrix4x4.PRODUCT(this.node.mtxWorld, this.mtxPivot);
                 let color = FudgeCore.Color.CSS("yellow");
-                switch (this.lightType) {
-                    case LIGHT_TYPE.DIRECTIONAL:
+                switch (this.light?.getType()) {
+                    case FudgeCore.LightDirectional:
                         const radius = 0.5;
                         FudgeCore.Gizmos.drawWireCircle(mtxShape, color);
-                        const lines = new Array(10).fill(null).map(() => FudgeCore.Recycler.get(FudgeCore.Vector3));
+                        const lines = ComponentLight.gizmoLines ??= new Array(10).fill(null).map(() => FudgeCore.Recycler.get(FudgeCore.Vector3));
                         lines[0].set(0, 0, 0);
                         lines[1].set(0, 0, 1);
                         lines[2].set(0, radius, 0);
@@ -9919,13 +11007,12 @@ var FudgeCore;
                         lines[8].set(-radius, 0, 0);
                         lines[9].set(-radius, 0, 1);
                         FudgeCore.Gizmos.drawLines(lines, mtxShape, color);
-                        FudgeCore.Recycler.store(lines);
                         break;
-                    case LIGHT_TYPE.POINT:
+                    case FudgeCore.LightPoint:
                         mtxShape.scale(new FudgeCore.Vector3(2, 2, 2));
                         FudgeCore.Gizmos.drawWireSphere(mtxShape, color);
                         break;
-                    case LIGHT_TYPE.SPOT:
+                    case FudgeCore.LightSpot:
                         FudgeCore.Gizmos.drawWireCone(mtxShape, color);
                         break;
                 }
@@ -9949,44 +11036,27 @@ var FudgeCore;
         let _mtxPivot_decorators;
         let _mtxPivot_initializers = [];
         let _mtxPivot_extraInitializers = [];
-        let _sortForAlpha_decorators;
-        let _sortForAlpha_initializers = [];
-        let _sortForAlpha_extraInitializers = [];
         return class ComponentMaterial extends _classSuper {
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
-                _material_decorators = [FudgeCore.edit(FudgeCore.Material)];
+                _material_decorators = [FudgeCore.clearable, FudgeCore.edit(FudgeCore.Material)];
                 _color_decorators = [FudgeCore.edit(FudgeCore.Color)];
                 _mtxPivot_decorators = [FudgeCore.edit(FudgeCore.Matrix3x3)];
-                _sortForAlpha_decorators = [FudgeCore.edit(Boolean)];
                 __esDecorate(null, null, _material_decorators, { kind: "field", name: "material", static: false, private: false, access: { has: obj => "material" in obj, get: obj => obj.material, set: (obj, value) => { obj.material = value; } }, metadata: _metadata }, _material_initializers, _material_extraInitializers);
                 __esDecorate(null, null, _color_decorators, { kind: "field", name: "color", static: false, private: false, access: { has: obj => "color" in obj, get: obj => obj.color, set: (obj, value) => { obj.color = value; } }, metadata: _metadata }, _color_initializers, _color_extraInitializers);
                 __esDecorate(null, null, _mtxPivot_decorators, { kind: "field", name: "mtxPivot", static: false, private: false, access: { has: obj => "mtxPivot" in obj, get: obj => obj.mtxPivot, set: (obj, value) => { obj.mtxPivot = value; } }, metadata: _metadata }, _mtxPivot_initializers, _mtxPivot_extraInitializers);
-                __esDecorate(null, null, _sortForAlpha_decorators, { kind: "field", name: "sortForAlpha", static: false, private: false, access: { has: obj => "sortForAlpha" in obj, get: obj => obj.sortForAlpha, set: (obj, value) => { obj.sortForAlpha = value; } }, metadata: _metadata }, _sortForAlpha_initializers, _sortForAlpha_extraInitializers);
                 if (_metadata)
                     Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
             }
             static { this.iSubclass = FudgeCore.Component.registerSubclass(ComponentMaterial); }
-            constructor(_material = null, _color = FudgeCore.Color.CSS("white"), _sortForAlpha = false) {
+            constructor(_material = null, _color = FudgeCore.Color.CSS("white")) {
                 super();
                 this.material = __runInitializers(this, _material_initializers, void 0);
                 this.color = (__runInitializers(this, _material_extraInitializers), __runInitializers(this, _color_initializers, void 0));
                 this.mtxPivot = (__runInitializers(this, _color_extraInitializers), __runInitializers(this, _mtxPivot_initializers, FudgeCore.Matrix3x3.IDENTITY()));
-                this.sortForAlpha = (__runInitializers(this, _mtxPivot_extraInitializers), __runInitializers(this, _sortForAlpha_initializers, void 0));
-                __runInitializers(this, _sortForAlpha_extraInitializers);
+                __runInitializers(this, _mtxPivot_extraInitializers);
                 this.material = _material;
                 this.color = _color;
-                this.sortForAlpha = _sortForAlpha;
-            }
-            async deserialize(_serialization) {
-                await super.deserialize(_serialization);
-                if (_serialization.idMaterial != undefined)
-                    this.material = await FudgeCore.Project.getResource(_serialization.idMaterial);
-                if (_serialization.clrPrimary != undefined)
-                    this.color.deserialize(_serialization.clrPrimary);
-                if (_serialization.pivot != undefined)
-                    this.mtxPivot.deserialize(_serialization.pivot);
-                return this;
             }
         };
     })();
@@ -9995,7 +11065,7 @@ var FudgeCore;
 var FudgeCore;
 (function (FudgeCore) {
     let ComponentMesh = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -10004,15 +11074,20 @@ var FudgeCore;
         let _mesh_decorators;
         let _mesh_initializers = [];
         let _mesh_extraInitializers = [];
+        let _castShadows_decorators;
+        let _castShadows_initializers = [];
+        let _castShadows_extraInitializers = [];
         let _get_mtxPivot_decorators;
         var ComponentMesh = class extends _classSuper {
             static { _classThis = this; }
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
-                _mesh_decorators = [FudgeCore.order(1), FudgeCore.edit(FudgeCore.Mesh)];
+                _mesh_decorators = [FudgeCore.order(1), FudgeCore.clearable, FudgeCore.edit(FudgeCore.Mesh)];
+                _castShadows_decorators = [FudgeCore.order(3), FudgeCore.edit(Boolean)];
                 _get_mtxPivot_decorators = [FudgeCore.order(2), FudgeCore.edit(FudgeCore.Matrix4x4)];
                 __esDecorate(this, null, _get_mtxPivot_decorators, { kind: "getter", name: "mtxPivot", static: false, private: false, access: { has: obj => "mtxPivot" in obj, get: obj => obj.mtxPivot }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(null, null, _mesh_decorators, { kind: "field", name: "mesh", static: false, private: false, access: { has: obj => "mesh" in obj, get: obj => obj.mesh, set: (obj, value) => { obj.mesh = value; } }, metadata: _metadata }, _mesh_initializers, _mesh_extraInitializers);
+                __esDecorate(null, null, _castShadows_decorators, { kind: "field", name: "castShadows", static: false, private: false, access: { has: obj => "castShadows" in obj, get: obj => obj.castShadows, set: (obj, value) => { obj.castShadows = value; } }, metadata: _metadata }, _castShadows_initializers, _castShadows_extraInitializers);
                 __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
                 ComponentMesh = _classThis = _classDescriptor.value;
                 if (_metadata)
@@ -10025,7 +11100,8 @@ var FudgeCore;
                 this.mtxWorld = (__runInitializers(this, _instanceExtraInitializers), FudgeCore.Matrix4x4.IDENTITY());
                 this.mesh = __runInitializers(this, _mesh_initializers, void 0);
                 this.skeleton = __runInitializers(this, _mesh_extraInitializers);
-                this.#mtxPivot = FudgeCore.Matrix4x4.IDENTITY();
+                this.castShadows = __runInitializers(this, _castShadows_initializers, true);
+                this.#mtxPivot = (__runInitializers(this, _castShadows_extraInitializers), FudgeCore.Matrix4x4.IDENTITY());
                 this.mesh = _mesh;
                 this.skeleton = _skeleton;
             }
@@ -10034,7 +11110,7 @@ var FudgeCore;
             }
             set mtxPivot(_mtx) {
                 this.#mtxPivot = _mtx;
-                this.#mtxPivot.modified = true;
+                this.#mtxPivot.dirty = true;
             }
             get radius() {
                 let scaling = this.mtxWorld.scaling;
@@ -10049,10 +11125,6 @@ var FudgeCore;
             }
             async deserialize(_serialization) {
                 await super.deserialize(_serialization);
-                if (_serialization.idMesh != undefined)
-                    this.mesh = await FudgeCore.Project.getResource(_serialization.idMesh);
-                if (_serialization.pivot != undefined)
-                    this.mtxPivot.deserialize(_serialization.pivot);
                 if (_serialization.skeleton) {
                     const hndNodeDeserialized = () => {
                         const hndGraphDeserialized = () => {
@@ -10083,14 +11155,42 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    class ComponentOutline extends FudgeCore.Component {
-        constructor(_selection = [], _color = new FudgeCore.Color(0, 0, 0, 1), _colorOccluded = new FudgeCore.Color(0, 0, 0, 0)) {
-            super();
-            this.selection = _selection;
-            this.color = _color;
-            this.colorOccluded = _colorOccluded;
-        }
-    }
+    let ComponentOutline = (() => {
+        let _classSuper = FudgeCore.Component;
+        let _color_decorators;
+        let _color_initializers = [];
+        let _color_extraInitializers = [];
+        let _colorOccluded_decorators;
+        let _colorOccluded_initializers = [];
+        let _colorOccluded_extraInitializers = [];
+        let _selection_decorators;
+        let _selection_initializers = [];
+        let _selection_extraInitializers = [];
+        return class ComponentOutline extends _classSuper {
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                _color_decorators = [FudgeCore.edit(FudgeCore.Color)];
+                _colorOccluded_decorators = [FudgeCore.edit(FudgeCore.Color)];
+                _selection_decorators = [FudgeCore.edit(Array, FudgeCore.Node)];
+                __esDecorate(null, null, _color_decorators, { kind: "field", name: "color", static: false, private: false, access: { has: obj => "color" in obj, get: obj => obj.color, set: (obj, value) => { obj.color = value; } }, metadata: _metadata }, _color_initializers, _color_extraInitializers);
+                __esDecorate(null, null, _colorOccluded_decorators, { kind: "field", name: "colorOccluded", static: false, private: false, access: { has: obj => "colorOccluded" in obj, get: obj => obj.colorOccluded, set: (obj, value) => { obj.colorOccluded = value; } }, metadata: _metadata }, _colorOccluded_initializers, _colorOccluded_extraInitializers);
+                __esDecorate(null, null, _selection_decorators, { kind: "field", name: "selection", static: false, private: false, access: { has: obj => "selection" in obj, get: obj => obj.selection, set: (obj, value) => { obj.selection = value; } }, metadata: _metadata }, _selection_initializers, _selection_extraInitializers);
+                if (_metadata)
+                    Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            static { this.iSubclass = FudgeCore.Component.registerSubclass(ComponentOutline); }
+            constructor(_selection = [], _color = new FudgeCore.Color(), _colorOccluded = new FudgeCore.Color(1, 1, 1, 0.3)) {
+                super();
+                this.color = __runInitializers(this, _color_initializers, void 0);
+                this.colorOccluded = (__runInitializers(this, _color_extraInitializers), __runInitializers(this, _colorOccluded_initializers, void 0));
+                this.selection = (__runInitializers(this, _colorOccluded_extraInitializers), __runInitializers(this, _selection_initializers, void 0));
+                __runInitializers(this, _selection_extraInitializers);
+                this.selection = _selection;
+                this.color = _color;
+                this.colorOccluded = _colorOccluded;
+            }
+        };
+    })();
     FudgeCore.ComponentOutline = ComponentOutline;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
@@ -10102,7 +11202,7 @@ var FudgeCore;
     })(PARTICLE_SYSTEM_PLAYMODE = FudgeCore.PARTICLE_SYSTEM_PLAYMODE || (FudgeCore.PARTICLE_SYSTEM_PLAYMODE = {}));
     let ComponentParticleSystem = (() => {
         var _a, _b;
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -10114,9 +11214,6 @@ var FudgeCore;
         let _depthMask_decorators;
         let _depthMask_initializers = [];
         let _depthMask_extraInitializers = [];
-        let _blendMode_decorators;
-        let _blendMode_initializers = [];
-        let _blendMode_extraInitializers = [];
         let _playMode_decorators;
         let _playMode_initializers = [];
         let _playMode_extraInitializers = [];
@@ -10130,9 +11227,8 @@ var FudgeCore;
             static { _classThis = this; }
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
-                _particleSystem_decorators = [FudgeCore.order(1), FudgeCore.edit(FudgeCore.ParticleSystem)];
+                _particleSystem_decorators = [FudgeCore.order(1), FudgeCore.clearable, FudgeCore.edit(FudgeCore.ParticleSystem)];
                 _depthMask_decorators = [FudgeCore.order(6), FudgeCore.edit(Boolean)];
-                _blendMode_decorators = [FudgeCore.order(2), FudgeCore.edit(FudgeCore.BLEND)];
                 _playMode_decorators = [FudgeCore.order(3), FudgeCore.edit(PARTICLE_SYSTEM_PLAYMODE)];
                 _duration_decorators = [FudgeCore.order(5), FudgeCore.edit(Number)];
                 _get_size_decorators = [FudgeCore.order(4), FudgeCore.edit(Number)];
@@ -10143,7 +11239,6 @@ var FudgeCore;
                 __esDecorate(this, null, _deleteRenderData_decorators, { kind: "method", name: "deleteRenderData", static: false, private: false, access: { has: obj => "deleteRenderData" in obj, get: obj => obj.deleteRenderData }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(null, null, _particleSystem_decorators, { kind: "field", name: "particleSystem", static: false, private: false, access: { has: obj => "particleSystem" in obj, get: obj => obj.particleSystem, set: (obj, value) => { obj.particleSystem = value; } }, metadata: _metadata }, _particleSystem_initializers, _particleSystem_extraInitializers);
                 __esDecorate(null, null, _depthMask_decorators, { kind: "field", name: "depthMask", static: false, private: false, access: { has: obj => "depthMask" in obj, get: obj => obj.depthMask, set: (obj, value) => { obj.depthMask = value; } }, metadata: _metadata }, _depthMask_initializers, _depthMask_extraInitializers);
-                __esDecorate(null, null, _blendMode_decorators, { kind: "field", name: "blendMode", static: false, private: false, access: { has: obj => "blendMode" in obj, get: obj => obj.blendMode, set: (obj, value) => { obj.blendMode = value; } }, metadata: _metadata }, _blendMode_initializers, _blendMode_extraInitializers);
                 __esDecorate(null, null, _playMode_decorators, { kind: "field", name: "playMode", static: false, private: false, access: { has: obj => "playMode" in obj, get: obj => obj.playMode, set: (obj, value) => { obj.playMode = value; } }, metadata: _metadata }, _playMode_initializers, _playMode_extraInitializers);
                 __esDecorate(null, null, _duration_decorators, { kind: "field", name: "duration", static: false, private: false, access: { has: obj => "duration" in obj, get: obj => obj.duration, set: (obj, value) => { obj.duration = value; } }, metadata: _metadata }, _duration_initializers, _duration_extraInitializers);
                 __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
@@ -10159,8 +11254,7 @@ var FudgeCore;
                 super();
                 this.particleSystem = (__runInitializers(this, _instanceExtraInitializers), __runInitializers(this, _particleSystem_initializers, void 0));
                 this.depthMask = (__runInitializers(this, _particleSystem_extraInitializers), __runInitializers(this, _depthMask_initializers, void 0));
-                this.blendMode = (__runInitializers(this, _depthMask_extraInitializers), __runInitializers(this, _blendMode_initializers, void 0));
-                this.playMode = (__runInitializers(this, _blendMode_extraInitializers), __runInitializers(this, _playMode_initializers, void 0));
+                this.playMode = (__runInitializers(this, _depthMask_extraInitializers), __runInitializers(this, _playMode_initializers, void 0));
                 this.duration = (__runInitializers(this, _playMode_extraInitializers), __runInitializers(this, _duration_initializers, void 0));
                 this.renderData = __runInitializers(this, _duration_extraInitializers);
                 this.#timeScale = 1;
@@ -10195,7 +11289,6 @@ var FudgeCore;
                 };
                 this.particleSystem = _particleSystem;
                 this.depthMask = true;
-                this.blendMode = FudgeCore.BLEND.ADDITIVE;
                 this.playMode = PARTICLE_SYSTEM_PLAYMODE.LOOP;
                 this.duration = 1000;
                 this.size = 10;
@@ -10226,12 +11319,6 @@ var FudgeCore;
             }
             useRenderData() { }
             deleteRenderData() { }
-            async deserialize(_serialization) {
-                await super.deserialize(_serialization);
-                if (_serialization.idParticleSystem)
-                    this.particleSystem = await FudgeCore.Project.getResource(_serialization.idParticleSystem);
-                return this;
-            }
             static {
                 __runInitializers(_classThis, _classExtraInitializers);
             }
@@ -10349,7 +11436,7 @@ var FudgeCore;
                 this.mtxWorld.copy(_mtxMeshToWorld);
                 let scaling = FudgeCore.Recycler.get(FudgeCore.Vector3);
                 if (this.fixedSize) {
-                    let scale = _cmpCamera.getWorldToPixelScale(_mtxMeshToWorld.translation);
+                    let scale = _cmpCamera.getWorldToPixelScale(_mtxMeshToWorld.translation) * devicePixelRatio;
                     this.mtxWorld.scaling = scaling.set(this.texture.width * scale, this.texture.height * scale, 1);
                     ;
                 }
@@ -10389,24 +11476,51 @@ var FudgeCore;
         BASE[BASE["NODE"] = 3] = "NODE";
     })(BASE = FudgeCore.BASE || (FudgeCore.BASE = {}));
     let ComponentTransform = (() => {
+        let _classDecorators = [FudgeCore.editable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
         let _classSuper = FudgeCore.Component;
         let _mtxLocal_decorators;
         let _mtxLocal_initializers = [];
         let _mtxLocal_extraInitializers = [];
-        return class ComponentTransform extends _classSuper {
+        var ComponentTransform = class extends _classSuper {
+            static { _classThis = this; }
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
                 _mtxLocal_decorators = [FudgeCore.edit(FudgeCore.Matrix4x4)];
                 __esDecorate(null, null, _mtxLocal_decorators, { kind: "field", name: "mtxLocal", static: false, private: false, access: { has: obj => "mtxLocal" in obj, get: obj => obj.mtxLocal, set: (obj, value) => { obj.mtxLocal = value; } }, metadata: _metadata }, _mtxLocal_initializers, _mtxLocal_extraInitializers);
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                ComponentTransform = _classThis = _classDescriptor.value;
                 if (_metadata)
-                    Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
             }
             static { this.iSubclass = FudgeCore.Component.registerSubclass(ComponentTransform); }
             constructor(_mtxInit = FudgeCore.Matrix4x4.IDENTITY()) {
                 super();
                 this.mtxLocal = __runInitializers(this, _mtxLocal_initializers, void 0);
-                __runInitializers(this, _mtxLocal_extraInitializers);
+                this.hndComponentAdd = (__runInitializers(this, _mtxLocal_extraInitializers), () => {
+                    this.node.addEventListener("childAppend", this.invalidate);
+                    this.node.addEventListener("childRemove", this.invalidate);
+                    this.invalidate();
+                });
+                this.hndComponentRemove = () => {
+                    this.node.removeEventListener("childAppend", this.invalidate);
+                    this.node.removeEventListener("childRemove", this.invalidate);
+                    this.invalidate();
+                };
+                this.invalidate = () => {
+                    this.mtxLocal.dirty = true;
+                    if (this.node)
+                        this.node.transformDirty = true;
+                };
                 this.mtxLocal = _mtxInit;
+                this.addEventListener("componentAdd", this.hndComponentAdd);
+                this.addEventListener("componentRemove", this.hndComponentRemove);
+            }
+            activate(_on) {
+                super.activate(_on);
+                this.invalidate();
             }
             rebase(_node = null) {
                 let mtxResult = this.mtxLocal;
@@ -10450,12 +11564,6 @@ var FudgeCore;
                         break;
                 }
             }
-            async deserialize(_serialization) {
-                await super.deserialize(_serialization);
-                if (_serialization.local != undefined)
-                    this.mtxLocal.deserialize(_serialization.local);
-                return this;
-            }
             mutate(_mutator, _dispatchMutate = true) {
                 if (_mutator.active != undefined)
                     this.activate(_mutator.active);
@@ -10464,7 +11572,11 @@ var FudgeCore;
                 if (_dispatchMutate)
                     this.dispatchEvent(new CustomEvent("mutate", { bubbles: true, detail: { mutator: _mutator } }));
             }
+            static {
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
         };
+        return ComponentTransform = _classThis;
     })();
     FudgeCore.ComponentTransform = ComponentTransform;
 })(FudgeCore || (FudgeCore = {}));
@@ -11178,56 +12290,6 @@ var FudgeCore;
 (function (FudgeCore) {
     let Experimental;
     (function (Experimental) {
-        FudgeCore.Serializer.registerNamespace(Experimental);
-        class AnimationEventTrack {
-            constructor(_times = [], _events = []) {
-                this.times = _times;
-                this.events = _events;
-            }
-        }
-        Experimental.AnimationEventTrack = AnimationEventTrack;
-        class Animation extends FudgeCore.Mutable {
-            constructor(_name = Animation.name, _duration = -1, _channels = [], _eventTrack = new AnimationEventTrack()) {
-                super();
-                this.name = _name;
-                this.duration = _duration;
-                this.channels = _channels;
-                this.eventTrack = _eventTrack;
-                FudgeCore.Project.register(this);
-            }
-            get isResource() {
-                return true;
-            }
-            serialize() {
-                const serialization = {
-                    idResource: this.idResource,
-                    name: this.name,
-                    duration: this.duration,
-                    channels: FudgeCore.Serializer.serializeArray(this.channels),
-                    eventTrack: {
-                        times: this.eventTrack.times,
-                        events: this.eventTrack.events
-                    }
-                };
-                return serialization;
-            }
-            async deserialize(_serialization) {
-                this.idResource = _serialization.idResource;
-                this.name = _serialization.name;
-                this.duration = _serialization.duration;
-                this.channels = await FudgeCore.Serializer.deserializeArray(_serialization.channels);
-                this.eventTrack.times = _serialization.eventTrack.times;
-                this.eventTrack.events = _serialization.eventTrack.events;
-                return this;
-            }
-        }
-        Experimental.Animation = Animation;
-    })(Experimental = FudgeCore.Experimental || (FudgeCore.Experimental = {}));
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    let Experimental;
-    (function (Experimental) {
         class AnimationChannel {
             constructor(_targetPath, _input, _output, _interpolation) {
                 this.targetPath = _targetPath;
@@ -11304,6 +12366,90 @@ var FudgeCore;
             }
         }
         Experimental.AnimationChannelQuaternion = AnimationChannelQuaternion;
+    })(Experimental = FudgeCore.Experimental || (FudgeCore.Experimental = {}));
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    let Experimental;
+    (function (Experimental) {
+        FudgeCore.Serializer.registerNamespace(Experimental);
+        class AnimationEventTrack {
+            constructor(_times = [], _events = []) {
+                this.times = _times;
+                this.events = _events;
+            }
+            serialize() {
+                return {
+                    times: structuredClone(this.times),
+                    events: structuredClone(this.events)
+                };
+            }
+            deserialize(_serialization) {
+                this.times = structuredClone(_serialization.times);
+                this.events = structuredClone(_serialization.events);
+                return this;
+            }
+        }
+        Experimental.AnimationEventTrack = AnimationEventTrack;
+        let Animation = (() => {
+            let _classSuper = FudgeCore.Mutable;
+            let _idResource_decorators;
+            let _idResource_initializers = [];
+            let _idResource_extraInitializers = [];
+            let _name_decorators;
+            let _name_initializers = [];
+            let _name_extraInitializers = [];
+            let _duration_decorators;
+            let _duration_initializers = [];
+            let _duration_extraInitializers = [];
+            let _channels_decorators;
+            let _channels_initializers = [];
+            let _channels_extraInitializers = [];
+            let _eventTrack_decorators;
+            let _eventTrack_initializers = [];
+            let _eventTrack_extraInitializers = [];
+            return class Animation extends _classSuper {
+                static {
+                    const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                    _idResource_decorators = [FudgeCore.edit(String)];
+                    _name_decorators = [FudgeCore.edit(String)];
+                    _duration_decorators = [FudgeCore.edit(Number)];
+                    _channels_decorators = [FudgeCore.serialize(Array, Experimental.AnimationChannel)];
+                    _eventTrack_decorators = [FudgeCore.serialize(AnimationEventTrack)];
+                    __esDecorate(null, null, _idResource_decorators, { kind: "field", name: "idResource", static: false, private: false, access: { has: obj => "idResource" in obj, get: obj => obj.idResource, set: (obj, value) => { obj.idResource = value; } }, metadata: _metadata }, _idResource_initializers, _idResource_extraInitializers);
+                    __esDecorate(null, null, _name_decorators, { kind: "field", name: "name", static: false, private: false, access: { has: obj => "name" in obj, get: obj => obj.name, set: (obj, value) => { obj.name = value; } }, metadata: _metadata }, _name_initializers, _name_extraInitializers);
+                    __esDecorate(null, null, _duration_decorators, { kind: "field", name: "duration", static: false, private: false, access: { has: obj => "duration" in obj, get: obj => obj.duration, set: (obj, value) => { obj.duration = value; } }, metadata: _metadata }, _duration_initializers, _duration_extraInitializers);
+                    __esDecorate(null, null, _channels_decorators, { kind: "field", name: "channels", static: false, private: false, access: { has: obj => "channels" in obj, get: obj => obj.channels, set: (obj, value) => { obj.channels = value; } }, metadata: _metadata }, _channels_initializers, _channels_extraInitializers);
+                    __esDecorate(null, null, _eventTrack_decorators, { kind: "field", name: "eventTrack", static: false, private: false, access: { has: obj => "eventTrack" in obj, get: obj => obj.eventTrack, set: (obj, value) => { obj.eventTrack = value; } }, metadata: _metadata }, _eventTrack_initializers, _eventTrack_extraInitializers);
+                    if (_metadata)
+                        Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                }
+                constructor(_name = Animation.name, _duration = -1, _channels = [], _eventTrack = new AnimationEventTrack()) {
+                    super();
+                    this.idResource = __runInitializers(this, _idResource_initializers, void 0);
+                    this.name = (__runInitializers(this, _idResource_extraInitializers), __runInitializers(this, _name_initializers, void 0));
+                    this.duration = (__runInitializers(this, _name_extraInitializers), __runInitializers(this, _duration_initializers, void 0));
+                    this.channels = (__runInitializers(this, _duration_extraInitializers), __runInitializers(this, _channels_initializers, void 0));
+                    this.eventTrack = (__runInitializers(this, _channels_extraInitializers), __runInitializers(this, _eventTrack_initializers, void 0));
+                    __runInitializers(this, _eventTrack_extraInitializers);
+                    this.name = _name;
+                    this.duration = _duration;
+                    this.channels = _channels;
+                    this.eventTrack = _eventTrack;
+                    FudgeCore.Project.register(this);
+                }
+                get isResource() {
+                    return true;
+                }
+                serialize() {
+                    return FudgeCore.serializeDecorations(this);
+                }
+                async deserialize(_serialization) {
+                    return FudgeCore.deserializeDecorations(this, _serialization);
+                }
+            };
+        })();
+        Experimental.Animation = Animation;
     })(Experimental = FudgeCore.Experimental || (FudgeCore.Experimental = {}));
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
@@ -12038,425 +13184,9 @@ var FudgeCore;
                     if (_metadata)
                         Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
                 }
-                hue = hue * 60;
-            }
-            if (saturation < 0) {
-                hue += 180;
-                saturation = Math.abs(saturation);
-            }
-            if (hue >= 360)
-                hue -= 360;
-            _out.h = hue;
-            _out.s = saturation;
-            _out.l = lightness;
-            return _out;
-        }
-        static CSS(_keyword, _alpha, _out = FudgeCore.Recycler.reuse(Color)) {
-            Color.crc2.fillStyle = _keyword;
-            const value = Color.crc2.fillStyle;
-            if (value.startsWith("#")) {
-                return _out.set(parseInt(value.slice(1, 3), 16) / 255, parseInt(value.slice(3, 5), 16) / 255, parseInt(value.slice(5, 7), 16) / 255, _alpha ?? 1);
-            }
-            if (value.startsWith("rgba")) {
-                const iOpenParenthesis = value.indexOf("(");
-                const iComma0 = value.indexOf(",", iOpenParenthesis);
-                const iComma1 = value.indexOf(",", iComma0 + 1);
-                const iComma2 = value.indexOf(",", iComma1 + 1);
-                const iCloseParenthesis = value.indexOf(")", iOpenParenthesis);
-                return _out.set(parseFloat(value.slice(iOpenParenthesis + 1, iComma0)) / 255, parseFloat(value.slice(iComma0 + 2, iComma1)) / 255, parseFloat(value.slice(iComma1 + 2, iComma2)) / 255, _alpha ?? parseFloat(value.slice(iComma2 + 2, iCloseParenthesis)));
-            }
-            if (value.startsWith("color(srgb")) {
-                const iOpenParenthesis = value.indexOf("(");
-                const iSpace0 = value.indexOf(" ", iOpenParenthesis);
-                const iSpace1 = value.indexOf(" ", iSpace0 + 1);
-                const iSpace2 = value.indexOf(" ", iSpace1 + 1);
-                const iSpace3 = value.indexOf(" ", iSpace2 + 1);
-                const iCloseParenthesis = value.indexOf(")", iOpenParenthesis);
-                const hasAlpha = iSpace3 != -1;
-                return _out.set(parseFloat(value.slice(iSpace0 + 1, iSpace1)), parseFloat(value.slice(iSpace1 + 1, iSpace2)), parseFloat(value.slice(iSpace2 + 1, hasAlpha ? iSpace3 : iCloseParenthesis)), _alpha ?? (hasAlpha ? parseFloat(value.slice(iSpace3 + 3, iCloseParenthesis)) : 1));
-            }
-            throw new Error(`${Color.name}.${Color.CSS.name}: Unrecognized color format: "${_keyword}"`);
-        }
-        static SUM(_clrA, _clrB, _out = FudgeCore.Recycler.reuse(Color)) {
-            return _out.set(_clrA.r + _clrB.r, _clrA.g + _clrB.g, _clrA.b + _clrB.b, _clrA.a + _clrB.a);
-        }
-        static DIFFERENCE(_clrA, _clrB, _out = FudgeCore.Recycler.reuse(Color)) {
-            return _out.set(Math.max(0, _clrA.r - _clrB.r), Math.max(0, _clrA.g - _clrB.g), Math.max(0, _clrA.b - _clrB.b), Math.max(0, _clrA.a - _clrB.a));
-        }
-        static PRODUCT(_clrA, _clrB, _out = FudgeCore.Recycler.reuse(Color)) {
-            return _out.set(_clrA.r * _clrB.r, _clrA.g * _clrB.g, _clrA.b * _clrB.b, _clrA.a * _clrB.a);
-        }
-        static SCALE(_vector, _scaling, _out = FudgeCore.Recycler.reuse(Color)) {
-            return _out.set(_vector.r * _scaling, _vector.g * _scaling, _vector.b * _scaling, _vector.a * _scaling);
-        }
-        static valueToHex(_value) {
-            return Math.round(_value * 255).toString(16).padStart(2, "0");
-        }
-        static #f(_n, _hue, _saturation, _light) {
-            let k = (_n + _hue / 30) % 12;
-            let a = _saturation * Math.min(_light, 1 - _light);
-            return _light - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
-        }
-        get isArrayConvertible() {
-            return true;
-        }
-        get clone() {
-            return FudgeCore.Recycler.reuse(Color).copy(this);
-        }
-        copy(_color) {
-            this.r = _color.r;
-            this.g = _color.g;
-            this.b = _color.b;
-            this.a = _color.a;
-            return this;
-        }
-        set(_r, _g, _b, _a) {
-            this.r = _r;
-            this.g = _g;
-            this.b = _b;
-            this.a = _a;
-            return this;
-        }
-        recycle() {
-            this.r = 1;
-            this.g = 1;
-            this.b = 1;
-            this.a = 1;
-        }
-        equals(_compare, _tolerance = Number.EPSILON) {
-            return Math.abs(this.r - _compare.r) <= _tolerance &&
-                Math.abs(this.g - _compare.g) <= _tolerance &&
-                Math.abs(this.b - _compare.b) <= _tolerance &&
-                Math.abs(this.a - _compare.a) <= _tolerance;
-        }
-        setCSS(_keyword, _alpha) {
-            return Color.CSS(_keyword, _alpha ?? this.a, this);
-        }
-        setClamped(_r, _g, _b, _a) {
-            return this.set(FudgeCore.Calc.clamp(_r, 0, 1), FudgeCore.Calc.clamp(_g, 0, 1), FudgeCore.Calc.clamp(_b, 0, 1), FudgeCore.Calc.clamp(_a, 0, 1));
-            ;
-        }
-        setHSL(_hue, _saturation, _lightness, _alpha) {
-            if (_alpha != undefined)
-                this.a = _alpha;
-            return Color.hsl2rgb(_hue, _saturation, _lightness, this);
-        }
-        setBytes(_r, _g, _b, _a) {
-            return this.set(_r / 255, _g / 255, _b / 255, _a / 255);
-        }
-        setHex(_hex) {
-            if (_hex.startsWith("#"))
-                _hex = _hex.slice(1);
-            this.r = parseInt(_hex.slice(0, 2), 16) / 255;
-            this.g = parseInt(_hex.slice(2, 4), 16) / 255;
-            this.b = parseInt(_hex.slice(4, 6), 16) / 255;
-            if (_hex.length >= 8)
-                this.a = parseInt(_hex.slice(6, 8), 16) / 255;
-            return this;
-        }
-        getCSS() {
-            return this.toCSS();
-        }
-        getHex() {
-            return this.toHex();
-        }
-        add(_color) {
-            this.r += _color.r;
-            this.g += _color.g;
-            this.b += _color.b;
-            this.a += _color.a;
-            return this;
-        }
-        subtract(_color) {
-            this.r = Math.max(0, this.r - _color.r);
-            this.g = Math.max(0, this.g - _color.g);
-            this.b = Math.max(0, this.b - _color.b);
-            this.a = Math.max(0, this.a - _color.a);
-            return this;
-        }
-        multiply(_color) {
-            this.r *= _color.r;
-            this.g *= _color.g;
-            this.b *= _color.b;
-            this.a *= _color.a;
-            return this;
-        }
-        scale(_scaling) {
-            this.r *= _scaling;
-            this.g *= _scaling;
-            this.b *= _scaling;
-            this.a *= _scaling;
-            return this;
-        }
-        map(_function, _out = FudgeCore.Recycler.reuse(Color)) {
-            _out.r = _function(this.r, 0, "r", this);
-            _out.g = _function(this.g, 1, "g", this);
-            _out.b = _function(this.b, 2, "b", this);
-            _out.a = _function(this.a, 3, "a", this);
-            return _out;
-        }
-        apply(_function) {
-            this.r = _function(this.r, 0, "r", this);
-            this.g = _function(this.g, 1, "g", this);
-            this.b = _function(this.b, 2, "b", this);
-            this.a = _function(this.a, 3, "a", this);
-            return this;
-        }
-        fromArray(_array, _offset = 0) {
-            this.r = _array[_offset];
-            this.g = _array[_offset + 1];
-            this.b = _array[_offset + 2];
-            this.a = _array[_offset + 3];
-            return this;
-        }
-        toArray(_out = new Array(4), _offset = 0) {
-            _out[_offset] = this.r;
-            _out[_offset + 1] = this.g;
-            _out[_offset + 2] = this.b;
-            _out[_offset + 3] = this.a;
-            return _out;
-        }
-        toString() {
-            return `(r: ${this.r.toFixed(3)}, g: ${this.g.toFixed(3)}, b: ${this.b.toFixed(3)}, a: ${this.a.toFixed(3)})`;
-        }
-        toHex() {
-            return `${Color.valueToHex(this.r)}${Color.valueToHex(this.g)}${Color.valueToHex(this.b)}${Color.valueToHex(this.a)}`;
-        }
-        toCSS() {
-            return `rgba(${Math.round(this.r * 255)}, ${Math.round(this.g * 255)}, ${Math.round(this.b * 255)}, ${this.a})`;
-        }
-        serialize() {
-            let serialization = this.getMutator(true);
-            serialization.toJSON = () => { return `[${this.r}, ${this.g}, ${this.b}, ${this.a}]`; };
-            return serialization;
-        }
-        async deserialize(_serialization) {
-            if (typeof (_serialization) == "string") {
-                [this.r, this.g, this.b, this.a] = JSON.parse(_serialization);
-            }
-            else
-                this.mutate(_serialization);
-            return this;
-        }
-        mutate(_mutator) {
-            if (_mutator.r != undefined)
-                this.r = _mutator.r;
-            if (_mutator.g != undefined)
-                this.g = _mutator.g;
-            if (_mutator.b != undefined)
-                this.b = _mutator.b;
-            if (_mutator.a != undefined)
-                this.a = _mutator.a;
-        }
-        reduceMutator(_mutator) { }
-    }
-    FudgeCore.Color = Color;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class MaterialGLTF extends FudgeCore.mixinSerializableResourceExternal(FudgeCore.Material) {
-        async load(_url = this.url, _name = this.name) {
-            this.url = _url;
-            this.name = _name;
-            return FudgeCore.GLTFLoader.loadResource(this);
-        }
-    }
-    FudgeCore.MaterialGLTF = MaterialGLTF;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class Calc {
-        static { this.deg2rad = Math.PI / 180; }
-        static { this.rad2deg = 1 / Calc.deg2rad; }
-        static clamp(_value, _min, _max, _isSmaller = (Calc.isSmaller)) {
-            if (_isSmaller(_value, _min))
-                return _min;
-            if (_isSmaller(_max, _value))
-                return _max;
-            return _value;
-        }
-        static lerp(_a, _b, _t) {
-            return _a + Calc.clamp(_t, 0, 1) * (_b - _a);
-        }
-        static snap(_value, _increment, _round = Math.round) {
-            return _round(_value / _increment) * _increment;
-        }
-        static isSmaller(_value1, _value2) {
-            return _value1 < _value2;
-        }
-    }
-    FudgeCore.Calc = Calc;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class Framing extends FudgeCore.Mutable {
-        reduceMutator(_mutator) { }
-    }
-    FudgeCore.Framing = Framing;
-    class FramingFixed extends Framing {
-        constructor(_width = 300, _height = 150) {
-            super();
-            this.width = 300;
-            this.height = 150;
-            this.setSize(_width, _height);
-        }
-        setSize(_width, _height) {
-            this.width = _width;
-            this.height = _height;
-        }
-        getPoint(_pointInFrame, _rectFrame) {
-            let result = new FudgeCore.Vector2(this.width * (_pointInFrame.x - _rectFrame.x) / _rectFrame.width, this.height * (_pointInFrame.y - _rectFrame.y) / _rectFrame.height);
-            return result;
-        }
-        getPointInverse(_point, _rect) {
-            let result = new FudgeCore.Vector2(_point.x * _rect.width / this.width + _rect.x, _point.y * _rect.height / this.height + _rect.y);
-            return result;
-        }
-        getRect(_rectFrame, _rectOut = FudgeCore.Recycler.reuse(FudgeCore.Rectangle)) {
-            return FudgeCore.Rectangle.GET(0, 0, this.width, this.height, undefined, _rectOut);
-        }
-    }
-    FudgeCore.FramingFixed = FramingFixed;
-    class FramingScaled extends Framing {
-        constructor() {
-            super(...arguments);
-            this.normWidth = 1.0;
-            this.normHeight = 1.0;
-        }
-        setScale(_normWidth, _normHeight) {
-            this.normWidth = _normWidth;
-            this.normHeight = _normHeight;
-        }
-        getPoint(_pointInFrame, _rectFrame) {
-            let result = new FudgeCore.Vector2(this.normWidth * (_pointInFrame.x - _rectFrame.x), this.normHeight * (_pointInFrame.y - _rectFrame.y));
-            return result;
-        }
-        getPointInverse(_point, _rect) {
-            let result = new FudgeCore.Vector2(_point.x / this.normWidth + _rect.x, _point.y / this.normHeight + _rect.y);
-            return result;
-        }
-        getRect(_rectFrame, _rectOut = FudgeCore.Recycler.reuse(FudgeCore.Rectangle)) {
-            return FudgeCore.Rectangle.GET(0, 0, this.normWidth * _rectFrame.width, this.normHeight * _rectFrame.height, undefined, _rectOut);
-        }
-    }
-    FudgeCore.FramingScaled = FramingScaled;
-    class FramingComplex extends Framing {
-        constructor() {
-            super(...arguments);
-            this.margin = { left: 0, top: 0, right: 0, bottom: 0 };
-            this.padding = { left: 0, top: 0, right: 0, bottom: 0 };
-        }
-        getPoint(_pointInFrame, _rectFrame) {
-            let result = new FudgeCore.Vector2(_pointInFrame.x - this.padding.left - this.margin.left * _rectFrame.width, _pointInFrame.y - this.padding.top - this.margin.top * _rectFrame.height);
-            return result;
-        }
-        getPointInverse(_point, _rect) {
-            let result = new FudgeCore.Vector2(_point.x + this.padding.left + this.margin.left * _rect.width, _point.y + this.padding.top + this.margin.top * _rect.height);
-            return result;
-        }
-        getRect(_rectFrame, _rectOut = FudgeCore.Recycler.reuse(FudgeCore.Rectangle)) {
-            if (!_rectFrame)
-                return null;
-            let minX = _rectFrame.x + this.margin.left * _rectFrame.width + this.padding.left;
-            let minY = _rectFrame.y + this.margin.top * _rectFrame.height + this.padding.top;
-            let maxX = _rectFrame.x + (1 - this.margin.right) * _rectFrame.width - this.padding.right;
-            let maxY = _rectFrame.y + (1 - this.margin.bottom) * _rectFrame.height - this.padding.bottom;
-            return FudgeCore.Rectangle.GET(minX, minY, maxX - minX, maxY - minY, undefined, _rectOut);
-        }
-        getMutator() {
-            return { margin: this.margin, padding: this.padding };
-        }
-    }
-    FudgeCore.FramingComplex = FramingComplex;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class Geo2 {
-        constructor(_angle = 0, _magnitude = 1) {
-            this.magnitude = 0;
-            this.angle = 0;
-            this.set(_angle, _magnitude);
-        }
-        set(_angle = 0, _magnitude = 1) {
-            this.magnitude = _magnitude;
-            this.angle = _angle;
-            return this;
-        }
-        recycle() {
-            this.set();
-        }
-        toString() {
-            return `angle: ${this.angle.toPrecision(5)},  magnitude: ${this.magnitude.toPrecision(5)}`;
-        }
-    }
-    FudgeCore.Geo2 = Geo2;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class Geo3 {
-        constructor(_longitude = 0, _latitude = 0, _magnitude = 1) {
-            this.magnitude = 0;
-            this.latitude = 0;
-            this.longitude = 0;
-            this.set(_longitude, _latitude, _magnitude);
-        }
-        set(_longitude = 0, _latitude = 0, _magnitude = 1) {
-            this.magnitude = _magnitude;
-            this.latitude = _latitude;
-            this.longitude = _longitude;
-            return this;
-        }
-        recycle() {
-            this.set();
-        }
-        toString() {
-            return `longitude: ${this.longitude.toPrecision(5)}, latitude: ${this.latitude.toPrecision(5)}, magnitude: ${this.magnitude.toPrecision(5)}`;
-        }
-    }
-    FudgeCore.Geo3 = Geo3;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    function Mash() {
-        let n = 0xefc8249d;
-        let mash = function (_data) {
-            _data = _data.toString();
-            for (let i = 0; i < _data.length; i++) {
-                n += _data.charCodeAt(i);
-                let h = 0.02519603282416938 * n;
-                n = h >>> 0;
-                h -= n;
-                h *= n;
-                n = h >>> 0;
-                h -= n;
-                n += h * 0x100000000;
-            }
-            return (n >>> 0) * 2.3283064365386963e-10;
-        };
-        return mash;
-    }
-    FudgeCore.Mash = Mash;
-    function LFIB4() {
-        let args = Array.prototype.slice.call(arguments);
-        let k0 = 0, k1 = 58, k2 = 119, k3 = 178;
-        let s = [];
-        let mash = Mash();
-        if (args.length === 0) {
-            args = [+new Date()];
-        }
-        for (let j = 0; j < 256; j++) {
-            s[j] = mash(" ");
-            s[j] -= mash(" ") * 4.76837158203125e-7;
-            if (s[j] < 0) {
-                s[j] += 1;
-            }
-        }
-        for (let i = 0; i < args.length; i++) {
-            for (let j = 0; j < 256; j++) {
-                s[j] -= mash(args[i]);
-                s[j] -= mash(args[i]) * 4.76837158203125e-7;
-                if (s[j] < 0) {
-                    s[j] += 1;
+                static { this.iSubclass = MaterialProperty.registerSubclass(MaterialPropertyTextureColor); }
+                constructor(_texture = FudgeCore.TextureDefault.color) {
+                    super(_texture);
                 }
                 static {
                     __runInitializers(_classThis, _classExtraInitializers);
@@ -12516,4044 +13246,10 @@ var FudgeCore;
                     __runInitializers(_classThis, _classExtraInitializers);
                 }
             };
-            OIMO.DebugDraw.prototype.triangle = function (_v1, _v2, _v3, _n1, _n2, _n3, _color) {
-                let debugWrapper = FudgeCore.Physics.debugDraw;
-                if (FudgeCore.Physics.mainCam != null) {
-                    let data = debugWrapper.triData;
-                    data.push(_v1.x, _v1.y, _v1.z);
-                    data.push(_n1.x, _n1.y, _n1.z);
-                    data.push(_color.x, _color.y, _color.z);
-                    data.push(_v2.x, _v2.y, _v2.z);
-                    data.push(_n2.x, _n2.y, _n2.z);
-                    data.push(_color.x, _color.y, _color.z);
-                    data.push(_v3.x, _v3.y, _v3.z);
-                    data.push(_n3.x, _n3.y, _n3.z);
-                    data.push(_color.x, _color.y, _color.z);
-                    debugWrapper.numTriData++;
-                }
-            };
-        }
-        vertexShaderSource() {
-            return `
-			precision mediump float;
-			attribute vec3 aPosition;
-			attribute vec3 aColor;
-			attribute vec3 aNormal;
-			varying vec3 vPosition;
-			varying vec3 vNormal;
-			varying vec3 vColor;
-			uniform mat4 u_mtxWorldToView;
-
-			void main() {
-				vPosition = aPosition;
-				vColor = aColor;
-				vNormal = aNormal;
-				gl_Position = u_mtxWorldToView * vec4(aPosition,1.0);
-				gl_PointSize = 6.0;
-			}`;
-        }
-        fragmentShaderSource() {
-            return `
-      precision mediump float;
-			varying vec3 vPosition;
-			varying vec3 vNormal;
-			varying vec3 vColor;
-
-			void main() {
-				gl_FragColor = vec4(vColor, 1.0);
-			}`;
-        }
-    }
-    FudgeCore.PhysicsDebugDraw = PhysicsDebugDraw;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class JointCylindrical extends FudgeCore.JointAxial {
-        static { this.iSubclass = FudgeCore.Joint.registerSubclass(JointCylindrical); }
-        #springDampingRotation;
-        #springFrequencyRotation;
-        #motorForce;
-        #maxRotor;
-        #minRotor;
-        #rotorTorque;
-        #rotorSpeed;
-        #rotor;
-        #rotorSpringDamper;
-        constructor(_bodyAnchor = null, _bodyTied = null, _axis = new FudgeCore.Vector3(0, 1, 0), _localAnchor = new FudgeCore.Vector3(0, 0, 0)) {
-            super(_bodyAnchor, _bodyTied, _axis, _localAnchor);
-            this.config = new OIMO.CylindricalJointConfig();
-            this.#springDampingRotation = 0;
-            this.#springFrequencyRotation = 0;
-            this.#motorForce = 0;
-            this.#maxRotor = 360;
-            this.#minRotor = 0;
-            this.#rotorTorque = 0;
-            this.#rotorSpeed = 0;
-            this.#getMutator = () => {
-                let mutator = {
-                    motorForce: this.motorForce,
-                    springDampingRotation: this.springDampingRotation,
-                    springFrequencyRotation: this.springFrequencyRotation,
-                    maxRotor: this.maxRotor,
-                    minRotor: this.minRotor,
-                    rotorTorque: this.rotorTorque,
-                    rotorSpeed: this.rotorSpeed
-                };
-                return mutator;
-            };
-            this.#mutate = (_mutator) => {
-                this.mutateBase(_mutator, ["motorForce", "rotorTorque", "rotorSpeed", "maxRotor", "minRotor", "springDampingRotation", "springFrequencyRotation", "springFrequency"]);
-            };
-        }
-        set springDamping(_value) {
-            super.springDamping = _value;
-            if (this.joint != null)
-                this.joint.getTranslationalSpringDamper().dampingRatio = _value;
-        }
-        set springFrequency(_value) {
-            super.springFrequency = _value;
-            if (this.joint != null)
-                this.joint.getTranslationalSpringDamper().frequency = _value;
-        }
-        get springDampingRotation() {
-            return this.#springDampingRotation;
-        }
-        set springDampingRotation(_value) {
-            this.#springDampingRotation = _value;
-            if (this.joint != null)
-                this.joint.getRotationalSpringDamper().dampingRatio = _value;
-        }
-        get springFrequencyRotation() {
-            return this.#springFrequencyRotation;
-        }
-        set springFrequencyRotation(_value) {
-            this.#springFrequencyRotation = _value;
-            if (this.joint != null)
-                this.joint.getRotationalSpringDamper().frequency = _value;
-        }
-        get maxRotor() {
-            return this.#maxRotor;
-        }
-        set maxRotor(_value) {
-            this.#maxRotor = _value;
-            if (this.joint != null)
-                this.joint.getRotationalLimitMotor().upperLimit = _value * FudgeCore.Calc.deg2rad;
-        }
-        get minRotor() {
-            return this.#minRotor;
-        }
-        set minRotor(_value) {
-            this.#minRotor = _value;
-            if (this.joint != null)
-                this.joint.getRotationalLimitMotor().lowerLimit = _value * FudgeCore.Calc.deg2rad;
-        }
-        get rotorSpeed() {
-            return this.#rotorSpeed;
-        }
-        set rotorSpeed(_value) {
-            this.#rotorSpeed = _value;
-            if (this.joint != null)
-                this.joint.getRotationalLimitMotor().motorSpeed = _value;
-        }
-        get rotorTorque() {
-            return this.#rotorTorque;
-        }
-        set rotorTorque(_value) {
-            this.#rotorTorque = _value;
-            if (this.joint != null)
-                this.joint.getRotationalLimitMotor().motorTorque = _value;
-        }
-        set maxMotor(_value) {
-            super.maxMotor = _value;
-            if (this.joint != null)
-                this.joint.getTranslationalLimitMotor().upperLimit = _value;
-        }
-        set minMotor(_value) {
-            super.minMotor = _value;
-            if (this.joint != null)
-                this.joint.getTranslationalLimitMotor().lowerLimit = _value;
-        }
-        set motorSpeed(_value) {
-            super.motorSpeed = _value;
-            if (this.joint != null)
-                this.joint.getTranslationalLimitMotor().motorSpeed = _value;
-        }
-        get motorForce() {
-            return this.#motorForce;
-        }
-        set motorForce(_value) {
-            this.#motorForce = _value;
-            if (this.joint != null)
-                this.joint.getTranslationalLimitMotor().motorForce = _value;
-        }
-        serialize() {
-            let serialization = this.#getMutator();
-            serialization[super.constructor.name] = super.serialize();
-            return serialization;
-        }
-        async deserialize(_serialization) {
-            this.#mutate(_serialization);
-            super.deserialize(_serialization[super.constructor.name]);
-            return this;
-        }
-        async mutate(_mutator, _selection = null, _dispatchMutate = true) {
-            this.#mutate(_mutator);
-            this.deleteFromMutator(_mutator, this.#getMutator());
-            await super.mutate(_mutator, _selection, _dispatchMutate);
-        }
-        getMutator() {
-            let mutator = super.getMutator();
-            Object.assign(mutator, this.#getMutator());
-            return mutator;
-        }
-        constructJoint() {
-            this.#rotorSpringDamper = new OIMO.SpringDamper().setSpring(this.springFrequencyRotation, this.springDampingRotation);
-            this.motor = new OIMO.TranslationalLimitMotor().setLimits(super.minMotor, super.maxMotor);
-            this.motor.setMotor(super.motorSpeed, this.motorForce);
-            this.#rotor = new OIMO.RotationalLimitMotor().setLimits(this.minRotor * FudgeCore.Calc.deg2rad, this.maxRotor * FudgeCore.Calc.deg2rad);
-            this.#rotor.setMotor(this.rotorSpeed, this.rotorTorque);
-            this.config = new OIMO.CylindricalJointConfig();
-            super.constructJoint();
-            this.config.translationalSpringDamper = this.springDamper;
-            this.config.translationalLimitMotor = this.motor;
-            this.config.rotationalLimitMotor = this.#rotor;
-            this.config.rotationalSpringDamper = this.#rotorSpringDamper;
-            this.joint = new OIMO.CylindricalJoint(this.config);
-            this.configureJoint();
-        }
-        #getMutator;
-        #mutate;
-    }
-    FudgeCore.JointCylindrical = JointCylindrical;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class JointPrismatic extends FudgeCore.JointAxial {
-        static { this.iSubclass = FudgeCore.Joint.registerSubclass(JointPrismatic); }
-        #motorForce;
-        constructor(_bodyAnchor = null, _bodyTied = null, _axis = new FudgeCore.Vector3(0, 1, 0), _localAnchor = new FudgeCore.Vector3(0, 0, 0)) {
-            super(_bodyAnchor, _bodyTied, _axis, _localAnchor);
-            this.config = new OIMO.PrismaticJointConfig();
-            this.#motorForce = 0;
-            this.maxMotor = 10;
-            this.minMotor = -10;
-        }
-        get motorForce() {
-            return this.#motorForce;
-        }
-        set motorForce(_value) {
-            this.#motorForce = _value;
-            if (this.joint != null)
-                this.joint.getLimitMotor().motorForce = _value;
-        }
-        serialize() {
-            let serialization = {
-                motorForce: this.motorForce,
-                [super.constructor.name]: super.serialize()
-            };
-            return serialization;
-        }
-        async deserialize(_serialization) {
-            this.motorForce = _serialization.motorForce;
-            super.deserialize(_serialization[super.constructor.name]);
-            return this;
-        }
-        getMutator() {
-            let mutator = super.getMutator();
-            mutator.motorForce = this.motorForce;
-            return mutator;
-        }
-        async mutate(_mutator, _selection = null, _dispatchMutate = true) {
-            if (typeof (_mutator.motorForce) !== "undefined")
-                this.motorForce = _mutator.motorForce;
-            delete _mutator.motorForce;
-            await super.mutate(_mutator, _selection, _dispatchMutate);
-        }
-        constructJoint() {
-            this.motor = new OIMO.TranslationalLimitMotor().setLimits(this.minMotor, this.maxMotor);
-            this.motor.setMotor(this.motorSpeed, this.motorForce);
-            this.config = new OIMO.PrismaticJointConfig();
-            super.constructJoint();
-            this.config.springDamper = this.springDamper;
-            this.config.limitMotor = this.motor;
-            this.joint = new OIMO.PrismaticJoint(this.config);
-            this.configureJoint();
-        }
-    }
-    FudgeCore.JointPrismatic = JointPrismatic;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class JointRagdoll extends FudgeCore.Joint {
-        static { this.iSubclass = FudgeCore.Joint.registerSubclass(JointRagdoll); }
-        #springDampingTwist;
-        #springFrequencyTwist;
-        #springDampingSwing;
-        #springFrequencySwing;
-        #maxMotorTwist;
-        #minMotorTwist;
-        #motorTorqueTwist;
-        #motorSpeedTwist;
-        #motorTwist;
-        #springDamperTwist;
-        #springDamperSwing;
-        #axisFirst;
-        #axisSecond;
-        #maxAngleFirst;
-        #maxAngleSecond;
-        constructor(_bodyAnchor = null, _bodyTied = null, _axisFirst = new FudgeCore.Vector3(1, 0, 0), _axisSecond = new FudgeCore.Vector3(0, 0, 1), _localAnchor = new FudgeCore.Vector3(0, 0, 0)) {
-            super(_bodyAnchor, _bodyTied);
-            this.config = new OIMO.RagdollJointConfig();
-            this.#springDampingTwist = 0;
-            this.#springFrequencyTwist = 0;
-            this.#springDampingSwing = 0;
-            this.#springFrequencySwing = 0;
-            this.#maxMotorTwist = 360;
-            this.#minMotorTwist = 0;
-            this.#motorTorqueTwist = 0;
-            this.#motorSpeedTwist = 0;
-            this.#maxAngleFirst = 0;
-            this.#maxAngleSecond = 0;
-            this.#getMutator = () => {
-                let mutator = {
-                    maxAngleFirst: this.#maxAngleFirst,
-                    maxAngleSecond: this.#maxAngleSecond,
-                    springDampingTwist: this.springDampingTwist,
-                    springFrequencyTwist: this.springFrequencyTwist,
-                    springDampingSwing: this.springDampingSwing,
-                    springFrequencySwing: this.springFrequencySwing,
-                    maxMotorTwist: this.#maxMotorTwist,
-                    minMotorTwist: this.#minMotorTwist,
-                    motorSpeedTwist: this.motorSpeedTwist,
-                    motorTorqueTwist: this.motorTorqueTwist
-                };
-                return mutator;
-            };
-            this.#mutate = (_mutator) => {
-                if (typeof (_mutator.maxAngleFirst) !== "undefined")
-                    this.#maxAngleFirst = _mutator.maxAngleFirst;
-                if (typeof (_mutator.maxAngleSecond) !== "undefined")
-                    this.#maxAngleSecond = _mutator.maxAngleSecond;
-                this.mutateBase(_mutator, [
-                    "springDampingTwist", "springFrequencyTwist", "springDampingSwing", "springFrequencySwing", "maxMotorTwist", "minMotorTwist", "motorSpeedTwist", "motorTorqueTwist"
-                ]);
-            };
-            this.axisFirst = _axisFirst;
-            this.axisSecond = _axisSecond;
-            this.anchor = _localAnchor;
-        }
-        get axisFirst() {
-            return new FudgeCore.Vector3(this.#axisFirst.x, this.#axisFirst.y, this.#axisFirst.z);
-        }
-        set axisFirst(_value) {
-            this.#axisFirst = new OIMO.Vec3(_value.x, _value.y, _value.z);
-            this.disconnect();
-            this.dirtyStatus();
-        }
-        get axisSecond() {
-            return new FudgeCore.Vector3(this.#axisSecond.x, this.#axisSecond.y, this.#axisSecond.z);
-        }
-        set axisSecond(_value) {
-            this.#axisSecond = new OIMO.Vec3(_value.x, _value.y, _value.z);
-            this.disconnect();
-            this.dirtyStatus();
-        }
-        get maxAngleFirstAxis() {
-            return this.#maxAngleFirst * FudgeCore.Calc.rad2deg;
-        }
-        set maxAngleFirstAxis(_value) {
-            this.#maxAngleFirst = _value * FudgeCore.Calc.deg2rad;
-            this.disconnect();
-            this.dirtyStatus();
-        }
-        get maxAngleSecondAxis() {
-            return this.#maxAngleSecond * FudgeCore.Calc.rad2deg;
-        }
-        set maxAngleSecondAxis(_value) {
-            this.#maxAngleSecond = _value * FudgeCore.Calc.deg2rad;
-            this.disconnect();
-            this.dirtyStatus();
-        }
-        get springDampingTwist() {
-            return this.#springDampingTwist;
-        }
-        set springDampingTwist(_value) {
-            this.#springDampingTwist = _value;
-            if (this.joint != null)
-                this.joint.getTwistSpringDamper().dampingRatio = _value;
-        }
-        get springFrequencyTwist() {
-            return this.#springFrequencyTwist;
-        }
-        set springFrequencyTwist(_value) {
-            this.#springFrequencyTwist = _value;
-            if (this.joint != null)
-                this.joint.getTwistSpringDamper().frequency = _value;
-        }
-        get springDampingSwing() {
-            return this.#springDampingSwing;
-        }
-        set springDampingSwing(_value) {
-            this.#springDampingSwing = _value;
-            if (this.joint != null)
-                this.joint.getSwingSpringDamper().dampingRatio = _value;
-        }
-        get springFrequencySwing() {
-            return this.#springFrequencySwing;
-        }
-        set springFrequencySwing(_value) {
-            this.#springFrequencySwing = _value;
-            if (this.joint != null)
-                this.joint.getSwingSpringDamper().frequency = _value;
-        }
-        get maxMotorTwist() {
-            return this.#maxMotorTwist * FudgeCore.Calc.rad2deg;
-        }
-        set maxMotorTwist(_value) {
-            _value *= FudgeCore.Calc.deg2rad;
-            this.#maxMotorTwist = _value;
-            if (this.joint != null)
-                this.joint.getTwistLimitMotor().upperLimit = _value;
-        }
-        get minMotorTwist() {
-            return this.#minMotorTwist * FudgeCore.Calc.rad2deg;
-        }
-        set minMotorTwist(_value) {
-            _value *= FudgeCore.Calc.deg2rad;
-            this.#minMotorTwist = _value;
-            if (this.joint != null)
-                this.joint.getTwistLimitMotor().lowerLimit = _value;
-        }
-        get motorSpeedTwist() {
-            return this.#motorSpeedTwist;
-        }
-        set motorSpeedTwist(_value) {
-            this.#motorSpeedTwist = _value;
-            if (this.joint != null)
-                this.joint.getTwistLimitMotor().motorSpeed = _value;
-        }
-        get motorTorqueTwist() {
-            return this.#motorTorqueTwist;
-        }
-        set motorTorqueTwist(_value) {
-            this.#motorTorqueTwist = _value;
-            if (this.joint != null)
-                this.joint.getTwistLimitMotor().motorTorque = _value;
-        }
-        serialize() {
-            let serialization = this.#getMutator();
-            serialization.axisFirst = this.axisFirst.serialize();
-            serialization.axisSecond = this.axisSecond.serialize();
-            serialization[super.constructor.name] = super.serialize();
-            return serialization;
-        }
-        async deserialize(_serialization) {
-            await this.axisFirst.deserialize(_serialization.axisFirst);
-            await this.axisSecond.deserialize(_serialization.axisSecond);
-            this.#mutate(_serialization);
-            super.deserialize(_serialization[super.constructor.name]);
-            return this;
-        }
-        async mutate(_mutator, _selection = null, _dispatchMutate = true) {
-            if (typeof (_mutator.axisFirst) !== "undefined")
-                this.axisFirst = new FudgeCore.Vector3(...(Object.values(_mutator.axisFirst)));
-            if (typeof (_mutator.axisSecond) !== "undefined")
-                this.axisSecond = new FudgeCore.Vector3(...(Object.values(_mutator.axisSecond)));
-            delete _mutator.axisFirst;
-            delete _mutator.axisSecond;
-            this.#mutate(_mutator);
-            this.deleteFromMutator(_mutator, this.#getMutator());
-            await super.mutate(_mutator, _selection, _dispatchMutate);
-        }
-        getMutator() {
-            let mutator = super.getMutator();
-            Object.assign(mutator, this.#getMutator());
-            mutator.axisFirst = this.axisFirst.getMutator();
-            mutator.axisSecond = this.axisSecond.getMutator();
-            return mutator;
-        }
-        constructJoint() {
-            this.#springDamperTwist = new OIMO.SpringDamper().setSpring(this.springFrequencyTwist, this.springDampingTwist);
-            this.#springDamperSwing = new OIMO.SpringDamper().setSpring(this.springFrequencySwing, this.springDampingSwing);
-            this.#motorTwist = new OIMO.RotationalLimitMotor().setLimits(this.minMotorTwist, this.maxMotorTwist);
-            this.#motorTwist.setMotor(this.motorSpeedTwist, this.motorTorqueTwist);
-            this.config = new OIMO.RagdollJointConfig();
-            super.constructJoint(this.axisFirst, this.axisSecond);
-            this.config.swingSpringDamper = this.#springDamperSwing;
-            this.config.twistSpringDamper = this.#springDamperTwist;
-            this.config.twistLimitMotor = this.#motorTwist;
-            this.config.maxSwingAngle1 = this.#maxAngleFirst;
-            this.config.maxSwingAngle2 = this.#maxAngleSecond;
-            this.joint = new OIMO.RagdollJoint(this.config);
-            super.configureJoint();
-        }
-        #getMutator;
-        #mutate;
-    }
-    FudgeCore.JointRagdoll = JointRagdoll;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class JointRevolute extends FudgeCore.JointAxial {
-        static { this.iSubclass = FudgeCore.Joint.registerSubclass(JointRevolute); }
-        #motorTorque;
-        #rotor;
-        constructor(_bodyAnchor = null, _bodyTied = null, _axis = new FudgeCore.Vector3(0, 1, 0), _localAnchor = new FudgeCore.Vector3(0, 0, 0)) {
-            super(_bodyAnchor, _bodyTied, _axis, _localAnchor);
-            this.config = new OIMO.RevoluteJointConfig();
-            this.#motorTorque = 0;
-            this.maxMotor = 360;
-            this.minMotor = 0;
-        }
-        set maxMotor(_value) {
-            super.maxMotor = _value;
-            _value *= FudgeCore.Calc.deg2rad;
-            if (this.joint)
-                this.joint.getLimitMotor().upperLimit = _value;
-        }
-        set minMotor(_value) {
-            super.minMotor = _value;
-            if (this.joint)
-                this.joint.getLimitMotor().lowerLimit = _value * FudgeCore.Calc.deg2rad;
-        }
-        get motorTorque() {
-            return this.#motorTorque;
-        }
-        set motorTorque(_value) {
-            this.#motorTorque = _value;
-            if (this.joint != null)
-                this.joint.getLimitMotor().motorTorque = _value;
-        }
-        serialize() {
-            let serialization = {
-                motorTorque: this.motorTorque,
-                [super.constructor.name]: super.serialize()
-            };
-            return serialization;
-        }
-        async deserialize(_serialization) {
-            this.motorTorque = _serialization.motorTorque;
-            super.deserialize(_serialization[super.constructor.name]);
-            return this;
-        }
-        getMutator() {
-            let mutator = super.getMutator();
-            mutator.motorTorque = this.motorTorque;
-            return mutator;
-        }
-        async mutate(_mutator, _selection = null, _dispatchMutate = true) {
-            if (typeof (_mutator.motorTorque) !== "undefined")
-                this.motorTorque = _mutator.motorTorque;
-            delete _mutator.motorTorque;
-            await super.mutate(_mutator, _selection, _dispatchMutate);
-        }
-        constructJoint() {
-            this.#rotor = new OIMO.RotationalLimitMotor().setLimits(super.minMotor * FudgeCore.Calc.deg2rad, super.maxMotor * FudgeCore.Calc.deg2rad);
-            this.#rotor.setMotor(this.motorSpeed, this.motorTorque);
-            this.config = new OIMO.RevoluteJointConfig();
-            super.constructJoint();
-            this.config.springDamper = this.springDamper;
-            this.config.limitMotor = this.#rotor;
-            this.joint = new OIMO.RevoluteJoint(this.config);
-            this.configureJoint();
-        }
-    }
-    FudgeCore.JointRevolute = JointRevolute;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class JointSpherical extends FudgeCore.Joint {
-        static { this.iSubclass = FudgeCore.Joint.registerSubclass(JointSpherical); }
-        #springDamping;
-        #springFrequency;
-        #springDamper;
-        constructor(_bodyAnchor = null, _bodyTied = null, _localAnchor = new FudgeCore.Vector3(0, 0, 0)) {
-            super(_bodyAnchor, _bodyTied);
-            this.config = new OIMO.SphericalJointConfig();
-            this.#springDamping = 0;
-            this.#springFrequency = 0;
-            this.anchor = new FudgeCore.Vector3(_localAnchor.x, _localAnchor.y, _localAnchor.z);
-        }
-        get springDamping() {
-            return this.#springDamping;
-        }
-        set springDamping(_value) {
-            this.#springDamping = _value;
-            if (this.joint != null)
-                this.joint.getSpringDamper().dampingRatio = _value;
-        }
-        get springFrequency() {
-            return this.#springFrequency;
-        }
-        set springFrequency(_value) {
-            this.#springFrequency = _value;
-            if (this.joint != null)
-                this.joint.getSpringDamper().frequency = _value;
-        }
-        serialize() {
-            let serialization = {
-                springDamping: this.springDamping,
-                springFrequency: this.springFrequency,
-                [super.constructor.name]: super.serialize()
-            };
-            return serialization;
-        }
-        async deserialize(_serialization) {
-            this.springDamping = _serialization.springDamping;
-            this.springFrequency = _serialization.springFrequency;
-            super.deserialize(_serialization[super.constructor.name]);
-            return this;
-        }
-        getMutator() {
-            let mutator = super.getMutator();
-            mutator.springDamping = this.springDamping;
-            mutator.springFrequency = this.springFrequency;
-            return mutator;
-        }
-        async mutate(_mutator, _selection = null, _dispatchMutate = true) {
-            this.mutateBase(_mutator, ["springDamping", "springFrequency"]);
-            delete _mutator.springDamping;
-            delete _mutator.springFrequency;
-            await super.mutate(_mutator, _selection, _dispatchMutate);
-        }
-        constructJoint() {
-            this.#springDamper = new OIMO.SpringDamper().setSpring(this.springFrequency, this.springDamping);
-            this.config = new OIMO.SphericalJointConfig();
-            super.constructJoint();
-            this.config.springDamper = this.#springDamper;
-            this.joint = new OIMO.SphericalJoint(this.config);
-            super.configureJoint();
-        }
-    }
-    FudgeCore.JointSpherical = JointSpherical;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class JointUniversal extends FudgeCore.Joint {
-        static { this.iSubclass = FudgeCore.Joint.registerSubclass(JointUniversal); }
-        #springDampingFirst;
-        #springFrequencyFirst;
-        #springDampingSecond;
-        #springFrequencySecond;
-        #maxRotorFirst;
-        #minRotorFirst;
-        #rotorTorqueFirst;
-        #rotorSpeedFirst;
-        #maxRotorSecond;
-        #minRotorSecond;
-        #rotorTorqueSecond;
-        #rotorSpeedSecond;
-        #motorFirst;
-        #motorSecond;
-        #axisSpringDamperFirst;
-        #axisSpringDamperSecond;
-        #axisFirst;
-        #axisSecond;
-        constructor(_bodyAnchor = null, _bodyTied = null, _axisFirst = new FudgeCore.Vector3(1, 0, 0), _axisSecond = new FudgeCore.Vector3(0, 0, 1), _localAnchor = new FudgeCore.Vector3(0, 0, 0)) {
-            super(_bodyAnchor, _bodyTied);
-            this.config = new OIMO.UniversalJointConfig();
-            this.#springDampingFirst = 0;
-            this.#springFrequencyFirst = 0;
-            this.#springDampingSecond = 0;
-            this.#springFrequencySecond = 0;
-            this.#maxRotorFirst = 360;
-            this.#minRotorFirst = 0;
-            this.#rotorTorqueFirst = 0;
-            this.#rotorSpeedFirst = 0;
-            this.#maxRotorSecond = 360;
-            this.#minRotorSecond = 0;
-            this.#rotorTorqueSecond = 0;
-            this.#rotorSpeedSecond = 0;
-            this.#getMutator = () => {
-                let mutator = {
-                    springDampingFirst: this.#springDampingFirst,
-                    springFrequencyFirst: this.#springFrequencyFirst,
-                    springDampingSecond: this.#springDampingSecond,
-                    springFrequencySecond: this.#springFrequencySecond,
-                    maxRotorFirst: this.#maxRotorFirst,
-                    minRotorFirst: this.#minRotorFirst,
-                    rotorSpeedFirst: this.#rotorSpeedFirst,
-                    rotorTorqueFirst: this.#rotorTorqueFirst,
-                    maxRotorSecond: this.#maxRotorSecond,
-                    minRotorSecond: this.#minRotorSecond,
-                    rotorSpeedSecond: this.#rotorSpeedSecond,
-                    rotorTorqueSecond: this.#rotorTorqueSecond
-                };
-                return mutator;
-            };
-            this.#mutate = (_mutator) => {
-                this.mutateBase(_mutator, [
-                    "springDampingFirst", "springFrequencyFirst", "springDampingSecond", "springFrequencySecond",
-                    "maxRotorFirst", "minRotorFirst", "rotorSpeedFirst", "rotorTorqueFirst",
-                    "maxRotorSecond", "minRotorSecond", "rotorSpeedSecond", ".rotorTorqueSecond"
-                ]);
-            };
-            this.axisFirst = _axisFirst;
-            this.axisSecond = _axisSecond;
-            this.anchor = _localAnchor;
-        }
-        get axisFirst() {
-            return new FudgeCore.Vector3(this.#axisFirst.x, this.#axisFirst.y, this.#axisFirst.z);
-        }
-        set axisFirst(_value) {
-            this.#axisFirst = new OIMO.Vec3(_value.x, _value.y, _value.z);
-            this.disconnect();
-            this.dirtyStatus();
-        }
-        get axisSecond() {
-            return new FudgeCore.Vector3(this.#axisSecond.x, this.#axisSecond.y, this.#axisSecond.z);
-        }
-        set axisSecond(_value) {
-            this.#axisSecond = new OIMO.Vec3(_value.x, _value.y, _value.z);
-            this.disconnect();
-            this.dirtyStatus();
-        }
-        get springDampingFirst() {
-            return this.#springDampingFirst;
-        }
-        set springDampingFirst(_value) {
-            this.#springDampingFirst = _value;
-            if (this.joint != null)
-                this.joint.getSpringDamper1().dampingRatio = _value;
-        }
-        get springFrequencyFirst() {
-            return this.#springFrequencyFirst;
-        }
-        set springFrequencyFirst(_value) {
-            this.#springFrequencyFirst = _value;
-            if (this.joint != null)
-                this.joint.getSpringDamper1().frequency = _value;
-        }
-        get springDampingSecond() {
-            return this.#springDampingSecond;
-        }
-        set springDampingSecond(_value) {
-            this.#springDampingSecond = _value;
-            if (this.joint != null)
-                this.joint.getSpringDamper2().dampingRatio = _value;
-        }
-        get springFrequencySecond() {
-            return this.#springFrequencySecond;
-        }
-        set springFrequencySecond(_value) {
-            this.#springFrequencySecond = _value;
-            if (this.joint != null)
-                this.joint.getSpringDamper2().frequency = _value;
-        }
-        get maxRotorFirst() {
-            return this.#maxRotorFirst;
-        }
-        set maxRotorFirst(_value) {
-            this.#maxRotorFirst = _value;
-            if (this.joint != null)
-                this.joint.getLimitMotor1().upperLimit = _value * FudgeCore.Calc.deg2rad;
-        }
-        get minRotorFirst() {
-            return this.#minRotorFirst;
-        }
-        set minRotorFirst(_value) {
-            this.#minRotorFirst = _value;
-            if (this.joint != null)
-                this.joint.getLimitMotor1().lowerLimit = _value * FudgeCore.Calc.deg2rad;
-        }
-        get rotorSpeedFirst() {
-            return this.#rotorSpeedFirst;
-        }
-        set rotorSpeedFirst(_value) {
-            this.#rotorSpeedFirst = _value;
-            if (this.joint != null)
-                this.joint.getLimitMotor1().motorSpeed = _value;
-        }
-        get rotorTorqueFirst() {
-            return this.#rotorTorqueFirst;
-        }
-        set rotorTorqueFirst(_value) {
-            this.#rotorTorqueFirst = _value;
-            if (this.joint != null)
-                this.joint.getLimitMotor1().motorTorque = _value;
-        }
-        get maxRotorSecond() {
-            return this.#maxRotorSecond;
-        }
-        set maxRotorSecond(_value) {
-            this.#maxRotorSecond = _value;
-            if (this.joint != null)
-                this.joint.getLimitMotor2().upperLimit = _value * FudgeCore.Calc.deg2rad;
-        }
-        get minRotorSecond() {
-            return this.#minRotorSecond;
-        }
-        set minRotorSecond(_value) {
-            this.#minRotorSecond = _value;
-            if (this.joint != null)
-                this.joint.getLimitMotor2().lowerLimit = _value * FudgeCore.Calc.deg2rad;
-        }
-        get rotorSpeedSecond() {
-            return this.#rotorSpeedSecond;
-        }
-        set rotorSpeedSecond(_value) {
-            this.#rotorSpeedSecond = _value;
-            if (this.joint != null)
-                this.joint.getLimitMotor2().motorSpeed = _value;
-        }
-        get rotorTorqueSecond() {
-            return this.#rotorTorqueSecond;
-        }
-        set rotorTorqueSecond(_value) {
-            this.#rotorTorqueSecond = _value;
-            if (this.joint != null)
-                this.joint.getLimitMotor2().motorTorque = _value;
-        }
-        serialize() {
-            let serialization = this.#getMutator();
-            serialization.firstAxis = this.axisFirst.serialize();
-            serialization.secondAxis = this.axisSecond.serialize();
-            serialization[super.constructor.name] = super.serialize();
-            return serialization;
-        }
-        async deserialize(_serialization) {
-            this.axisFirst = await new FudgeCore.Vector3().deserialize(_serialization.axisFirst);
-            this.axisSecond = await new FudgeCore.Vector3().deserialize(_serialization.axisSecond);
-            this.#mutate(_serialization);
-            super.deserialize(_serialization[super.constructor.name]);
-            return this;
-        }
-        async mutate(_mutator, _selection = null, _dispatchMutate = true) {
-            if (typeof (_mutator.axisFirst) !== "undefined")
-                this.axisFirst = new FudgeCore.Vector3(...(Object.values(_mutator.axisFirst)));
-            if (typeof (_mutator.axisSecond) !== "undefined")
-                this.axisSecond = new FudgeCore.Vector3(...(Object.values(_mutator.axisSecond)));
-            delete _mutator.axisFirst;
-            delete _mutator.axisSecond;
-            this.#mutate(_mutator);
-            this.deleteFromMutator(_mutator, this.#getMutator());
-            await super.mutate(_mutator, _selection, _dispatchMutate);
-        }
-        getMutator() {
-            let mutator = super.getMutator();
-            Object.assign(mutator, this.#getMutator());
-            mutator.axisFirst = this.axisFirst.getMutator();
-            mutator.axisSecond = this.axisSecond.getMutator();
-            return mutator;
-        }
-        constructJoint() {
-            this.#axisSpringDamperFirst = new OIMO.SpringDamper().setSpring(this.#springFrequencyFirst, this.#springDampingFirst);
-            this.#axisSpringDamperSecond = new OIMO.SpringDamper().setSpring(this.#springFrequencySecond, this.#springDampingSecond);
-            this.#motorFirst = new OIMO.RotationalLimitMotor().setLimits(this.#minRotorFirst * FudgeCore.Calc.deg2rad, this.#maxRotorFirst * FudgeCore.Calc.deg2rad);
-            this.#motorFirst.setMotor(this.#rotorSpeedFirst, this.#rotorTorqueFirst);
-            this.#motorSecond = new OIMO.RotationalLimitMotor().setLimits(this.#minRotorSecond * FudgeCore.Calc.deg2rad, this.#maxRotorSecond * FudgeCore.Calc.deg2rad);
-            this.#motorSecond.setMotor(this.#rotorSpeedSecond, this.#rotorTorqueSecond);
-            this.config = new OIMO.UniversalJointConfig();
-            super.constructJoint(this.#axisFirst, this.#axisSecond);
-            this.config.limitMotor1 = this.#motorFirst;
-            this.config.limitMotor2 = this.#motorSecond;
-            this.config.springDamper1 = this.#axisSpringDamperFirst;
-            this.config.springDamper2 = this.#axisSpringDamperSecond;
-            this.joint = new OIMO.UniversalJoint(this.config);
-            super.configureJoint();
-        }
-        #getMutator;
-        #mutate;
-    }
-    FudgeCore.JointUniversal = JointUniversal;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class JointWelding extends FudgeCore.Joint {
-        static { this.iSubclass = FudgeCore.Joint.registerSubclass(JointWelding); }
-        constructor(_bodyAnchor = null, _bodyTied = null, _localAnchor = new FudgeCore.Vector3(0, 0, 0)) {
-            super(_bodyAnchor, _bodyTied);
-            this.config = new OIMO.GenericJointConfig();
-            this.anchor = new FudgeCore.Vector3(_localAnchor.x, _localAnchor.y, _localAnchor.z);
-        }
-        serialize() {
-            let serialization = {
-                [super.constructor.name]: super.serialize()
-            };
-            return serialization;
-        }
-        async deserialize(_serialization) {
-            super.deserialize(_serialization[super.constructor.name]);
-            return this;
-        }
-        constructJoint() {
-            this.config = new OIMO.GenericJointConfig();
-            super.constructJoint(new OIMO.Mat3(), new OIMO.Mat3());
-            this.joint = new OIMO.GenericJoint(this.config);
-            this.joint.setAllowCollision(this.internalCollision);
-        }
-    }
-    FudgeCore.JointWelding = JointWelding;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class Physics {
-        static { this.settings = new FudgeCore.PhysicsSettings(FudgeCore.COLLISION_GROUP.DEFAULT, (FudgeCore.COLLISION_GROUP.DEFAULT | FudgeCore.COLLISION_GROUP.GROUP_1 | FudgeCore.COLLISION_GROUP.GROUP_2 | FudgeCore.COLLISION_GROUP.GROUP_3 | FudgeCore.COLLISION_GROUP.GROUP_4)); }
-        static { this.ƒactive = new Physics(); }
-        #debugDraw;
-        #mainCam;
-        constructor() {
-            this.bodyList = new Array();
-            this.jointList = new Array();
-            if (typeof OIMO == "undefined") {
-                FudgeCore.Debug.error("OIMO physics engine not connected!");
-                return null;
-            }
-            this.oimoWorld = new OIMO.World();
-            this.#debugDraw = new FudgeCore.PhysicsDebugDraw();
-            this.oimoWorld.setDebugDraw(this.#debugDraw.oimoDebugDraw);
-        }
-        static set activeInstance(_physics) {
-            Physics.ƒactive = _physics;
-        }
-        static get activeInstance() {
-            return Physics.ƒactive;
-        }
-        static get debugDraw() {
-            return Physics.ƒactive.#debugDraw;
-        }
-        static get mainCam() {
-            return Physics.ƒactive.#mainCam;
-        }
-        static raycast(_origin, _direction, _length = 1, _debugDraw = false, _group = FudgeCore.COLLISION_GROUP.DEFAULT) {
-            let hitInfo = new FudgeCore.RayHitInfo();
-            let ray = new OIMO.RayCastClosest();
-            let begin = new OIMO.Vec3(_origin.x, _origin.y, _origin.z);
-            let end = this.getRayEndPoint(begin, new FudgeCore.Vector3(_direction.x, _direction.y, _direction.z), _length);
-            ray.clear();
-            if (_group == FudgeCore.COLLISION_GROUP.DEFAULT) {
-                Physics.ƒactive.oimoWorld.rayCast(begin, end, ray);
-            }
-            else {
-                let allHits = new Array();
-                Physics.ƒactive.bodyList.forEach(function (_value) {
-                    if (_value.collisionGroup == _group) {
-                        hitInfo = _value.raycastThisBody(_origin, _direction, _length);
-                        if (hitInfo.hit == true) {
-                            allHits.push(hitInfo);
-                        }
-                    }
-                });
-                allHits.forEach(function (_value) {
-                    if (_value.hitDistance < hitInfo.hitDistance || hitInfo.hit == false) {
-                        hitInfo = _value;
-                    }
-                });
-            }
-            if (ray.hit) {
-                hitInfo.hit = true;
-                hitInfo.hitPoint = new FudgeCore.Vector3(ray.position.x, ray.position.y, ray.position.z);
-                hitInfo.hitNormal = new FudgeCore.Vector3(ray.normal.x, ray.normal.y, ray.normal.z);
-                hitInfo.hitDistance = this.getRayDistance(_origin, hitInfo.hitPoint);
-                hitInfo.rigidbodyComponent = ray.shape.userData;
-                hitInfo.rayEnd = new FudgeCore.Vector3(end.x, end.y, end.z);
-                hitInfo.rayOrigin = _origin;
-            }
-            else {
-                hitInfo.rayOrigin = _origin;
-                hitInfo.hitPoint = new FudgeCore.Vector3(end.x, end.y, end.z);
-            }
-            if (_debugDraw) {
-                Physics.ƒactive.#debugDraw.debugRay(hitInfo.rayOrigin, hitInfo.hitPoint, new FudgeCore.Color(0, 1, 0, 1));
-            }
-            return hitInfo;
-        }
-        static simulate(_deltaTime = FudgeCore.Loop.timeFrameGame / 1000) {
-            if (Physics.ƒactive.jointList.length > 0)
-                Physics.connectJoints();
-            if (_deltaTime == 0)
-                return;
-            _deltaTime = _deltaTime > 1 / 30 ? 1 / 30 : _deltaTime;
-            Physics.ƒactive.oimoWorld.step(_deltaTime);
-        }
-        static draw(_cmpCamera, _mode) {
-            Physics.ƒactive.#debugDraw.setDebugMode(_mode);
-            Physics.ƒactive.#mainCam = _cmpCamera;
-            Physics.ƒactive.oimoWorld.debugDraw();
-            Physics.ƒactive.#debugDraw.drawBuffers();
-            Physics.ƒactive.#debugDraw.clearBuffers();
-        }
-        static adjustTransforms(_branch, _toMesh = false) {
-            FudgeCore.Render.prepare(_branch, { ignorePhysics: true });
-            for (let node of FudgeCore.Render.nodesPhysics)
-                node.getComponent(FudgeCore.ComponentRigidbody).initialize();
-        }
-        static getGravity() {
-            let tmpVec = Physics.ƒactive.oimoWorld.getGravity();
-            return new FudgeCore.Vector3(tmpVec.x, tmpVec.y, tmpVec.z);
-        }
-        static setGravity(_value) {
-            let tmpVec = new OIMO.Vec3(_value.x, _value.y, _value.z);
-            Physics.ƒactive.oimoWorld.setGravity(tmpVec);
-        }
-        static addRigidbody(_cmpRB) {
-            Physics.ƒactive.bodyList.push(_cmpRB);
-            Physics.ƒactive.oimoWorld.addRigidBody(_cmpRB.getOimoRigidbody());
-        }
-        static removeRigidbody(_cmpRB) {
-            let oimoRigidBody = _cmpRB.getOimoRigidbody();
-            if (oimoRigidBody._world)
-                oimoRigidBody._world.removeRigidBody(oimoRigidBody);
-            let id = Physics.ƒactive.bodyList.indexOf(_cmpRB);
-            if (id > -1)
-                Physics.ƒactive.bodyList.splice(id, 1);
-        }
-        static addJoint(_cmpJoint) {
-            Physics.ƒactive.oimoWorld.addJoint(_cmpJoint.getOimoJoint());
-        }
-        static changeJointStatus(_cmpJoint) {
-            if (Physics.ƒactive.jointList.indexOf(_cmpJoint) < 0)
-                Physics.ƒactive.jointList.push(_cmpJoint);
-        }
-        static removeJoint(_cmpJoint) {
-            try {
-                Physics.ƒactive.oimoWorld.removeJoint(_cmpJoint.getOimoJoint());
-            }
-            catch (_error) {
-                FudgeCore.Debug.fudge(_error);
-            }
-        }
-        static getBodyList() {
-            return Physics.ƒactive.bodyList;
-        }
-        static distributeBodyID() {
-            let freeId = 0;
-            let free = false;
-            Physics.ƒactive.bodyList.forEach((_value) => {
-                if (_value.id != freeId) {
-                    free = true;
-                }
-                else {
-                    free = false;
-                }
-                if (!free) {
-                    freeId++;
-                }
-            });
-            return freeId;
-        }
-        static connectJoints() {
-            let jointsToConnect = Physics.ƒactive.jointList;
-            Physics.ƒactive.jointList = [];
-            jointsToConnect.forEach((_joint) => {
-                if (_joint.isConnected() == false)
-                    if (_joint.isActive)
-                        _joint.connect();
-                    else
-                        Physics.ƒactive.jointList.push(_joint);
-            });
-        }
-        static cleanup() {
-            let oimoWorld = Physics.ƒactive.oimoWorld;
-            if (oimoWorld != null) {
-                let jointsWorld = oimoWorld.getNumJoints();
-                let bodiesWorld = oimoWorld.getNumRigidBodies();
-                for (let body of Physics.ƒactive.bodyList)
-                    body.isInitialized = false;
-                Physics.ƒactive.jointList = new Array();
-                for (let i = 0; i < jointsWorld; i++) {
-                    let oimoJoint = Physics.ƒactive.oimoWorld.getJointList();
-                    oimoWorld.removeJoint(oimoJoint);
-                }
-                for (let i = 0; i < bodiesWorld; i++) {
-                    let oimoBody = oimoWorld.getRigidBodyList();
-                    oimoWorld.removeRigidBody(oimoBody);
-                }
-            }
-        }
-        static getRayEndPoint(_start, _direction, _length) {
-            let origin = FudgeCore.Recycler.get(FudgeCore.Vector3);
-            origin.set(_start.x, _start.y, _start.z);
-            let scaledDirection = _direction.clone;
-            scaledDirection.scale(_length);
-            let endpoint = FudgeCore.Vector3.SUM(scaledDirection, origin);
-            FudgeCore.Recycler.store(scaledDirection);
-            FudgeCore.Recycler.store(endpoint);
-            FudgeCore.Recycler.store(origin);
-            return new OIMO.Vec3(endpoint.x, endpoint.y, endpoint.z);
-        }
-        static getRayDistance(_origin, _hitPoint) {
-            let dx = _origin.x - _hitPoint.x;
-            let dy = _origin.y - _hitPoint.y;
-            let dz = _origin.z - _hitPoint.z;
-            return Math.sqrt(dx * dx + dy * dy + dz * dz);
-        }
-        getOimoWorld() {
-            return Physics.ƒactive.oimoWorld;
-        }
-    }
-    FudgeCore.Physics = Physics;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class Box {
-        constructor(_min = FudgeCore.Vector3.ONE(Infinity), _max = FudgeCore.Vector3.ONE(-Infinity)) {
-            this.set(_min, _max);
-        }
-        set(_min = FudgeCore.Vector3.ONE(Infinity), _max = FudgeCore.Vector3.ONE(-Infinity)) {
-            this.min = _min;
-            this.max = _max;
-        }
-        expand(_include) {
-            this.min.min(_include);
-            this.max.max(_include);
-        }
-        recycle() {
-            this.min.set(Infinity, Infinity, Infinity);
-            this.max.set(-Infinity, -Infinity, -Infinity);
-        }
-    }
-    FudgeCore.Box = Box;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class Pick {
-        #mtxViewToWorld;
-        #posWorld;
-        #posMesh;
-        constructor(_node) {
-            this.node = _node;
-        }
-        get posWorld() {
-            if (this.#posWorld)
-                return this.#posWorld;
-            let pointInClipSpace = FudgeCore.Vector3.Z(this.zBuffer);
-            let m = this.#mtxViewToWorld.getArray();
-            let result = FudgeCore.Vector3.TRANSFORMATION(pointInClipSpace, this.#mtxViewToWorld, true);
-            let w = m[3] * pointInClipSpace.x + m[7] * pointInClipSpace.y + m[11] * pointInClipSpace.z + m[15];
-            result.scale(1 / w);
-            this.#posWorld = result;
-            return result;
-        }
-        get posMesh() {
-            if (this.#posMesh)
-                return this.#posMesh;
-            let mtxWorldToMesh = FudgeCore.Matrix4x4.INVERSE(this.node.getComponent(FudgeCore.ComponentMesh).mtxWorld);
-            let posMesh = FudgeCore.Vector3.TRANSFORMATION(this.posWorld, mtxWorldToMesh);
-            this.#posMesh = posMesh;
-            return posMesh;
-        }
-        get normal() {
-            let cmpMesh = this.node.getComponent(FudgeCore.ComponentMesh);
-            let result;
-            for (let face of cmpMesh.mesh.faces) {
-                if (face.isInside(this.posMesh)) {
-                    result = face.normal.clone;
-                    break;
-                }
-            }
-            result.transform(cmpMesh.mtxWorld, false);
-            result.normalize();
-            return result;
-        }
-        set mtxViewToWorld(_mtxViewToWorld) {
-            this.#mtxViewToWorld = _mtxViewToWorld;
-        }
-    }
-    FudgeCore.Pick = Pick;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class Picker {
-        static pickRay(_from, _ray, _min, _max) {
-            if (_from.length == 0)
-                return [];
-            let cmpCameraPick = FudgeCore.Recycler.reuse(FudgeCore.ComponentCamera);
-            cmpCameraPick.mtxWorld.translation = _ray.origin;
-            cmpCameraPick.mtxWorld.lookAt(FudgeCore.Vector3.SUM(_ray.origin, _ray.direction));
-            cmpCameraPick.projectCentral(1, 0.001, FudgeCore.FIELD_OF_VIEW.DIAGONAL, _min, _max);
-            let picks;
-            if (_from[0] instanceof FudgeCore.Node)
-                picks = FudgeCore.Render.pick(_from, cmpCameraPick);
-            else
-                picks = FudgeCore.Gizmos.pick(_from, cmpCameraPick);
-            FudgeCore.Recycler.store(cmpCameraPick);
-            return picks;
-        }
-        static pickCamera(_from, _cmpCamera, _posProjection) {
-            let ray = new FudgeCore.Ray(new FudgeCore.Vector3(-_posProjection.x, _posProjection.y, 1));
-            let length = ray.direction.magnitude;
-            if (_cmpCamera.node) {
-                let mtxCamera = FudgeCore.Matrix4x4.PRODUCT(_cmpCamera.node.mtxWorld, _cmpCamera.mtxPivot);
-                ray.transform(mtxCamera);
-                FudgeCore.Recycler.store(mtxCamera);
-            }
-            else
-                ray.transform(_cmpCamera.mtxPivot);
-            let picks = Picker.pickRay(_from, ray, length * _cmpCamera.near, length * _cmpCamera.far);
-            return picks;
-        }
-        static pickViewport(_viewport, _posClient) {
-            let posProjection = _viewport.pointClientToProjection(_posClient);
-            let nodes = Array.from(_viewport.getBranch().getIterator(true));
-            let picks = Picker.pickCamera(nodes, _viewport.camera, posProjection);
-            if (_viewport.gizmosEnabled)
-                picks = picks.concat(Picker.pickCamera(_viewport.getGizmos(nodes), _viewport.camera, posProjection));
-            return picks;
-        }
-    }
-    FudgeCore.Picker = Picker;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class Ray {
-        constructor(_direction = FudgeCore.Vector3.Z(1), _origin = FudgeCore.Vector3.ZERO(), _length = 1) {
-            this.origin = _origin;
-            this.direction = _direction;
-            this.length = _length;
-        }
-        intersectPlane(_origin, _normal) {
-            let difference = FudgeCore.Vector3.DIFFERENCE(_origin, this.origin);
-            let factor = FudgeCore.Vector3.DOT(difference, _normal) / FudgeCore.Vector3.DOT(this.direction, _normal);
-            let intersect = FudgeCore.Vector3.SUM(this.origin, FudgeCore.Vector3.SCALE(this.direction, factor));
-            return intersect;
-        }
-        intersectFacePlane(_face) {
-            return this.intersectPlane(_face.getPosition(0), _face.normal);
-        }
-        getDistance(_target) {
-            let originToTarget = FudgeCore.Vector3.DIFFERENCE(_target, this.origin);
-            let raySection = FudgeCore.Vector3.NORMALIZATION(this.direction, 1);
-            let projectedLength = FudgeCore.Vector3.DOT(originToTarget, raySection);
-            raySection.scale(projectedLength);
-            raySection.add(this.origin);
-            let distance = FudgeCore.Vector3.DIFFERENCE(_target, raySection);
-            return distance;
-        }
-        transform(_mtxTransform) {
-            this.origin.transform(_mtxTransform);
-            this.direction.transform(_mtxTransform, false);
-        }
-        toString() {
-            return `origin: ${this.origin.toString()}, direction: ${this.direction.toString()}, length: ${this.length.toPrecision(5)}`;
-        }
-    }
-    FudgeCore.Ray = Ray;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class Gizmos {
-        static { this.alphaOccluded = 0.3; }
-        static { this.arrayBuffer = FudgeCore.RenderWebGL.assert(FudgeCore.RenderWebGL.getRenderingContext().createBuffer()); }
-        static { this.posIcons = new Set(); }
-        static #camera;
-        static #meshes = {};
-        static #mapMeshToWireBuffers = new WeakMap();
-        static #colorData = new Float32Array(4);
-        static get wireCircle() {
-            const radius = 0.5;
-            const segments = 45;
-            const circle = new Array(segments).fill(null).map(() => FudgeCore.Recycler.get(FudgeCore.Vector3));
-            for (let i = 0; i < segments; i++) {
-                const angle = (i / segments) * 2 * Math.PI;
-                const x = radius * Math.cos(angle);
-                const y = radius * Math.sin(angle);
-                circle[i].set(x, y, 0);
-            }
-            const lines = [];
-            for (let i = 0; i < segments; i++)
-                lines.push(circle[i], circle[(i + 1) % segments]);
-            Reflect.defineProperty(Gizmos, "wireCircle", { value: lines });
-            return Gizmos.wireCircle;
-        }
-        static get wireSphere() {
-            let lines = Gizmos.wireCircle.concat();
-            let mtxRotation = FudgeCore.Matrix4x4.ROTATION_X(90);
-            lines.push(...Gizmos.wireCircle.map((_point) => FudgeCore.Vector3.TRANSFORMATION(_point, mtxRotation)));
-            mtxRotation.rotateY(90);
-            lines.push(...Gizmos.wireCircle.map((_point) => FudgeCore.Vector3.TRANSFORMATION(_point, mtxRotation)));
-            Reflect.defineProperty(Gizmos, "wireSphere", { value: lines });
-            return Gizmos.wireSphere;
-        }
-        static get wireCone() {
-            const radius = 0.5;
-            const height = 1;
-            const apex = FudgeCore.Vector3.ZERO();
-            const quad = [
-                new FudgeCore.Vector3(radius, 0, height),
-                new FudgeCore.Vector3(-radius, 0, height),
-                new FudgeCore.Vector3(0, radius, height),
-                new FudgeCore.Vector3(0, -radius, height)
-            ];
-            let lines = Gizmos.wireCircle.map((_point) => FudgeCore.Vector3.TRANSFORMATION(_point, FudgeCore.Matrix4x4.TRANSLATION(FudgeCore.Vector3.Z(1))));
-            lines.push(...[apex, quad[0], apex, quad[1], apex, quad[2], apex, quad[3]]);
-            Reflect.defineProperty(Gizmos, "wireCone", { value: lines });
-            return Gizmos.wireCone;
-        }
-        static get wireCube() {
-            const halfSize = 0.5;
-            const cube = [
-                new FudgeCore.Vector3(halfSize, halfSize, halfSize), new FudgeCore.Vector3(-halfSize, halfSize, halfSize),
-                new FudgeCore.Vector3(-halfSize, -halfSize, halfSize), new FudgeCore.Vector3(halfSize, -halfSize, halfSize),
-                new FudgeCore.Vector3(halfSize, halfSize, -halfSize), new FudgeCore.Vector3(-halfSize, halfSize, -halfSize),
-                new FudgeCore.Vector3(-halfSize, -halfSize, -halfSize), new FudgeCore.Vector3(halfSize, -halfSize, -halfSize)
-            ];
-            const lines = [
-                cube[0], cube[1], cube[1], cube[2], cube[2], cube[3], cube[3], cube[0],
-                cube[4], cube[5], cube[5], cube[6], cube[6], cube[7], cube[7], cube[4],
-                cube[0], cube[4], cube[1], cube[5], cube[2], cube[6], cube[3], cube[7]
-            ];
-            Reflect.defineProperty(Gizmos, "wireCube", { value: lines });
-            return Gizmos.wireCube;
-        }
-        static get #picking() {
-            return this.pickId != null;
-        }
-        static draw(_gizmos, _cmpCamera, _selected) {
-            for (const gizmo of _gizmos)
-                if (gizmo.node)
-                    Reflect.set(gizmo.node, "zCamera", _cmpCamera.pointWorldToClip(gizmo.node.mtxWorld.translation).z);
-            _gizmos = _gizmos.sort((_a, _b) => (_b.node ? Reflect.get(_b.node, "zCamera") : 2) -
-                (_a.node ? Reflect.get(_a.node, "zCamera") : 2));
-            Gizmos.#camera = _cmpCamera;
-            Gizmos.posIcons.clear();
-            FudgeCore.RenderWebGLComponentCamera.useRenderbuffer(_cmpCamera);
-            for (const gizmo of _gizmos) {
-                gizmo.drawGizmos?.(_cmpCamera, Gizmos.#picking);
-                if (_selected?.includes(gizmo.node))
-                    gizmo.drawGizmosSelected?.(_cmpCamera);
-            }
-        }
-        static pick(_gizmos, _cmpCamera) {
-            return FudgeCore.RenderWebGLPicking.pickFrom(_gizmos, _cmpCamera, Gizmos.pickGizmos);
-        }
-        static drawWireFrustum(_aspect, _fov, _near, _far, _direction, _mtxWorld, _color, _alphaOccluded = Gizmos.alphaOccluded) {
-            const f = Math.tan(FudgeCore.Calc.deg2rad * _fov / 2);
-            let scaleX = f;
-            let scaleY = f;
-            switch (_direction) {
-                case FudgeCore.FIELD_OF_VIEW.HORIZONTAL:
-                    scaleY = f / _aspect;
-                    break;
-                case FudgeCore.FIELD_OF_VIEW.VERTICAL:
-                    scaleX = f * _aspect;
-                    break;
-                case FudgeCore.FIELD_OF_VIEW.DIAGONAL:
-                    const diagonalAspect = Math.sqrt(_aspect);
-                    scaleX = f * diagonalAspect;
-                    scaleY = f / diagonalAspect;
-                    break;
-            }
-            const nearX = _near * scaleX;
-            const nearY = _near * scaleY;
-            const farX = _far * scaleX;
-            const farY = _far * scaleY;
-            const frustum = new Array(8).fill(null).map(() => FudgeCore.Recycler.get(FudgeCore.Vector3));
-            frustum[0].set(-nearX, nearY, _near);
-            frustum[1].set(nearX, nearY, _near);
-            frustum[2].set(nearX, -nearY, _near);
-            frustum[3].set(-nearX, -nearY, _near);
-            frustum[4].set(-farX, farY, _far);
-            frustum[5].set(farX, farY, _far);
-            frustum[6].set(farX, -farY, _far);
-            frustum[7].set(-farX, -farY, _far);
-            Gizmos.drawLines([
-                frustum[0], frustum[1], frustum[1], frustum[2], frustum[2], frustum[3], frustum[3], frustum[0],
-                frustum[4], frustum[5], frustum[5], frustum[6], frustum[6], frustum[7], frustum[7], frustum[4],
-                frustum[0], frustum[4], frustum[1], frustum[5], frustum[2], frustum[6], frustum[3], frustum[7]
-            ], _mtxWorld, _color, _alphaOccluded);
-            FudgeCore.Recycler.store(frustum);
-        }
-        static drawWireCube(_mtxWorld, _color, _alphaOccluded = Gizmos.alphaOccluded) {
-            Gizmos.drawLines(Gizmos.wireCube, _mtxWorld, _color, _alphaOccluded);
-        }
-        static drawWireSphere(_mtxWorld, _color, _alphaOccluded = Gizmos.alphaOccluded) {
-            let mtxWorld = _mtxWorld.clone;
-            Gizmos.drawLines(Gizmos.wireSphere, mtxWorld, _color, _alphaOccluded);
-            mtxWorld.lookAt(Gizmos.#camera.mtxWorld.translation);
-            Gizmos.drawWireCircle(mtxWorld, _color, _alphaOccluded);
-            FudgeCore.Recycler.store(mtxWorld);
-        }
-        static drawWireCone(_mtxWorld, _color, _alphaOccluded = Gizmos.alphaOccluded) {
-            Gizmos.drawLines(Gizmos.wireCone, _mtxWorld, _color, _alphaOccluded);
-        }
-        static drawWireCircle(_mtxWorld, _color, _alphaOccluded = Gizmos.alphaOccluded) {
-            Gizmos.drawLines(Gizmos.wireCircle, _mtxWorld, _color, _alphaOccluded);
-        }
-        static drawLines(_vertices, _mtxWorld, _color, _alphaOccluded = Gizmos.alphaOccluded) {
-            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            const shader = Gizmos.#picking ? FudgeCore.ShaderPick : FudgeCore.ShaderGizmo;
-            shader.useProgram();
-            const lineData = new Float32Array(_vertices.length * 3);
-            for (let i = 0; i < _vertices.length; i++) {
-                const point = _vertices[i];
-                point.toArray(lineData, i * 3);
-            }
-            crc3.bindVertexArray(null);
-            crc3.bindBuffer(WebGL2RenderingContext.ARRAY_BUFFER, Gizmos.arrayBuffer);
-            crc3.enableVertexAttribArray(FudgeCore.SHADER_ATTRIBUTE.POSITION);
-            crc3.vertexAttribPointer(FudgeCore.SHADER_ATTRIBUTE.POSITION, 3, WebGL2RenderingContext.FLOAT, false, 0, 0);
-            Gizmos.bufferMatrix(shader, _mtxWorld);
-            crc3.bufferData(WebGL2RenderingContext.ARRAY_BUFFER, lineData, WebGL2RenderingContext.DYNAMIC_DRAW);
-            Gizmos.drawGizmos(shader, Gizmos.drawArrays, _vertices.length, _color, _alphaOccluded);
-        }
-        static drawWireMesh(_mesh, _mtxWorld, _color, _alphaOccluded = Gizmos.alphaOccluded) {
-            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            const shader = Gizmos.#picking ? FudgeCore.ShaderPick : FudgeCore.ShaderGizmo;
-            shader.useProgram();
-            const wireBuffers = Gizmos.#mapMeshToWireBuffers.get(_mesh) ?? {};
-            if (!Gizmos.#mapMeshToWireBuffers.has(_mesh)) {
-                const indices = [];
-                const renderBuffers = _mesh.getRenderBuffers();
-                const renderMesh = _mesh.renderMesh;
-                for (let i = 0; i < renderMesh.indices.length; i += 3) {
-                    const a = renderMesh.indices[i];
-                    const b = renderMesh.indices[i + 1];
-                    const c = renderMesh.indices[i + 2];
-                    indices.push(a, b, b, c, c, a);
-                }
-                wireBuffers.vao = FudgeCore.RenderWebGL.assert(crc3.createVertexArray());
-                wireBuffers.indices = FudgeCore.RenderWebGL.assert(FudgeCore.RenderWebGL.getRenderingContext().createBuffer());
-                wireBuffers.positions = renderBuffers.positions;
-                wireBuffers.nIndices = indices.length;
-                Gizmos.#mapMeshToWireBuffers.set(_mesh, wireBuffers);
-                crc3.bindVertexArray(wireBuffers.vao);
-                crc3.bindBuffer(WebGL2RenderingContext.ELEMENT_ARRAY_BUFFER, wireBuffers.indices);
-                crc3.bufferData(WebGL2RenderingContext.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), WebGL2RenderingContext.STATIC_DRAW);
-                crc3.bindBuffer(WebGL2RenderingContext.ARRAY_BUFFER, renderBuffers.positions);
-                crc3.enableVertexAttribArray(FudgeCore.SHADER_ATTRIBUTE.POSITION);
-                crc3.vertexAttribPointer(FudgeCore.SHADER_ATTRIBUTE.POSITION, 3, WebGL2RenderingContext.FLOAT, false, 0, 0);
-            }
-            Gizmos.bufferMatrix(shader, _mtxWorld);
-            crc3.bindVertexArray(wireBuffers.vao);
-            Gizmos.drawGizmos(shader, Gizmos.drawElementsLines, wireBuffers.nIndices, _color, _alphaOccluded);
-        }
-        static drawArrow(_position, _color, _forward, _up, _length, _width, _size, _head = FudgeCore.MeshPyramid, _alphaOccluded = Gizmos.alphaOccluded) {
-            const scaling = FudgeCore.Recycler.reuse(FudgeCore.Vector3).set(_width, _width, _length - _size);
-            const mtxWorld = FudgeCore.Matrix4x4.COMPOSITION(_position);
-            mtxWorld.scaling = scaling;
-            mtxWorld.lookIn(_forward, _up);
-            mtxWorld.translateZ(0.5);
-            Gizmos.drawCube(mtxWorld, _color, _alphaOccluded);
-            mtxWorld.translateZ(0.5);
-            if (_head == FudgeCore.MeshPyramid) {
-                const widthHead = _size / 2;
-                mtxWorld.scaling = scaling.set(widthHead, widthHead, _size);
-                mtxWorld.rotateX(90);
-            }
-            else {
-                mtxWorld.scaling = scaling.set(_size, _size, _size);
-                mtxWorld.translateZ(0.5);
-            }
-            Gizmos.drawMesh(Gizmos.getMesh(_head), mtxWorld, _color, _alphaOccluded);
-            FudgeCore.Recycler.store(mtxWorld);
-            FudgeCore.Recycler.store(scaling);
-        }
-        static drawCube(_mtxWorld, _color, _alphaOccluded = Gizmos.alphaOccluded) {
-            Gizmos.drawMesh(Gizmos.getMesh(FudgeCore.MeshCube), _mtxWorld, _color, _alphaOccluded);
-        }
-        static drawSphere(_mtxWorld, _color, _alphaOccluded = Gizmos.alphaOccluded) {
-            Gizmos.drawMesh(Gizmos.getMesh(FudgeCore.MeshSphere), _mtxWorld, _color, _alphaOccluded);
-        }
-        static drawQuad(_mtxWorld, _color, _alphaOccluded = Gizmos.alphaOccluded) {
-            Gizmos.drawMesh(Gizmos.getMesh(FudgeCore.MeshQuad), _mtxWorld, _color, _alphaOccluded);
-        }
-        static drawSprite(_mtxWorld, _color, _alphaOccluded = Gizmos.alphaOccluded) {
-            Gizmos.drawMesh(Gizmos.getMesh(FudgeCore.MeshSprite), _mtxWorld, _color, _alphaOccluded);
-        }
-        static drawPyramid(_mtxWorld, _color, _alphaOccluded = Gizmos.alphaOccluded) {
-            Gizmos.drawMesh(Gizmos.getMesh(FudgeCore.MeshPyramid), _mtxWorld, _color, _alphaOccluded);
-        }
-        static drawMesh(_mesh, _mtxWorld, _color, _alphaOccluded = Gizmos.alphaOccluded) {
-            const shader = Gizmos.#picking ? FudgeCore.ShaderPick : FudgeCore.ShaderGizmo;
-            shader.useProgram();
-            FudgeCore.RenderWebGL.useNodeUniforms(shader, _mtxWorld, null, null, Gizmos.pickId);
-            const renderBuffers = _mesh.useRenderBuffers();
-            Gizmos.drawGizmos(shader, Gizmos.drawElementsTrianlges, renderBuffers.nIndices, _color, _alphaOccluded);
-        }
-        static drawIcon(_texture, _mtxWorld, _color, _alphaOccluded = Gizmos.alphaOccluded) {
-            let position = _mtxWorld.translation.toString();
-            if (Gizmos.posIcons.has(position))
-                return;
-            Gizmos.posIcons.add(position);
-            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            const shader = Gizmos.#picking ? FudgeCore.ShaderPickTextured : FudgeCore.ShaderGizmoTextured;
-            shader.useProgram();
-            let mtxWorld = _mtxWorld.clone;
-            let color = _color.clone;
-            let back = Gizmos.#camera.mtxWorld.getForward().negate();
-            let up = Gizmos.#camera.mtxWorld.getUp();
-            mtxWorld.lookIn(back, up);
-            let distance = FudgeCore.Vector3.DIFFERENCE(Gizmos.#camera.mtxWorld.translation, mtxWorld.translation).magnitude;
-            let fadeFar = 4;
-            let fadeNear = 1.5;
-            if (distance > 0 && distance < fadeFar) {
-                distance = (distance - fadeNear) / (fadeFar - fadeNear);
-                color.a = FudgeCore.Calc.lerp(0, color.a, distance);
-            }
-            _texture.useRenderData(FudgeCore.TEXTURE_LOCATION.COLOR.UNIT);
-            crc3.uniform1i(shader.uniforms[FudgeCore.TEXTURE_LOCATION.COLOR.UNIFORM], FudgeCore.TEXTURE_LOCATION.COLOR.INDEX);
-            FudgeCore.RenderWebGL.useNodeUniforms(shader, mtxWorld, null, null, Gizmos.pickId);
-            const renderBuffers = Gizmos.getMesh(FudgeCore.MeshQuad).useRenderBuffers();
-            Gizmos.drawGizmos(shader, Gizmos.drawElementsTrianlges, renderBuffers.nIndices, color, _alphaOccluded);
-            FudgeCore.Recycler.store(mtxWorld);
-            FudgeCore.Recycler.store(back);
-            FudgeCore.Recycler.store(up);
-            FudgeCore.Recycler.store(color);
-        }
-        static bufferColor(_shader, _color) {
-            FudgeCore.RenderWebGL.getRenderingContext().uniform4fv(_shader.uniforms["u_vctColor"], _color.toArray(Gizmos.#colorData));
-        }
-        static bufferMatrix(_shader, _mtxWorld) {
-            FudgeCore.RenderWebGL.getRenderingContext().uniformMatrix4fv(_shader.uniforms["u_mtxMeshToWorld"], false, _mtxWorld.getArray());
-        }
-        static drawGizmos(_shader, _draw, _count, _color, _alphaOccluded = Gizmos.alphaOccluded) {
-            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            if (_alphaOccluded > 0) {
-                let color = _color.clone;
-                color.a *= _alphaOccluded;
-                crc3.depthFunc(WebGL2RenderingContext.GEQUAL);
-                crc3.depthMask(false);
-                Gizmos.bufferColor(_shader, color);
-                _draw(_count);
-                crc3.depthFunc(WebGL2RenderingContext.LESS);
-                crc3.depthMask(true);
-                FudgeCore.Recycler.store(color);
-            }
-            Gizmos.bufferColor(_shader, _color);
-            _draw(_count);
-        }
-        static drawElementsTrianlges(_count) {
-            FudgeCore.RenderWebGL.getRenderingContext().drawElements(WebGL2RenderingContext.TRIANGLES, _count, WebGL2RenderingContext.UNSIGNED_SHORT, 0);
-        }
-        static drawElementsLines(_count) {
-            FudgeCore.RenderWebGL.getRenderingContext().drawElements(WebGL2RenderingContext.LINES, _count, WebGL2RenderingContext.UNSIGNED_SHORT, 0);
-        }
-        static drawArrays(_count) {
-            FudgeCore.RenderWebGL.getRenderingContext().drawArrays(WebGL2RenderingContext.LINES, 0, _count);
-        }
-        static getMesh(_constructor) {
-            let key = _constructor.name;
-            let mesh = Gizmos.#meshes[key];
-            if (mesh)
-                return mesh;
-            mesh = new _constructor(key);
-            FudgeCore.Project.deregister(mesh);
-            Gizmos.#meshes[key] = mesh;
-            return mesh;
-        }
-        static pickGizmos(_gizmos, _cmpCamera) {
-            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            crc3.uniformMatrix3fv(FudgeCore.ShaderPickTextured.uniforms["u_mtxPivot"], false, FudgeCore.Matrix3x3.IDENTITY().getArray());
-            Gizmos.#camera = _cmpCamera;
-            Gizmos.posIcons.clear();
-            let picks = [];
-            for (let gizmo of _gizmos) {
-                if (!gizmo.drawGizmos)
-                    continue;
-                Gizmos.pickId = picks.length;
-                gizmo.drawGizmos(_cmpCamera, Gizmos.#picking);
-                let pick = new FudgeCore.Pick(gizmo.node);
-                pick.gizmo = gizmo;
-                picks.push(pick);
-            }
-            Gizmos.pickId = null;
-            return picks;
-        }
-    }
-    FudgeCore.Gizmos = Gizmos;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class Render extends FudgeCore.RenderWebGL {
-        static { this.rectClip = new FudgeCore.Rectangle(-1, 1, 2, -2); }
-        static { this.nodesPhysics = new FudgeCore.RecycableArray(); }
-        static { this.componentsPick = new FudgeCore.RecycableArray(); }
-        static { this.lights = new Map(); }
-        static { this.nodesSimple = new FudgeCore.RecycableArray(); }
-        static { this.nodesAlpha = new FudgeCore.RecycableArray(); }
-        static { this.componentsSkeleton = new FudgeCore.RecycableArray(); }
-        static #eventPrepare = FudgeCore.RecyclableEvent.get("renderPrepare");
-        static #eventPrepareStart = FudgeCore.RecyclableEvent.get("renderPrepareStart");
-        static #eventPrepareEnd = FudgeCore.RecyclableEvent.get("renderPrepareEnd");
-        static #defaultRootNode = new FudgeCore.Node("Root");
-        static #defaultOptions = {};
-        static #mapNodeToParent = new WeakMap();
-        static prepare(_branch, _options = Render.#defaultOptions, _recalculate = false) {
-            Render.timestampUpdate = performance.now();
-            Render.nodesSimple.reset();
-            Render.nodesAlpha.reset();
-            Render.nodesPhysics.reset();
-            Render.componentsPick.reset();
-            Render.componentsSkeleton.reset();
-            for (const cmpLights of Render.lights.values())
-                cmpLights.reset();
-            FudgeCore.Node.resetRenderData();
-            FudgeCore.Coat.resetRenderData();
-            _branch.dispatchEvent(Render.#eventPrepareStart);
-            this.prepareBranch(_branch, _options, _branch.getParent() ?? Render.#defaultRootNode, _recalculate);
-            _branch.dispatchEvent(Render.#eventPrepareEnd);
-            for (const cmpSkeleton of Render.componentsSkeleton)
-                cmpSkeleton.updateRenderBuffer();
-            FudgeCore.Node.updateRenderbuffer();
-            FudgeCore.Coat.updateRenderbuffer();
-            FudgeCore.ComponentLight.updateRenderbuffer(Render.lights);
-        }
-        static addLights(_cmpLights) {
-            for (let cmpLight of _cmpLights) {
-                if (!cmpLight.isActive)
-                    continue;
-                let type = cmpLight.lightType;
-                let lightsOfType = Render.lights.get(type);
-                if (!lightsOfType) {
-                    lightsOfType = new FudgeCore.RecycableArray();
-                    Render.lights.set(type, lightsOfType);
-                }
-                lightsOfType.push(cmpLight);
-            }
-        }
-        static draw(_cmpCamera) {
-            let nodesAlpha;
-            if (Render.nodesAlpha.length > 0) {
-                for (let node of Render.nodesAlpha)
-                    Reflect.set(node, "zCamera", _cmpCamera.pointWorldToClip(node.getComponent(FudgeCore.ComponentMesh).mtxWorld.translation).z);
-                nodesAlpha = Render.nodesAlpha.getSorted((_a, _b) => Reflect.get(_b, "zCamera") - Reflect.get(_a, "zCamera"));
-            }
-            Render.drawNodes(Render.nodesSimple, nodesAlpha ?? Render.nodesAlpha, _cmpCamera);
-        }
-        static prepareBranch(_branch, _options, _parent, _recalculate) {
-            if (!_branch.isActive)
-                return;
-            _branch.nNodesInBranch = 1;
-            _branch.radius = 0;
-            _branch.timestampUpdate = Render.timestampUpdate;
-            _branch.dispatchEventToTargetOnly(Render.#eventPrepare);
-            const mtxWorldParent = _parent.mtxWorld;
-            const mtxWorldBranch = _branch.mtxWorld;
-            let previousParent = Render.#mapNodeToParent.get(_branch);
-            if (_parent != previousParent) {
-                Render.#mapNodeToParent.set(_branch, _parent);
-                _recalculate = true;
-            }
-            const cmpTransform = _branch.getComponent(FudgeCore.ComponentTransform);
-            if (cmpTransform?.isActive) {
-                const mtxLocal = cmpTransform.mtxLocal;
-                if ((_recalculate ||= mtxLocal.modified)) {
-                    FudgeCore.Matrix4x4.PRODUCT(mtxWorldParent, mtxLocal, mtxWorldBranch);
-                    mtxLocal.modified = false;
-                }
-            }
-            else
-                mtxWorldBranch.copy(mtxWorldParent);
-            const cmpRigidbody = _branch.getComponent(FudgeCore.ComponentRigidbody);
-            if (cmpRigidbody?.isActive) {
-                Render.nodesPhysics.push(_branch);
-                if (!_options?.ignorePhysics)
-                    this.transformByPhysics(_branch, cmpRigidbody);
-            }
-            const cmpPick = _branch.getComponent(FudgeCore.ComponentPick);
-            if (cmpPick?.isActive) {
-                Render.componentsPick.push(cmpPick);
-            }
-            const cmpLights = _branch.getComponents(FudgeCore.ComponentLight);
-            Render.addLights(cmpLights);
-            const cmpMesh = _branch.getComponent(FudgeCore.ComponentMesh);
-            const cmpMaterial = _branch.getComponent(FudgeCore.ComponentMaterial);
-            if (cmpMesh?.isActive && cmpMaterial?.isActive) {
-                if (cmpMesh.mtxPivot.modified || _recalculate) {
-                    FudgeCore.Matrix4x4.PRODUCT(mtxWorldBranch, cmpMesh.mtxPivot, cmpMesh.mtxWorld);
-                    cmpMesh.mtxPivot.modified = false;
-                }
-                const cmpFaceCamera = _branch.getComponent(FudgeCore.ComponentFaceCamera);
-                const cmpParticleSystem = _branch.getComponent(FudgeCore.ComponentParticleSystem);
-                _branch.updateRenderData(cmpMesh, cmpMaterial, cmpFaceCamera, cmpParticleSystem);
-                _branch.radius = cmpMesh.radius;
-                if (cmpMaterial.sortForAlpha || _branch.getComponent(FudgeCore.ComponentText))
-                    Render.nodesAlpha.push(_branch);
-                else
-                    Render.nodesSimple.push(_branch);
-                const material = cmpMaterial.material;
-                if (material?.timestampUpdate < Render.timestampUpdate) {
-                    material.timestampUpdate = Render.timestampUpdate;
-                    material.coat.updateRenderData();
-                }
-            }
-            const cmpCamera = _branch.getComponent(FudgeCore.ComponentCamera) ?? _branch.getComponent(FudgeCore.ComponentVRDevice);
-            if (cmpCamera && cmpCamera.isActive && (cmpCamera.mtxPivot.modified || _recalculate)) {
-                FudgeCore.Matrix4x4.PRODUCT(mtxWorldBranch, cmpCamera.mtxPivot, cmpCamera.mtxWorld);
-                cmpCamera.mtxPivot.modified = false;
-            }
-            const cmpSkeletons = _branch.getComponents(FudgeCore.ComponentSkeleton);
-            for (let cmpSkeleton of cmpSkeletons)
-                if (cmpSkeleton?.isActive)
-                    Render.componentsSkeleton.push(cmpSkeleton);
-            for (let child of _branch.getChildren()) {
-                Render.prepareBranch(child, _options, _branch, _recalculate);
-                _branch.nNodesInBranch += child.nNodesInBranch;
-                _branch.radius = Math.max(_branch.radius, (child.getComponent(FudgeCore.ComponentMesh)?.mtxWorld.translation ?? child.mtxWorld.translation).getDistance(mtxWorldBranch.translation) + child.radius);
-            }
-        }
-        static transformByPhysics(_node, _cmpRigidbody) {
-            if (!_cmpRigidbody.isInitialized)
-                _cmpRigidbody.initialize();
-            if (!FudgeCore.Physics.getBodyList().length)
-                return;
-            if (!_node.mtxLocal) {
-                throw (new Error("ComponentRigidbody requires ComponentTransform at the same Node"));
-            }
-            if (_cmpRigidbody.typeBody == FudgeCore.BODY_TYPE.KINEMATIC || FudgeCore.Project.mode == FudgeCore.MODE.EDITOR) {
-                let mtxPivotWorld = FudgeCore.Matrix4x4.PRODUCT(_node.mtxWorld, _cmpRigidbody.mtxPivotUnscaled);
-                _cmpRigidbody.setPosition(mtxPivotWorld.translation);
-                _cmpRigidbody.setRotation(mtxPivotWorld.rotation);
-                FudgeCore.Recycler.store(mtxPivotWorld);
-                return;
-            }
-            let mtxWorld = FudgeCore.Matrix4x4.COMPOSITION(_cmpRigidbody.getPosition(), _cmpRigidbody.getRotation());
-            mtxWorld.multiply(_cmpRigidbody.mtxPivotInverse);
-            _node.mtxWorld.translation = mtxWorld.translation;
-            _node.mtxWorld.rotation = mtxWorld.rotation;
-            let parent = _node.getParent();
-            let mtxLocal = parent ?
-                FudgeCore.Matrix4x4.RELATIVE(_node.mtxWorld, parent.mtxWorld, parent.mtxWorldInverse) :
-                _node.mtxWorld.clone;
-            _node.mtxLocal.copy(mtxLocal);
-            FudgeCore.Recycler.store(mtxWorld);
-            FudgeCore.Recycler.store(mtxLocal);
-        }
-    }
-    FudgeCore.Render = Render;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class RenderMesh {
-        #indices;
-        #positions;
-        #normals;
-        #textureUVs;
-        #colors;
-        #tangents;
-        #bones;
-        #weights;
-        constructor(_mesh) {
-            this.mesh = _mesh;
-        }
-        get positions() {
-            if (this.#positions == null) {
-                const vertices = this.mesh.vertices;
-                const positions = new Float32Array(vertices.length * 3);
-                for (let i = 0; i < vertices.length; i++)
-                    vertices.position(i).toArray(positions, i * 3);
-                this.#positions = positions;
-            }
-            return this.#positions;
-        }
-        set positions(_vertices) {
-            this.#positions = _vertices;
-        }
-        get indices() {
-            return this.#indices || (this.#indices = new Uint16Array(this.mesh.faces.flatMap((_face) => _face.indices)));
-        }
-        set indices(_indices) {
-            this.#indices = _indices;
-        }
-        get normals() {
-            if (this.#normals == null) {
-                const vertices = this.mesh.vertices;
-                vertices.forEach(_vertex => _vertex.normal.set(0, 0, 0));
-                for (let face of this.mesh.faces)
-                    face.indices.forEach((_iVertex, _iFaceVertex) => {
-                        vertices.normal(_iVertex).add(FudgeCore.Vector3.SCALE(face.normalUnscaled, face.angles[_iFaceVertex]));
-                    });
-                vertices.forEach(_vertex => {
-                    if (_vertex.normal.magnitudeSquared > 0)
-                        _vertex.normal.normalize();
-                });
-                const normals = new Float32Array(vertices.length * 3);
-                for (let i = 0; i < vertices.length; i++)
-                    vertices.normal(i).toArray(normals, i * 3);
-                this.#normals = normals;
-            }
-            return this.#normals;
-        }
-        set normals(_normals) {
-            this.#normals = _normals;
-        }
-        get tangents() {
-            const vertices = this.mesh.vertices;
-            if (this.#tangents == null) {
-                if (vertices.some(_vertex => !_vertex.uv)) {
-                    this.#tangents = new Float32Array();
-                    return this.#tangents;
-                }
-                if (vertices.some(_vertex => !_vertex.tangent)) {
-                    const tangents = new Array(vertices.length);
-                    const bitangents = new Array(vertices.length);
-                    for (let i = 0; i < tangents.length; i++) {
-                        tangents[i] = FudgeCore.Vector3.ZERO();
-                        bitangents[i] = FudgeCore.Vector3.ZERO();
-                    }
-                    for (let face of this.mesh.faces) {
-                        let i0 = face.indices[0];
-                        let i1 = face.indices[1];
-                        let i2 = face.indices[2];
-                        let v0 = vertices.position(i0);
-                        let v1 = vertices.position(i1);
-                        let v2 = vertices.position(i2);
-                        let uv0 = vertices.uv(i0);
-                        let uv1 = vertices.uv(i1);
-                        let uv2 = vertices.uv(i2);
-                        let deltaPos0 = FudgeCore.Vector3.DIFFERENCE(v1, v0);
-                        let deltaPos1 = FudgeCore.Vector3.DIFFERENCE(v2, v0);
-                        let deltaUV0 = FudgeCore.Vector2.DIFFERENCE(uv1, uv0);
-                        let deltaUV1 = FudgeCore.Vector2.DIFFERENCE(uv2, uv0);
-                        let r = 1 / FudgeCore.Vector2.CROSS(deltaUV0, deltaUV1);
-                        let faceTangent = FudgeCore.Vector3.SCALE(FudgeCore.Vector3.DIFFERENCE(FudgeCore.Vector3.SCALE(deltaPos0, deltaUV1.y), FudgeCore.Vector3.SCALE(deltaPos1, deltaUV0.y)), r);
-                        let faceBitangent = FudgeCore.Vector3.SCALE(FudgeCore.Vector3.DIFFERENCE(FudgeCore.Vector3.SCALE(deltaPos1, -deltaUV0.x), FudgeCore.Vector3.SCALE(deltaPos0, -deltaUV1.x)), r);
-                        tangents[i0].add(FudgeCore.Vector3.SCALE(faceTangent, face.angles[0]));
-                        tangents[i1].add(FudgeCore.Vector3.SCALE(faceTangent, face.angles[1]));
-                        tangents[i2].add(FudgeCore.Vector3.SCALE(faceTangent, face.angles[2]));
-                        bitangents[i0].add(FudgeCore.Vector3.SCALE(faceBitangent, face.angles[0]));
-                        bitangents[i1].add(FudgeCore.Vector3.SCALE(faceBitangent, face.angles[1]));
-                        bitangents[i2].add(FudgeCore.Vector3.SCALE(faceBitangent, face.angles[2]));
-                    }
-                    vertices.forEach((_vertex, _index) => {
-                        let normal = vertices.normal(_index);
-                        let tangent = tangents[_index];
-                        let bitangent = bitangents[_index];
-                        tangent.add(FudgeCore.Vector3.SCALE(normal, -FudgeCore.Vector3.DOT(normal, tangent)));
-                        if (tangent.magnitudeSquared > 0)
-                            tangent.normalize();
-                        let handedness = (FudgeCore.Vector3.DOT(FudgeCore.Vector3.CROSS(normal, tangent), bitangent) < 0) ? -1 : 1;
-                        _vertex.tangent = new FudgeCore.Vector4(tangent.x, tangent.y, tangent.z, handedness);
-                    });
-                }
-                const tangents = new Float32Array(vertices.length * 4);
-                for (let i = 0; i < vertices.length; i++)
-                    vertices.tangent(i).toArray(tangents, i * 4);
-                this.#tangents = tangents;
-            }
-            return this.#tangents;
-        }
-        set tangents(_tangents) {
-            this.#tangents = _tangents;
-        }
-        get textureUVs() {
-            if (this.#textureUVs == null) {
-                const vertices = this.mesh.vertices;
-                if (vertices.some(_vertex => !_vertex.uv)) {
-                    this.#textureUVs = new Float32Array();
-                    return this.#textureUVs;
-                }
-                const textureUVs = new Float32Array(vertices.length * 2);
-                for (let i = 0; i < vertices.length; i++)
-                    vertices.uv(i).toArray(textureUVs, i * 2);
-                this.#textureUVs = textureUVs;
-            }
-            return this.#textureUVs;
-        }
-        set textureUVs(_textureUVs) {
-            this.#textureUVs = _textureUVs;
-        }
-        get colors() {
-            if (this.#colors == null) {
-                const vertices = this.mesh.vertices;
-                const colors = new Float32Array(vertices.length * 4);
-                if (vertices.some(_vertex => !_vertex.color))
-                    colors.fill(1);
-                else
-                    for (let i = 0; i < vertices.length; i++)
-                        vertices.color(i).toArray(colors, i * 4);
-                this.#colors = colors;
-            }
-            return this.#colors;
-        }
-        set colors(_colors) {
-            this.#colors = _colors;
-        }
-        get bones() {
-            return this.#bones || (this.#bones = this.mesh.vertices.some(_vertex => _vertex.bones) ?
-                new Uint8Array(this.mesh.vertices.flatMap((_vertex, _index) => {
-                    const bones = this.mesh.vertices.bones(_index);
-                    return [bones?.[0]?.index || 0, bones?.[1]?.index || 0, bones?.[2]?.index || 0, bones?.[3]?.index || 0];
-                })) :
-                undefined);
-        }
-        set bones(_iBones) {
-            this.#bones = _iBones;
-        }
-        get weights() {
-            return this.#weights || (this.#weights = this.mesh.vertices.some(_vertex => _vertex.bones) ?
-                new Float32Array(this.mesh.vertices.flatMap((_vertex, _index) => {
-                    const bones = this.mesh.vertices.bones(_index);
-                    return [bones?.[0]?.weight || 0, bones?.[1]?.weight || 0, bones?.[2]?.weight || 0, bones?.[3]?.weight || 0];
-                })) :
-                undefined);
-        }
-        set weights(_weights) {
-            this.#weights = _weights;
-        }
-        clear() {
-            this.buffers = null;
-            this.#positions = null;
-            this.#indices = null;
-            this.#textureUVs = null;
-            this.#normals = null;
-            this.#colors = null;
-            this.#tangents = null;
-            this.#bones = null;
-            this.#weights = null;
-        }
-    }
-    FudgeCore.RenderMesh = RenderMesh;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class Viewport extends FudgeCore.EventTargetUnified {
-        constructor() {
-            super(...arguments);
-            this.name = "Viewport";
-            this.camera = null;
-            this.frameClientToCanvas = new FudgeCore.FramingScaled();
-            this.frameCanvasToDestination = new FudgeCore.FramingComplex();
-            this.frameDestinationToSource = new FudgeCore.FramingScaled();
-            this.frameSourceToRender = new FudgeCore.FramingScaled();
-            this.adjustingFrames = true;
-            this.adjustingCamera = true;
-            this.physicsDebugMode = FudgeCore.PHYSICS_DEBUGMODE.NONE;
-            this.gizmosEnabled = false;
-            this.gizmosFilter = Object.fromEntries(FudgeCore.Component.subclasses
-                .filter((_class) => (_class.prototype).drawGizmos || (_class.prototype).drawGizmosSelected)
-                .map((_class) => [_class.name, true]));
-            this.componentsPick = new FudgeCore.RecycableArray();
-            this.#branch = null;
-            this.#crc2 = null;
-            this.#canvas = null;
-            this.#rectCanvas = FudgeCore.Rectangle.GET(0, 0, 0, 0);
-            this.#rectClient = FudgeCore.Rectangle.GET(0, 0, 0, 0);
-            this.#canvasResizeObserver = new ResizeObserver(() => {
-                this.#rectClient.width = this.#canvas.clientWidth;
-                this.#rectClient.height = this.#canvas.clientHeight;
-            });
-        }
-        #branch;
-        #crc2;
-        #canvas;
-        #rectCanvas;
-        #rectClient;
-        #canvasResizeObserver;
-        get hasFocus() {
-            return (Viewport.focus == this);
-        }
-        get canvas() {
-            return this.#canvas;
-        }
-        get context() {
-            return this.#crc2;
-        }
-        get rectCanvas() {
-            return this.#rectCanvas;
-        }
-        get rectClient() {
-            return this.#rectClient;
-        }
-        initialize(_name, _branch, _camera, _canvas) {
-            this.name = _name;
-            this.camera = _camera;
-            this.#canvas = _canvas;
-            this.#crc2 = _canvas.getContext("2d");
-            this.#crc2.imageSmoothingEnabled = false;
-            this.#canvas.tabIndex = 0;
-            this.#rectCanvas.width = _canvas.width;
-            this.#rectCanvas.height = _canvas.height;
-            this.#rectClient.width = _canvas.clientWidth;
-            this.#rectClient.height = _canvas.clientHeight;
-            this.rectSource = FudgeCore.Render.getCanvasRectangle().clone;
-            this.rectDestination = FudgeCore.Rectangle.GET(0, 0, this.#canvas.clientWidth, this.#canvas.clientHeight);
-            this.#canvasResizeObserver.disconnect();
-            this.#canvasResizeObserver.observe(this.#canvas);
-            this.setBranch(_branch);
-        }
-        disconnect() {
-            this.#canvasResizeObserver.disconnect();
-        }
-        getCanvasRectangle() {
-            return FudgeCore.Rectangle.GET(0, 0, this.#canvas.width, this.#canvas.height);
-        }
-        getClientRectangle() {
-            return FudgeCore.Rectangle.GET(0, 0, this.#canvas.clientWidth, this.#canvas.clientHeight);
-        }
-        setBranch(_branch) {
-            if (_branch) {
-                const event = FudgeCore.RecyclableEvent.get("attachBranch");
-                _branch.broadcastEvent(event);
-                FudgeCore.Recycler.store(event);
-            }
-            this.#branch = _branch;
-        }
-        getBranch() {
-            return this.#branch;
-        }
-        draw(_prepareBranch = true) {
-            this.prepare(_prepareBranch);
-            FudgeCore.Render.resetFramebuffer();
-            FudgeCore.Render.clear(this.camera.clrBackground);
-            if (this.physicsDebugMode != FudgeCore.PHYSICS_DEBUGMODE.PHYSIC_OBJECTS_ONLY) {
-                FudgeCore.Render.draw(this.camera);
-                if (this.gizmosEnabled)
-                    FudgeCore.Gizmos.draw(this.getGizmos(), this.camera, this.gizmosSelected);
-            }
-            if (this.physicsDebugMode != FudgeCore.PHYSICS_DEBUGMODE.NONE) {
-                FudgeCore.Physics.draw(this.camera, this.physicsDebugMode);
-            }
-            const eventRenderEnd = FudgeCore.RecyclableEvent.get("renderEnd");
-            this.dispatchEvent(eventRenderEnd);
-            FudgeCore.RecyclableEvent.store(eventRenderEnd);
-            this.#crc2.drawImage(FudgeCore.Render.getCanvas(), this.rectSource.x, this.rectSource.y, this.rectSource.width, this.rectSource.height, this.rectDestination.x, this.rectDestination.y, this.rectDestination.width, this.rectDestination.height);
-        }
-        prepare(_prepareBranch = true) {
-            if (!this.#branch)
-                return;
-            if (!this.camera.isActive)
-                return;
-            if (!this.camera.node)
-                this.camera.mtxWorld.copy(this.camera.mtxPivot);
-            if (this.adjustingFrames)
-                this.adjustFrames();
-            if (this.adjustingCamera)
-                this.adjustCamera();
-            if (_prepareBranch)
-                this.prepareBranch();
-        }
-        prepareBranch() {
-            const eventPrepareStart = FudgeCore.RecyclableEvent.get("renderPrepareStart");
-            this.dispatchEvent(eventPrepareStart);
-            FudgeCore.RecyclableEvent.store(eventPrepareStart);
-            FudgeCore.Render.prepare(this.#branch);
-            const eventPrepareEnd = FudgeCore.RecyclableEvent.get("renderPrepareEnd");
-            this.dispatchEvent(eventPrepareEnd);
-            FudgeCore.RecyclableEvent.store(eventPrepareEnd);
-            this.componentsPick = FudgeCore.Render.componentsPick;
-        }
-        dispatchPointerEvent(_event) {
-            let posClient = new FudgeCore.Vector2(_event.clientX, _event.clientY);
-            let ray = this.getRayFromClient(posClient);
-            let cameraPicks = [];
-            let otherPicks = [];
-            for (let cmpPick of this.componentsPick)
-                if (cmpPick.pick == FudgeCore.PICK.CAMERA)
-                    cameraPicks.push(cmpPick.node);
-                else
-                    otherPicks.push(cmpPick);
-            if (cameraPicks.length) {
-                let picks = FudgeCore.Picker.pickCamera(cameraPicks, this.camera, this.pointClientToProjection(posClient));
-                for (let pick of picks) {
-                    Reflect.set(_event, "pick", pick);
-                    pick.node.dispatchEvent(_event);
-                }
-            }
-            for (let cmpPick of otherPicks) {
-                cmpPick.pickAndDispatch(ray, _event);
-            }
-        }
-        adjustFrames() {
-            const rectCanvas = this.frameClientToCanvas.getRect(this.#rectClient);
-            if (this.#rectClient.width != this.#rectCanvas.width) {
-                this.#rectCanvas.width = rectCanvas.width;
-                this.#canvas.width = rectCanvas.width;
-            }
-            if (this.#rectClient.height != this.#rectCanvas.height) {
-                this.#rectCanvas.height = rectCanvas.height;
-                this.#canvas.height = rectCanvas.height;
-            }
-            this.frameCanvasToDestination.getRect(rectCanvas, this.rectDestination);
-            this.frameDestinationToSource.getRect(this.rectDestination, this.rectSource);
-            this.rectSource.x = this.rectSource.y = 0;
-            const rectRender = this.frameSourceToRender.getRect(this.rectSource);
-            FudgeCore.Render.setRenderRectangle(rectRender);
-            FudgeCore.Render.setCanvasSize(rectRender.width, rectRender.height);
-            FudgeCore.Recycler.store(rectCanvas);
-            FudgeCore.Recycler.store(rectRender);
-        }
-        adjustCamera() {
-            const rectRender = FudgeCore.Render.getRenderRectangle();
-            this.camera.projectCentral(rectRender.width / rectRender.height, this.camera.fieldOfView, this.camera.direction, this.camera.near, this.camera.far);
-        }
-        getRayFromClient(_point) {
-            let posProjection = this.pointClientToProjection(_point);
-            let ray = new FudgeCore.Ray(new FudgeCore.Vector3(-posProjection.x, posProjection.y, 1));
-            ray.transform(this.camera.mtxPivot);
-            let cameraNode = this.camera.node;
-            if (cameraNode)
-                ray.transform(cameraNode.mtxWorld);
-            return ray;
-        }
-        pointWorldToClient(_position) {
-            let projection = this.camera.pointWorldToClip(_position);
-            let posClient = this.pointClipToClient(projection.toVector2());
-            return posClient;
-        }
-        pointClientToSource(_client) {
-            let result = this.frameClientToCanvas.getPoint(_client, this.#rectClient);
-            result = this.frameCanvasToDestination.getPoint(result, this.#rectCanvas);
-            result = this.frameDestinationToSource.getPoint(result, this.rectSource);
-            return result;
-        }
-        pointSourceToRender(_source) {
-            let projectionRectangle = this.camera.getProjectionRectangle();
-            let point = this.frameSourceToRender.getPoint(_source, projectionRectangle);
-            return point;
-        }
-        pointClientToRender(_client) {
-            let point = this.pointClientToSource(_client);
-            point = this.pointSourceToRender(point);
-            return point;
-        }
-        pointClientToProjection(_client) {
-            let posRender = this.pointClientToRender(_client);
-            let rectRender = this.frameSourceToRender.getRect(this.rectSource);
-            let rectProjection = this.camera.getProjectionRectangle();
-            let posProjection = new FudgeCore.Vector2(rectProjection.width * posRender.x / rectRender.width, rectProjection.height * posRender.y / rectRender.height);
-            posProjection.subtract(new FudgeCore.Vector2(rectProjection.width / 2, rectProjection.height / 2));
-            posProjection.y *= -1;
-            return posProjection;
-        }
-        pointClipToClient(_normed) {
-            let pointClient = FudgeCore.Render.rectClip.pointToRect(_normed, this.rectDestination);
-            return pointClient;
-        }
-        pointClipToCanvas(_normed) {
-            let pointCanvas = FudgeCore.Render.rectClip.pointToRect(_normed, this.#rectCanvas);
-            return pointCanvas;
-        }
-        pointClientToScreen(_client) {
-            let screen = new FudgeCore.Vector2(this.#canvas.offsetLeft + _client.x, this.#canvas.offsetTop + _client.y);
-            return screen;
-        }
-        getGizmos(_nodes = Array.from(this.#branch.getIterator(true))) {
-            return _nodes
-                .flatMap(_node => _node.getAllComponents())
-                .filter(_component => _component.isActive && (_component.drawGizmos || _component.drawGizmosSelected) && this.gizmosFilter[_component.type]);
-        }
-    }
-    FudgeCore.Viewport = Viewport;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    let XR_SESSION_MODE;
-    (function (XR_SESSION_MODE) {
-        XR_SESSION_MODE["IMMERSIVE_VR"] = "immersive-vr";
-    })(XR_SESSION_MODE = FudgeCore.XR_SESSION_MODE || (FudgeCore.XR_SESSION_MODE = {}));
-    let XR_REFERENCE_SPACE;
-    (function (XR_REFERENCE_SPACE) {
-        XR_REFERENCE_SPACE["VIEWER"] = "viewer";
-        XR_REFERENCE_SPACE["LOCAL"] = "local";
-    })(XR_REFERENCE_SPACE = FudgeCore.XR_REFERENCE_SPACE || (FudgeCore.XR_REFERENCE_SPACE = {}));
-    class XRViewport extends FudgeCore.Viewport {
-        static { this.xrViewportInstance = null; }
-        constructor() {
-            super();
-            this.vrDevice = null;
-            this.session = null;
-            this.referenceSpace = null;
-            this.useVRController = false;
-            XRViewport.xrViewportInstance = this;
-        }
-        static get default() {
-            return this.xrViewportInstance;
-        }
-        initialize(_name, _branch, _cameraXR, _canvas) {
-            super.initialize(_name, _branch, _cameraXR, _canvas);
-        }
-        async initializeVR(_vrSessionMode = XR_SESSION_MODE.IMMERSIVE_VR, _vrReferenceSpaceType = XR_REFERENCE_SPACE.LOCAL, _vrController = false) {
-            let session = await navigator.xr.requestSession(_vrSessionMode);
-            this.referenceSpace = await session.requestReferenceSpace(_vrReferenceSpaceType);
-            await FudgeCore.Render.getRenderingContext().makeXRCompatible();
-            let nativeScaleFactor = XRWebGLLayer.getNativeFramebufferScaleFactor(session);
-            let baseLayer = new XRWebGLLayer(session, FudgeCore.Render.getRenderingContext(), { framebufferScaleFactor: nativeScaleFactor });
-            await session.updateRenderState({ baseLayer: baseLayer });
-            FudgeCore.Render.setFramebufferTarget(baseLayer.framebuffer);
-            FudgeCore.Render.setCanvasSize(baseLayer.framebufferWidth, baseLayer.framebufferHeight);
-            FudgeCore.Render.setRenderRectangle(FudgeCore.Rectangle.GET(0, 0, baseLayer.framebufferWidth, baseLayer.framebufferHeight));
-            FudgeCore.Render.adjustAttachments();
-            this.adjustingFrames = false;
-            this.vrDevice = this.camera;
-            this.initializeReferenceSpace();
-            this.useVRController = _vrController;
-            if (_vrController) {
-                this.vrDevice.rightCntrl.cmpTransform = new FudgeCore.ComponentTransform();
-                this.vrDevice.leftCntrl.cmpTransform = new FudgeCore.ComponentTransform();
-            }
-            this.session = session;
-            this.prepareBranch();
-        }
-        async initializeAR(_arSessionMode = null, _arReferenceSpaceType = null) {
-            FudgeCore.Debug.error("NOT IMPLEMENTED YET! Check out initializeVR!");
-        }
-        draw(_prepareBranch = true, _xrFrame = null) {
-            if (!this.session) {
-                super.draw(_prepareBranch);
-                return;
-            }
-            let pose = _xrFrame?.getViewerPose(this.referenceSpace);
-            if (!pose)
-                return;
-            this.vrDevice.mtxLocal.fromArray(pose.transform.matrix);
-            this.vrDevice.mtxLocal.rotateY(180);
-            super.prepare(_prepareBranch);
-            FudgeCore.Render.resetFramebuffer();
-            FudgeCore.Render.clear(this.camera.clrBackground);
-            let glLayer = this.session.renderState.baseLayer;
-            for (let view of pose.views) {
-                let viewport = glLayer.getViewport(view);
-                FudgeCore.Render.setViewport(viewport.x, viewport.y, viewport.width, viewport.height);
-                FudgeCore.Render.setScissorTest(true, viewport.x, viewport.y, viewport.width, viewport.height);
-                if (this.useVRController)
-                    this.setControllerConfigs(_xrFrame);
-                this.camera.mtxProjection.fromArray(view.projectionMatrix);
-                this.camera.mtxCameraInverse.fromArray(view.transform.inverse.matrix);
-                if (this.physicsDebugMode != FudgeCore.PHYSICS_DEBUGMODE.PHYSIC_OBJECTS_ONLY)
-                    FudgeCore.Render.draw(this.camera);
-                if (this.physicsDebugMode != FudgeCore.PHYSICS_DEBUGMODE.NONE)
-                    FudgeCore.Physics.draw(this.camera, this.physicsDebugMode);
-            }
-            FudgeCore.Render.setScissorTest(false);
-            FudgeCore.Render.setRenderRectangle(FudgeCore.Render.getRenderRectangle());
-        }
-        initializeReferenceSpace() {
-            let mtxWorld = this.vrDevice.node?.getComponent(FudgeCore.ComponentVRDevice)?.mtxWorld;
-            if (!mtxWorld)
-                return;
-            mtxWorld = mtxWorld.clone;
-            mtxWorld.rotateY(180);
-            let invMtxTransfom = FudgeCore.Matrix4x4.INVERSE(mtxWorld);
-            XRViewport.default.referenceSpace = XRViewport.default.referenceSpace.getOffsetReferenceSpace(new XRRigidTransform(invMtxTransfom.translation, invMtxTransfom.quaternion));
-        }
-        setControllerConfigs(_xrFrame) {
-            if (_xrFrame) {
-                if (XRViewport.default.session.inputSources.length > 0) {
-                    XRViewport.default.session.inputSources.forEach(_controller => {
-                        try {
-                            switch (_controller.handedness) {
-                                case ("right"):
-                                    this.vrDevice.rightCntrl.cmpTransform.mtxLocal.fromArray(_xrFrame.getPose(_controller.targetRaySpace, XRViewport.default.referenceSpace).transform.matrix);
-                                    if (!this.vrDevice.rightCntrl.gamePad)
-                                        this.vrDevice.rightCntrl.gamePad = _controller.gamepad;
-                                    else {
-                                        this.vrDevice.rightCntrl.thumbstickX = _controller.gamepad.axes[2];
-                                        this.vrDevice.rightCntrl.thumbstickY = _controller.gamepad.axes[3];
-                                    }
-                                    break;
-                                case ("left"):
-                                    this.vrDevice.leftCntrl.cmpTransform.mtxLocal.fromArray(_xrFrame.getPose(_controller.targetRaySpace, XRViewport.default.referenceSpace).transform.matrix);
-                                    if (!this.vrDevice.leftCntrl.gamePad)
-                                        this.vrDevice.leftCntrl.gamePad = _controller.gamepad;
-                                    else {
-                                        this.vrDevice.leftCntrl.thumbstickX = _controller.gamepad.axes[2];
-                                        this.vrDevice.leftCntrl.thumbstickY = _controller.gamepad.axes[3];
-                                    }
-                                    break;
-                            }
-                        }
-                        catch (e) {
-                            FudgeCore.Debug.error("Input Sources Error: " + e);
-                        }
-                    });
-                }
-            }
-        }
-    }
-    FudgeCore.XRViewport = XRViewport;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class FileIoBrowserLocal extends FudgeCore.EventTargetStatic {
-        static async load(_multiple = false) {
-            FileIoBrowserLocal.selector = document.createElement("input");
-            FileIoBrowserLocal.selector.type = "file";
-            FileIoBrowserLocal.selector.multiple = _multiple;
-            FileIoBrowserLocal.selector.hidden = true;
-            FileIoBrowserLocal.selector.addEventListener("change", FileIoBrowserLocal.handleFileSelect);
-            document.body.appendChild(FileIoBrowserLocal.selector);
-            return new Promise(_resolve => {
-                function hndLoaded(_event) {
-                    FileIoBrowserLocal.removeEventListener("fileLoaded", hndLoaded);
-                    _resolve(_event.detail.mapFilenameToContent);
-                }
-                FileIoBrowserLocal.addEventListener("fileLoaded", hndLoaded);
-                FileIoBrowserLocal.selector.click();
-            });
-        }
-        static save(_toSave, _type = "text/plain") {
-            for (let filename in _toSave) {
-                let content = _toSave[filename];
-                let blob = new Blob([content], { type: _type });
-                let url = window.URL.createObjectURL(blob);
-                let downloader;
-                downloader = document.createElement("a");
-                downloader.setAttribute("href", url);
-                downloader.setAttribute("download", filename);
-                document.body.appendChild(downloader);
-                downloader.click();
-                document.body.removeChild(downloader);
-                window.URL.revokeObjectURL(url);
-            }
-            return new Promise(_resolve => {
-                _resolve(_toSave);
-            });
-        }
-        static async loadFiles(_fileList, _loaded) {
-            for (let file of _fileList) {
-                const content = await new Response(file).text();
-                _loaded[file.name] = content;
-            }
-        }
-        static async handleFileSelect(_event) {
-            FudgeCore.Debug.fudge("-------------------------------- handleFileSelect");
-            document.body.removeChild(FileIoBrowserLocal.selector);
-            let fileList = _event.target.files;
-            FudgeCore.Debug.fudge(fileList, fileList.length);
-            if (fileList.length == 0)
-                return;
-            let loaded = {};
-            await FileIoBrowserLocal.loadFiles(fileList, loaded);
-            let event = new CustomEvent("fileLoaded", { detail: { mapFilenameToContent: loaded } });
-            FileIoBrowserLocal.targetStatic.dispatchEvent(event);
-        }
-    }
-    FudgeCore.FileIoBrowserLocal = FileIoBrowserLocal;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class MutableArray extends Array {
-        #type;
-        constructor(_type, ..._args) {
-            super(..._args);
-            this.#type = _type;
-        }
-        get type() {
-            return this.#type;
-        }
-        rearrange(_sequence) {
-            let length = this.length;
-            for (let index of _sequence) {
-                let original = this[index];
-                let copy = new original.constructor();
-                copy.mutate(original.getMutator());
-                this.push(copy);
-            }
-            this.splice(0, length);
-        }
-        getMutatorAttributeTypes(_mutator) {
-            let types = {};
-            for (let entry in this)
-                types[entry] = this[entry].constructor.name;
-            return types;
-        }
-        getMutator() {
-            return this.map((_value) => _value.getMutator());
-        }
-        getMutatorForUserInterface() {
-            return this.getMutator();
-        }
-        async mutate(_mutator) {
-            for (let entry in _mutator)
-                await this[entry].mutate(_mutator[entry]);
-        }
-        updateMutator(_mutator) {
-            for (let entry in this) {
-                let mutatorValue = _mutator[entry];
-                if (!mutatorValue)
-                    continue;
-                if (this[entry] instanceof FudgeCore.Mutable)
-                    _mutator[entry] = this[entry].getMutator();
-                else
-                    _mutator[entry] = this[entry];
-            }
-        }
-    }
-    FudgeCore.MutableArray = MutableArray;
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    function serialize(_constructor, _context) {
-        if (_context) {
-            let meta = _context.metadata;
-            const prototype = _constructor.prototype;
-            if (meta.enumerateKeys) {
-                const descriptor = { enumerable: true };
-                for (const key of meta.enumerateKeys)
-                    Object.defineProperty(prototype, key, descriptor);
-            }
-            const originalSerialize = prototype.serialize;
-            const originalDeserialize = prototype.deserialize;
-            const serializables = meta.serializables;
-            prototype.serialize = function () {
-                const serialization = originalSerialize?.call(this) ?? {};
-                for (const key in serializables) {
-                    let value = Reflect.get(this, key);
-                    if (value == null)
-                        continue;
-                    switch (serializables[key]) {
-                        case "primitive":
-                            serialization[key] = value;
-                            break;
-                        case "serializable":
-                            serialization[key] = value.serialize();
-                            break;
-                        case "resource":
-                            serialization[key] = value.idResource;
-                            break;
-                        case "node":
-                            serialization[key] = FudgeCore.Node.PATH_FROM_TO(this, value);
-                            break;
-                    }
-                }
-                return serialization;
-            };
-            prototype.deserialize = async function (_serialization) {
-                if (originalDeserialize)
-                    await originalDeserialize.call(this, _serialization);
-                for (const key in serializables) {
-                    let value = _serialization[key];
-                    if (value == null)
-                        continue;
-                    switch (serializables[key]) {
-                        case "primitive":
-                            Reflect.set(this, key, value);
-                            break;
-                        case "serializable":
-                            await Reflect.get(this, key).deserialize(value);
-                            break;
-                        case "resource":
-                            Reflect.set(this, key, FudgeCore.Project.resources[value] ?? await FudgeCore.Project.getResource(value));
-                            break;
-                        case "node":
-                            let instance = this;
-                            const hndNodeDeserialized = () => {
-                                const hndGraphDeserialized = (_event) => {
-                                    Reflect.set(this, key, FudgeCore.Node.FIND(instance, value));
-                                    instance.node.removeEventListener("graphDeserialized", hndGraphDeserialized, true);
-                                    instance.node.removeEventListener("graphInstantiated", hndGraphDeserialized, true);
-                                    instance.removeEventListener("nodeDeserialized", hndNodeDeserialized);
-                                };
-                                instance.node.addEventListener("graphDeserialized", hndGraphDeserialized, true);
-                                instance.node.addEventListener("graphInstantiated", hndGraphDeserialized, true);
-                            };
-                            instance.addEventListener("nodeDeserialized", hndNodeDeserialized);
-                    }
-                }
-                return this;
-            };
-            return;
-        }
-        return (_value, _context) => {
-            if (typeof _context.name != "string")
-                return;
-            let meta = _context.metadata;
-            if (!Object.hasOwn(meta, "attributeTypes"))
-                meta.attributeTypes = { ...meta.attributeTypes };
-            meta.attributeTypes[_context.name] = _constructor;
-            let type;
-            if (_constructor == String || _constructor == Number || _constructor == Boolean || typeof _constructor == "object")
-                type = "primitive";
-            else if (_constructor == FudgeCore.Node)
-                type = "node";
-            else if (_constructor.prototype.isSerializableResource)
-                type = "resource";
-            else if (_constructor.prototype.serialize && _constructor.prototype.deserialize)
-                type = "serializable";
-            if (!type)
-                return;
-            if (!Object.hasOwn(meta, "serializables"))
-                meta.serializables = { ...meta.serializables };
-            meta.serializables[_context.name] = type;
-            if (_context.kind != "getter")
-                return;
-            if (!Object.hasOwn(meta, "enumerateKeys"))
-                meta.enumerateKeys = [];
-            meta.enumerateKeys.push(_context.name);
-        };
-    }
-    FudgeCore.serialize = serialize;
-})(FudgeCore || (FudgeCore = {}));
-var FBX;
-(function (FBX) {
-    class BufferReader {
-        constructor(_buffer) {
-            this.view = new DataView(_buffer);
-            this.offset = 0;
-        }
-        getChar(_offset = this.offset) {
-            return String.fromCharCode(this.getUint8(_offset));
-        }
-        getBool(_offset = this.offset) {
-            return this.getUint8(_offset) != 0;
-        }
-        getUint8(_offset = this.offset) {
-            this.offset = _offset + 1;
-            return this.view.getUint8(_offset);
-        }
-        getUint32(_offset = this.offset) {
-            this.offset = _offset + 4;
-            return this.view.getUint32(_offset, true);
-        }
-        getUint64(_offset = this.offset) {
-            this.offset = _offset + 8;
-            return this.view.getBigUint64(_offset, true);
-        }
-        getInt16(_offset = this.offset) {
-            this.offset = _offset + 2;
-            return this.view.getInt16(_offset, true);
-        }
-        getInt32(_offset = this.offset) {
-            this.offset = _offset + 4;
-            return this.view.getInt32(_offset, true);
-        }
-        getInt64(_offset = this.offset) {
-            this.offset = _offset + 8;
-            return this.view.getBigInt64(_offset, true);
-        }
-        getFloat32(_offset = this.offset) {
-            this.offset = _offset + 4;
-            return this.view.getFloat32(_offset, true);
-        }
-        getFloat64(_offset = this.offset) {
-            this.offset = _offset + 8;
-            return this.view.getFloat64(_offset, true);
-        }
-        getString(_length, _offset = this.offset) {
-            return String.fromCharCode(...this.getSequence(this.getUint8, _length, _offset));
-        }
-        *getSequence(_getter, _length, _offset = this.offset) {
-            this.offset = _offset;
-            for (let i = 0; i < _length; i++) {
-                yield _getter.call(this);
-            }
-        }
-    }
-    FBX.BufferReader = BufferReader;
-})(FBX || (FBX = {}));
-var FBX;
-(function (FBX) {
-    let MAPPING_INFORMATION_TYPE;
-    (function (MAPPING_INFORMATION_TYPE) {
-        MAPPING_INFORMATION_TYPE[MAPPING_INFORMATION_TYPE["BY_VERTEX"] = 0] = "BY_VERTEX";
-        MAPPING_INFORMATION_TYPE[MAPPING_INFORMATION_TYPE["BY_POLYGON"] = 1] = "BY_POLYGON";
-        MAPPING_INFORMATION_TYPE[MAPPING_INFORMATION_TYPE["BY_POLYGON_VERTEX"] = 2] = "BY_POLYGON_VERTEX";
-        MAPPING_INFORMATION_TYPE[MAPPING_INFORMATION_TYPE["BY_EDGE"] = 3] = "BY_EDGE";
-        MAPPING_INFORMATION_TYPE[MAPPING_INFORMATION_TYPE["ALL_SAME"] = 4] = "ALL_SAME";
-    })(MAPPING_INFORMATION_TYPE = FBX.MAPPING_INFORMATION_TYPE || (FBX.MAPPING_INFORMATION_TYPE = {}));
-    let REFERENCE_INFORMATION_TYPE;
-    (function (REFERENCE_INFORMATION_TYPE) {
-        REFERENCE_INFORMATION_TYPE[REFERENCE_INFORMATION_TYPE["DIRECT"] = 0] = "DIRECT";
-        REFERENCE_INFORMATION_TYPE[REFERENCE_INFORMATION_TYPE["INDEX_TO_DIRECT"] = 1] = "INDEX_TO_DIRECT";
-    })(REFERENCE_INFORMATION_TYPE = FBX.REFERENCE_INFORMATION_TYPE || (FBX.REFERENCE_INFORMATION_TYPE = {}));
-})(FBX || (FBX = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class FBXLoader {
-        static #defaultMaterial;
-        static #defaultSkinMaterial;
-        #scenes;
-        #nodes;
-        #meshes;
-        #materials;
-        #skinMaterials = [];
-        #textures;
-        #skeletons;
-        #animations;
-        constructor(_buffer, _uri) {
-            this.uri = _uri;
-            this.nodes = FBX.parseNodesFromBinary(_buffer);
-            FudgeCore.Debug.log(this.nodes);
-            this.fbx = FBX.loadFromNodes(this.nodes);
-            FudgeCore.Debug.log(this.fbx);
-        }
-        static get defaultMaterial() {
-            return this.#defaultMaterial || (this.#defaultMaterial =
-                new FudgeCore.Material("FBXDefaultMaterial", FudgeCore.ShaderGouraud, new FudgeCore.CoatRemissive(FudgeCore.Color.CSS("white"))));
-        }
-        static get defaultSkinMaterial() {
-            return this.#defaultSkinMaterial || (this.#defaultSkinMaterial =
-                new FudgeCore.Material("FBXDefaultSkinMaterial", FudgeCore.ShaderGouraudSkin, new FudgeCore.CoatRemissive(FudgeCore.Color.CSS("white"))));
-        }
-        static async LOAD(_uri) {
-            if (!this.loaders)
-                this.loaders = {};
-            if (!this.loaders[_uri]) {
-                const response = await fetch(_uri);
-                const binary = await response.arrayBuffer();
-                this.loaders[_uri] = new FBXLoader(binary, _uri);
-            }
-            return this.loaders[_uri];
-        }
-        async getScene(_index = 0) {
-            if (!this.#scenes)
-                this.#scenes = [];
-            if (!this.#scenes[_index]) {
-                const documentFBX = this.fbx.documents[_index].load();
-                const scene = new FudgeCore.Graph(documentFBX.name);
-                for (const childFBX of documentFBX.children) {
-                    if (childFBX.type == "Model") {
-                        scene.addChild(await this.getNode(this.fbx.objects.models.indexOf(childFBX)));
-                    }
-                }
-                if (this.fbx.objects.animStacks && this.fbx.objects.animStacks.length > 0) {
-                    const animation = await this.getAnimation(documentFBX.ActiveAnimStackName.length > 0 ?
-                        this.fbx.objects.animStacks.findIndex(_animStack => _animStack.name == documentFBX.ActiveAnimStackName) : 0);
-                    if (animation)
-                        scene.addComponent(new FudgeCore.ComponentAnimation(animation));
-                }
-                for (const skeleton of this.#skeletons)
-                    scene.addComponent(skeleton);
-                FudgeCore.Project.register(scene);
-                this.#scenes[_index] = scene;
-            }
-            return this.#scenes[_index];
-        }
-        async getNode(_index) {
-            if (!this.#nodes)
-                this.#nodes = [];
-            if (!this.#nodes[_index]) {
-                const modelFBX = this.fbx.objects.models[_index].load();
-                const node = new FudgeCore.Node(modelFBX.name);
-                await this.generateTransform(modelFBX, node);
-                this.#nodes[_index] = node;
-                if (modelFBX.children)
-                    for (const childFBX of modelFBX.children) {
-                        if (childFBX.type == "Model") {
-                            node.addChild(await this.getNode(this.fbx.objects.models.indexOf(childFBX)));
-                        }
-                        else if (childFBX.type == "Geometry") {
-                            const mesh = await this.getMesh(this.fbx.objects.geometries.indexOf(childFBX));
-                            const cmpMesh = new FudgeCore.ComponentMesh(mesh);
-                            node.addComponent(new FudgeCore.ComponentMaterial(FBXLoader.defaultMaterial));
-                            if (mesh.renderMesh.bones) {
-                                cmpMesh.skeleton = await this.getSkeleton(childFBX.children[0].children[0].children[0]);
-                                node.getComponent(FudgeCore.ComponentMaterial).material = FBXLoader.defaultSkinMaterial;
-                            }
-                            node.addComponent(cmpMesh);
-                        }
-                        else if (childFBX.type == "Material") {
-                            const iMaterial = this.fbx.objects.materials.indexOf(childFBX);
-                            const material = await this.getMaterial(iMaterial);
-                            node.getComponent(FudgeCore.ComponentMaterial).material = node.getComponent(FudgeCore.ComponentMesh).mesh.renderMesh.bones ?
-                                this.#skinMaterials[iMaterial] || (this.#skinMaterials[iMaterial] = new FudgeCore.Material(material.name, material.getShader() == FudgeCore.ShaderPhong ?
-                                    FudgeCore.ShaderPhongSkin :
-                                    FudgeCore.ShaderPhongTexturedSkin, material.coat)) :
-                                material;
-                        }
-                    }
-            }
-            return this.#nodes[_index];
-        }
-        async getMesh(_index) {
-            if (!this.#meshes)
-                this.#meshes = [];
-            if (!this.#meshes[_index])
-                this.#meshes[_index] = await new FudgeCore.MeshFBX().load(this.uri, _index);
-            return this.#meshes[_index];
-        }
-        async getMaterial(_index) {
-            if (!this.#materials)
-                this.#materials = [];
-            if (!this.#materials[_index]) {
-                const materialFBX = this.fbx.objects.materials[_index].load();
-                if (!(materialFBX.DiffuseColor instanceof FudgeCore.Vector3))
-                    materialFBX.DiffuseColor?.children[0].load();
-                this.#materials[_index] = new FudgeCore.Material(materialFBX.name, materialFBX.DiffuseColor && !(materialFBX.DiffuseColor instanceof FudgeCore.Vector3) ?
-                    FudgeCore.ShaderPhongTextured :
-                    FudgeCore.ShaderPhong, materialFBX.DiffuseColor && !(materialFBX.DiffuseColor instanceof FudgeCore.Vector3) ?
-                    new FudgeCore.CoatRemissiveTextured(new FudgeCore.Color(...materialFBX.Diffuse.toArray([])), await this.getTexture(this.fbx.objects.textures.indexOf(materialFBX.DiffuseColor)), materialFBX.DiffuseFactor ?? 1, materialFBX.SpecularFactor ?? average(materialFBX.Specular?.toArray(new Float32Array(3))) ?? 0) :
-                    new FudgeCore.CoatRemissive(new FudgeCore.Color(...(materialFBX.DiffuseColor ?? materialFBX.Diffuse).toArray(new Float32Array(3))), materialFBX.DiffuseFactor ?? 1, materialFBX.SpecularFactor ?? average(materialFBX.Specular?.toArray(new Float32Array(3))) ?? 0));
-            }
-            return this.#materials[_index];
-            function average(_array) {
-                if (_array)
-                    return _array.reduce((_a, _b) => _a + _b) / _array.length;
-                else
-                    return undefined;
-            }
-        }
-        async getTexture(_index) {
-            return new Promise((_resolve, _reject) => {
-                if (!this.#textures)
-                    this.#textures = [];
-                if (this.#textures[_index])
-                    return _resolve(this.#textures[_index]);
-                const videoFBX = this.fbx.objects.textures[_index].children[0];
-                const texture = new FudgeCore.TextureImage();
-                texture.image = new Image();
-                texture.image.onload = () => _resolve(texture);
-                texture.image.onerror = _reject;
-                texture.image.src = URL.createObjectURL(new Blob([videoFBX.Content], { type: "image/png" }));
-                this.#textures[_index] = texture;
-            });
-        }
-        async getSkeleton(_fbxLimbNode) {
-            if (!this.#skeletons)
-                this.#skeletons = [];
-            return this.#skeletons.find(_skeleton => _fbxLimbNode.name in _skeleton.bones) || await (async () => {
-                const skeleton = new FudgeCore.ComponentSkeleton();
-                let rootNode = _fbxLimbNode;
-                while (rootNode.parents && rootNode.parents.some(_parent => _parent.subtype == "LimbNode"))
-                    rootNode = rootNode.parents.find(_parent => _parent.subtype == "LimbNode");
-                const iRootNode = this.fbx.objects.models.findIndex(_model => _model.name == rootNode.name);
-                for (const node of await this.getNode(iRootNode)) {
-                    if (this.fbx.objects.models[this.#nodes.indexOf(node)].subtype == "LimbNode") {
-                        const parent = node.getParent();
-                        if (parent)
-                            node.mtxWorld.copy(node.cmpTransform ?
-                                FudgeCore.Matrix4x4.PRODUCT(parent.mtxWorld, node.mtxLocal) :
-                                parent.mtxWorld);
-                        node.mtxWorldInverse.copy(FudgeCore.Matrix4x4.INVERSE(node.mtxWorld));
-                        skeleton.addBone(node);
-                    }
-                }
-                this.#skeletons.push(skeleton);
-                return skeleton;
-            })();
-        }
-        async getAnimation(_index) {
-            if (!this.#animations)
-                this.#animations = [];
-            if (!this.#animations[_index]) {
-                const animStack = this.fbx.objects.animStacks[_index];
-                const animNodesFBX = animStack.children[0].children;
-                let fbxAnimNodeGrouped = new Map();
-                for (const fbxAnimNode of animNodesFBX) {
-                    const key = fbxAnimNode.parents.find(_parent => _parent.type == "Model");
-                    if (key == undefined)
-                        continue;
-                    if (!fbxAnimNodeGrouped.has(key))
-                        fbxAnimNodeGrouped.set(key, []);
-                    fbxAnimNodeGrouped.get(key).push(fbxAnimNode);
-                }
-                const animationStructure = {};
-                for (const [fbxModel, fbxAnimNodes] of fbxAnimNodeGrouped) {
-                    let currentStructure = animationStructure;
-                    let parent = fbxModel.parents.find(_parent => _parent.type == "Model");
-                    let path = [];
-                    path.push(fbxModel);
-                    while (parent != undefined) {
-                        path.push(parent);
-                        parent = parent.parents.find(_parent => _parent.type == "Model");
-                    }
-                    for (const fbxPathModel of path.reverse()) {
-                        if (currentStructure.children == undefined)
-                            currentStructure.children = {};
-                        if (currentStructure.children[fbxPathModel.name] == undefined)
-                            currentStructure.children[fbxPathModel.name] = {};
-                        currentStructure = currentStructure.children[fbxPathModel.name];
-                        if (fbxPathModel == fbxModel) {
-                            const mtxLocal = {};
-                            for (const fbxAnimNode of fbxAnimNodes)
-                                mtxLocal[{
-                                    T: "translation",
-                                    R: "rotation",
-                                    S: "scale"
-                                }[fbxAnimNode.name]] = this.getAnimationVector3(fbxAnimNode, fbxPathModel);
-                            currentStructure.components = {
-                                ComponentTransform: [
-                                    { mtxLocal: mtxLocal }
-                                ]
-                            };
-                        }
-                    }
-                }
-                this.#animations[_index] = new FudgeCore.Animation(animStack.name, animationStructure);
-            }
-            return this.#animations[_index];
-        }
-        async generateTransform(_modelFBX, _node) {
-            const parentIndex = this.fbx.objects.models.indexOf(_modelFBX.parents.find(_parent => _parent.type == "Model"));
-            const parent = parentIndex >= 0 ? await this.getNode(parentIndex) : undefined;
-            const mtxLocalRotation = _modelFBX.PreRotation || _modelFBX.LclRotation || _modelFBX.PostRotation ?
-                FudgeCore.Matrix4x4.IDENTITY() :
-                undefined;
-            if (_modelFBX.PreRotation) {
-                mtxLocalRotation.rotate(this.getOrdered(_modelFBX.PreRotation, _modelFBX));
-            }
-            if (_modelFBX.LclRotation) {
-                mtxLocalRotation.rotate(this.getOrdered(this.getTransformVector(_modelFBX.LclRotation, FudgeCore.Vector3.ZERO), _modelFBX));
-            }
-            if (_modelFBX.PostRotation) {
-                let mtxPostRotationInverse = FudgeCore.Matrix4x4.ROTATION(this.getOrdered(_modelFBX.PostRotation, _modelFBX));
-                mtxPostRotationInverse = FudgeCore.Matrix4x4.INVERSE(mtxPostRotationInverse);
-                mtxLocalRotation.multiply(mtxPostRotationInverse);
-            }
-            const mtxLocalScaling = _modelFBX.LclScaling ?
-                FudgeCore.Matrix4x4.SCALING(this.getTransformVector(_modelFBX.LclScaling, FudgeCore.Vector3.ONE)) :
-                undefined;
-            const mtxParentWorldRotation = parent ? FudgeCore.Matrix4x4.ROTATION(parent.mtxWorld.rotation) : undefined;
-            const mtxParentWorldScale = parent ? (() => {
-                const mtxParentWorldScale = FudgeCore.Matrix4x4.INVERSE(mtxParentWorldRotation);
-                mtxParentWorldScale.translate(FudgeCore.Vector3.SCALE(parent.mtxWorld.translation, -1));
-                mtxParentWorldScale.multiply(parent.mtxWorld);
-                return mtxParentWorldScale;
-            })() : undefined;
-            const mtxWorldRotationScale = parent || mtxLocalRotation || mtxLocalScaling ? FudgeCore.Matrix4x4.IDENTITY() : undefined;
-            if (parent || mtxLocalRotation || mtxLocalScaling) {
-                const inheritType = _modelFBX.InheritType || 0;
-                if (inheritType == 0) {
-                    if (parent)
-                        mtxWorldRotationScale.multiply(mtxParentWorldRotation);
-                    if (mtxLocalRotation)
-                        mtxWorldRotationScale.multiply(mtxLocalRotation);
-                    if (parent)
-                        mtxWorldRotationScale.multiply(mtxParentWorldScale);
-                    if (mtxLocalScaling)
-                        mtxWorldRotationScale.multiply(mtxLocalScaling);
-                }
-                else if (inheritType == 1) {
-                    if (parent) {
-                        mtxWorldRotationScale.multiply(mtxParentWorldRotation);
-                        mtxWorldRotationScale.multiply(mtxParentWorldScale);
-                    }
-                    if (mtxLocalRotation)
-                        mtxWorldRotationScale.multiply(mtxLocalRotation);
-                    if (mtxLocalScaling)
-                        mtxWorldRotationScale.multiply(mtxLocalScaling);
-                }
-                else {
-                    if (parent)
-                        mtxWorldRotationScale.multiply(mtxParentWorldRotation);
-                    if (mtxLocalRotation)
-                        mtxWorldRotationScale.multiply(mtxLocalRotation);
-                    if (parent) {
-                        mtxWorldRotationScale.multiply(mtxParentWorldScale);
-                        let mtxParentLocalScalingInverse = FudgeCore.Matrix4x4.SCALING(parent.mtxLocal.scaling);
-                        mtxParentLocalScalingInverse = FudgeCore.Matrix4x4.INVERSE(mtxParentLocalScalingInverse);
-                        mtxWorldRotationScale.multiply(mtxParentLocalScalingInverse);
-                    }
-                    if (mtxLocalScaling)
-                        mtxWorldRotationScale.multiply(mtxLocalScaling);
-                }
-            }
-            let translation;
-            translation = FudgeCore.Vector3.ZERO();
-            if (_modelFBX.LclTranslation)
-                translation.add(this.getTransformVector(_modelFBX.LclTranslation, FudgeCore.Vector3.ZERO));
-            if (_modelFBX.RotationOffset)
-                translation.add(_modelFBX.RotationOffset);
-            if (_modelFBX.RotationPivot)
-                translation.add(_modelFBX.RotationPivot);
-            const mtxTransform = FudgeCore.Matrix4x4.TRANSLATION(translation);
-            if (mtxLocalRotation)
-                mtxTransform.multiply(mtxLocalRotation);
-            translation = FudgeCore.Vector3.ZERO();
-            if (_modelFBX.RotationPivot)
-                translation.subtract(_modelFBX.RotationPivot);
-            if (_modelFBX.ScalingOffset)
-                translation.add(_modelFBX.ScalingOffset);
-            if (_modelFBX.ScalingPivot)
-                translation.add(_modelFBX.ScalingPivot);
-            mtxTransform.translate(translation);
-            if (mtxLocalScaling)
-                mtxTransform.multiply(mtxLocalScaling);
-            if (_modelFBX.ScalingPivot)
-                mtxTransform.translate(FudgeCore.Vector3.SCALE(_modelFBX.ScalingPivot, -1));
-            const mtxWorldTranslation = parent ?
-                FudgeCore.Matrix4x4.TRANSLATION(FudgeCore.Matrix4x4.PRODUCT(parent.mtxWorld, FudgeCore.Matrix4x4.TRANSLATION(mtxTransform.translation)).translation) :
-                FudgeCore.Matrix4x4.TRANSLATION(mtxTransform.translation);
-            mtxTransform.copy(mtxWorldTranslation);
-            mtxTransform.multiply(mtxWorldRotationScale);
-            _node.mtxWorld.copy(mtxTransform);
-            if (parent)
-                mtxTransform.multiply(FudgeCore.Matrix4x4.INVERSE(parent.mtxWorld), true);
-            _node.addComponent(new FudgeCore.ComponentTransform(mtxTransform));
-        }
-        getTransformVector(_vector, _default) {
-            return (_vector == undefined ?
-                _default() :
-                _vector instanceof FudgeCore.Vector3 ?
-                    _vector :
-                    new FudgeCore.Vector3(typeof (_vector = _vector.load()).dX == "number" ?
-                        _vector.dX :
-                        _vector.dX.load().Default, typeof _vector.dY == "number" ?
-                        _vector.dY :
-                        _vector.dY.load().Default, typeof _vector.dZ == "number" ?
-                        _vector.dZ :
-                        _vector.dZ.load().Default));
-        }
-        getAnimationVector3(_animNode, _target) {
-            const vectorSequence = {};
-            for (const valueName in _animNode)
-                if (valueName == "dX" || valueName == "dY" || valueName == "dZ") {
-                    const value = _animNode[valueName];
-                    if (typeof value != "number") {
-                        const sequence = new FudgeCore.AnimationSequence([], Number);
-                        for (let i = 0; i < value.KeyTime.length; ++i) {
-                            sequence.addKey(new FudgeCore.AnimationKey(Number((value.KeyTime[i] - value.KeyTime.reduce((_min, _v) => _v < _min ? _v : _min)) / BigInt("46186158")), value.KeyValueFloat[i]));
-                        }
-                        vectorSequence[valueName[1].toLowerCase()] = sequence;
-                    }
-                }
-            if (_animNode.name == "R" && (_target.PreRotation || _target.PostRotation)) {
-                let preRototation;
-                if (_target.PreRotation)
-                    preRototation = FudgeCore.Matrix4x4.ROTATION(_target.PreRotation);
-                let postRotation;
-                if (_target.PostRotation)
-                    postRotation = FudgeCore.Matrix4x4.ROTATION(_target.PostRotation);
-                [vectorSequence.x, vectorSequence.y, vectorSequence.z]
-                    .flatMap(_seq => _seq?.getKeys())
-                    .map(_key => _key?.time)
-                    .sort((_timeA, _timeB) => _timeA - _timeB)
-                    .filter((_time, _index, _times) => _time != _times[_index + 1])
-                    .map(_time => {
-                    return { x: findKey(vectorSequence.x), y: findKey(vectorSequence.y), z: findKey(vectorSequence.z) };
-                    function findKey(_sequence) {
-                        return _sequence?.getKeys().find(_key => _key.time == _time);
-                    }
-                })
-                    .forEach(_frame => {
-                    let vctEulerAngles = FudgeCore.Recycler.get(FudgeCore.Vector3);
-                    vctEulerAngles.set(_frame.x?.value ?? 0, _frame.y?.value ?? 0, _frame.z?.value ?? 0);
-                    const mtxRotation = FudgeCore.Matrix4x4.ROTATION(vctEulerAngles);
-                    if (preRototation)
-                        mtxRotation.multiply(preRototation, true);
-                    if (postRotation)
-                        mtxRotation.multiply(postRotation);
-                    vctEulerAngles = mtxRotation.rotation;
-                    if (_frame.x)
-                        _frame.x.value = vctEulerAngles.x;
-                    if (_frame.y)
-                        _frame.y.value = vctEulerAngles.y;
-                    if (_frame.z)
-                        _frame.z.value = vctEulerAngles.z;
-                });
-            }
-            return vectorSequence;
-        }
-        getOrdered(_rotation, _modelFBX) {
-            if (!_modelFBX.EulerOrder)
-                return _rotation;
-            const data = _rotation.toArray(new Float32Array(3));
-            const result = FudgeCore.Recycler.get(FudgeCore.Vector3);
-            result.set(data[_modelFBX.EulerOrder.indexOf("Z")], data[_modelFBX.EulerOrder.indexOf("Y")], data[_modelFBX.EulerOrder.indexOf("X")]);
-            return result;
-        }
-    }
-    FudgeCore.FBXLoader = FBXLoader;
-})(FudgeCore || (FudgeCore = {}));
-var FBX;
-(function (FBX) {
-    class Node {
-        #children;
-        #properties;
-        constructor(_name, _loadProperties, _loadChildren) {
-            this.name = _name;
-            this.loadProperties = _loadProperties;
-            this.loadChildren = _loadChildren;
-        }
-        get properties() {
-            return this.#properties || (this.#properties = this.loadProperties());
-        }
-        get children() {
-            return this.#children || (this.#children = this.loadChildren());
-        }
-    }
-    FBX.Node = Node;
-    let ARRAY_ENCODING;
-    (function (ARRAY_ENCODING) {
-        ARRAY_ENCODING[ARRAY_ENCODING["UNCOMPRESSED"] = 0] = "UNCOMPRESSED";
-        ARRAY_ENCODING[ARRAY_ENCODING["COMPRESSED"] = 1] = "COMPRESSED";
-    })(ARRAY_ENCODING = FBX.ARRAY_ENCODING || (FBX.ARRAY_ENCODING = {}));
-})(FBX || (FBX = {}));
-var FBX;
-(function (FBX) {
-    function loadFromNodes(_nodes) {
-        const fbx = {
-            documents: undefined,
-            objects: {
-                all: undefined,
-                models: [],
-                geometries: [],
-                materials: [],
-                poses: [],
-                textures: [],
-                animStacks: []
-            },
-            connections: undefined
-        };
-        for (const node of _nodes) {
-            if (node.name == "Documents")
-                fbx.documents = node.children
-                    .filter(_documentNode => _documentNode.name == "Document")
-                    .map(_documentNode => getDocument(_documentNode));
-            else if (node.name == "Objects")
-                fbx.objects.all = node.children.map(_objectNode => getObject(_objectNode, fbx));
-            else if (node.name == "Connections")
-                fbx.connections = node.children.map(_connectionNode => getConnection(_connectionNode));
-            if (fbx.documents && fbx.objects.all && fbx.connections)
-                break;
-        }
-        groupObjects(fbx);
-        applyConnections(fbx.connections, fbx.documents, fbx.objects.all);
-        return fbx;
-    }
-    FBX.loadFromNodes = loadFromNodes;
-    function getDocument(_node) {
-        const document = {
-            uid: _node.properties[0],
-            name: _node.properties[2],
-            loaded: false,
-            load: () => loadObjectProperties(_node, document)
-        };
-        return document;
-    }
-    function getObject(_node, _fbx) {
-        const nameAndType = _node.properties[1].split("::");
-        const object = {
-            uid: _node.properties[0],
-            name: nameAndType[0],
-            type: nameAndType[1],
-            subtype: _node.properties[2],
-            loaded: false,
-            load: () => loadObjectProperties(_node, object)
-        };
-        return object;
-    }
-    function groupObjects(_fbx) {
-        for (const object of _fbx.objects.all) {
-            if (object.type == "Model")
-                _fbx.objects.models.push(object);
-            else if (object.type == "Geometry")
-                _fbx.objects.geometries.push(object);
-            else if (object.type == "Material")
-                _fbx.objects.materials.push(object);
-            else if (object.type == "Pose")
-                _fbx.objects.poses.push(object);
-            else if (object.type == "Texture")
-                _fbx.objects.textures.push(object);
-            else if (object.type == "AnimStack")
-                _fbx.objects.animStacks.push(object);
-        }
-    }
-    function getConnection(_node) {
-        if (!(_node.properties[0] == "OO" || _node.properties[0] == "OP")) {
-            console.warn(`Connection type ${_node.properties[0]} is not supported`);
-            return null;
-        }
-        return {
-            childUID: _node.properties[1],
-            parentUID: _node.properties[2],
-            propertyName: _node.properties[0] == "OP" ? _node.properties[3] : null
-        };
-    }
-    function applyConnections(_connections, _documents, _objects) {
-        for (const connection of _connections) {
-            let parent = _documents.find(_document => _document.load().RootNode == connection.parentUID);
-            let child;
-            for (const object of _objects) {
-                if (parent == undefined && object.uid == connection.parentUID)
-                    parent = object;
-                if (child == undefined && object.uid == connection.childUID)
-                    child = object;
-                if (parent != undefined && child != undefined)
-                    break;
-            }
-            if (child)
-                (child.parents || (child.parents = [])).push(parent);
-            if (connection.propertyName == null)
-                (parent.children || (parent.children = [])).push(child);
-            else
-                parent[formatPropertyName(connection.propertyName)] = child;
-        }
-    }
-    function loadObjectProperties(_node, _object) {
-        if (_object.loaded)
-            return _object;
-        for (const child of _node.children) {
-            if (child.name == "Properties70")
-                for (const property70 of child.children) {
-                    const name = formatPropertyName(property70.properties[0]);
-                    if (!_object[name])
-                        _object[name] = getProperty70Value(property70);
-                }
-            else {
-                const name = formatPropertyName(child.name);
-                if (!_object[name])
-                    _object[name] = getPropertyValue(child);
-            }
-        }
-        _object.loaded = true;
-        return _object;
-    }
-    function getPropertyValue(_node) {
-        return _node.children.length > 0
-            ? _node.children.reduce((_subProperties, _subProperty) => {
-                const name = formatPropertyName(_subProperty.name);
-                if (_subProperties[name] == undefined)
-                    _subProperties[name] = getPropertyValue(_subProperty);
-                else {
-                    if (!(_subProperties[name] instanceof Array))
-                        _subProperties[name] = [_subProperties[name]];
-                    _subProperties[name].push(getPropertyValue(_subProperty));
-                }
-                return _subProperties;
-            }, {})
-            : _node.properties[0];
-    }
-    function getProperty70Value(_node) {
-        switch (_node.properties[1]) {
-            case "bool":
-                return _node.properties[4];
-            case "int":
-            case "enum":
-            case "ULongLong":
-            case "double":
-            case "Number":
-            case "FieldOfView":
-                return _node.properties[4];
-            case "Color":
-            case "ColorRGB":
-            case "Vector3D":
-            case "Lcl Translation":
-            case "Lcl Rotation":
-            case "Lcl Scaling":
-                return new FudgeCore.Vector3(..._node.properties.slice(4, 7));
-            case "KString":
-            default:
-                return _node.properties[4];
-        }
-    }
-    function formatPropertyName(_name) {
-        return _name.replace(/[^a-zA-Z]/, "");
-    }
-})(FBX || (FBX = {}));
-var FBX;
-(function (FBX) {
-    function parseNodesFromBinary(_buffer) {
-        if (_buffer.byteLength < binaryStartChars.length)
-            throw "Not a binary FBX file";
-        const data = new FBX.BufferReader(_buffer);
-        const firstChars = new Uint8Array(data.getSequence(data.getUint8, binaryStartChars.length));
-        const matchesFBXBinaryFirstChars = firstChars.every((_value, _index) => _value == binaryStartChars[_index]);
-        if (!matchesFBXBinaryFirstChars)
-            throw "Not a binary FBX file";
-        const version = data.getUint32();
-        const nodeAttributesAsUInt64 = version >= 7500;
-        const nodes = [];
-        while (true) {
-            const node = readNode(data, nodeAttributesAsUInt64);
-            if (node == null)
-                break;
-            nodes.push(node);
-        }
-        return nodes;
-    }
-    FBX.parseNodesFromBinary = parseNodesFromBinary;
-    function readNode(_data, _attributesAsUint64) {
-        const endOffset = _attributesAsUint64 ? Number(_data.getUint64()) : _data.getUint32();
-        if (endOffset == 0)
-            return null;
-        const propertiesLength = _attributesAsUint64 ? Number(_data.getUint64()) : _data.getUint32();
-        const propertiesByteLength = _attributesAsUint64 ? Number(_data.getUint64()) : _data.getUint32();
-        const nameLength = _data.getUint8();
-        const name = _data.getString(nameLength);
-        const propertiesOffset = _data.offset;
-        const childrenOffset = propertiesOffset + propertiesByteLength;
-        const node = new FBX.Node(name, () => {
-            _data.offset = propertiesOffset;
-            const properties = [];
-            for (let iProperty = 0; iProperty < propertiesLength; iProperty++) {
-                properties.push(readProperty(_data));
-            }
-            return properties;
-        }, () => {
-            _data.offset = childrenOffset;
-            const children = [];
-            while (endOffset - _data.offset > nullCountAtNodeEnd) {
-                const child = readNode(_data, _attributesAsUint64);
-                if (child)
-                    children.push(child);
-            }
-            return children;
-        });
-        _data.offset = endOffset;
-        return node;
-    }
-    function readProperty(_data) {
-        const typeCode = _data.getChar();
-        const value = {
-            C: _data.getBool,
-            Y: _data.getInt16,
-            I: _data.getInt32,
-            L: _data.getInt64,
-            F: _data.getFloat32,
-            D: _data.getFloat64,
-            S: () => _data.getString(_data.getUint32()).replace("\x00\x01", "::"),
-            s: () => _data.getString(_data.getUint32()).replace("\x00\x01", "::"),
-            R: () => new Uint8Array(readRaw(_data, _data.getUint8)),
-            r: () => new Uint8Array(readArray(_data, _data.getUint8)),
-            b: () => new Uint8Array(readArray(_data, _data.getUint8)),
-            i: () => new Int32Array(readArray(_data, _data.getInt32)),
-            l: () => new BigInt64Array(readArray(_data, _data.getInt64)),
-            f: () => new Float32Array(readArray(_data, _data.getFloat32)),
-            d: () => new Float32Array(readArray(_data, _data.getFloat64))
-        }[typeCode]?.call(_data);
-        if (value == null)
-            FudgeCore.Debug.warn(`Unknown property type ${typeCode.charCodeAt(0)}`);
-        return value;
-    }
-    function readArray(_data, _getter) {
-        const length = _data.getUint32();
-        const encoding = _data.getUint32();
-        const byteLength = _data.getUint32();
-        const endOffset = _data.offset + byteLength;
-        const iterable = encoding == FBX.ARRAY_ENCODING.COMPRESSED ?
-            (() => {
-                const arrayData = new Uint8Array(_data.view.buffer, _data.offset, byteLength);
-                const inflatedData = (Reflect.get(globalThis, "pako") ? pako.inflate : fflate.inflateSync)(arrayData);
-                return new FBX.BufferReader(inflatedData.buffer).getSequence(_getter, length);
-            })() :
-            _data.getSequence(_getter, length);
-        _data.offset = endOffset;
-        return iterable;
-    }
-    function readRaw(_data, _getter) {
-        const length = _data.getUint32();
-        return _data.getSequence(_getter, length);
-        ;
-    }
-    const binaryStartChars = Uint8Array.from("Kaydara FBX Binary\x20\x20\x00\x1a\x00".split(""), _v => _v.charCodeAt(0));
-    const nullCountAtNodeEnd = 13;
-})(FBX || (FBX = {}));
-var GLTF;
-(function (GLTF) {
-    let COMPONENT_TYPE;
-    (function (COMPONENT_TYPE) {
-        COMPONENT_TYPE[COMPONENT_TYPE["BYTE"] = 5120] = "BYTE";
-        COMPONENT_TYPE[COMPONENT_TYPE["UNSIGNED_BYTE"] = 5121] = "UNSIGNED_BYTE";
-        COMPONENT_TYPE[COMPONENT_TYPE["SHORT"] = 5122] = "SHORT";
-        COMPONENT_TYPE[COMPONENT_TYPE["UNSIGNED_SHORT"] = 5123] = "UNSIGNED_SHORT";
-        COMPONENT_TYPE[COMPONENT_TYPE["UNSIGNED_INT"] = 5125] = "UNSIGNED_INT";
-        COMPONENT_TYPE[COMPONENT_TYPE["FLOAT"] = 5126] = "FLOAT";
-    })(COMPONENT_TYPE = GLTF.COMPONENT_TYPE || (GLTF.COMPONENT_TYPE = {}));
-    let ACCESSOR_TYPE;
-    (function (ACCESSOR_TYPE) {
-        ACCESSOR_TYPE["SCALAR"] = "SCALAR";
-        ACCESSOR_TYPE["VEC2"] = "VEC2";
-        ACCESSOR_TYPE["VEC3"] = "VEC3";
-        ACCESSOR_TYPE["VEC4"] = "VEC4";
-        ACCESSOR_TYPE["MAT2"] = "MAT2";
-        ACCESSOR_TYPE["MAT3"] = "MAT3";
-        ACCESSOR_TYPE["MAT4"] = "MAT4";
-    })(ACCESSOR_TYPE = GLTF.ACCESSOR_TYPE || (GLTF.ACCESSOR_TYPE = {}));
-    let MESH_PRIMITIVE_MODE;
-    (function (MESH_PRIMITIVE_MODE) {
-        MESH_PRIMITIVE_MODE[MESH_PRIMITIVE_MODE["POINTS"] = 0] = "POINTS";
-        MESH_PRIMITIVE_MODE[MESH_PRIMITIVE_MODE["LINES"] = 1] = "LINES";
-        MESH_PRIMITIVE_MODE[MESH_PRIMITIVE_MODE["LINE_LOOP"] = 2] = "LINE_LOOP";
-        MESH_PRIMITIVE_MODE[MESH_PRIMITIVE_MODE["LINE_STRIP"] = 3] = "LINE_STRIP";
-        MESH_PRIMITIVE_MODE[MESH_PRIMITIVE_MODE["TRIANGLES"] = 4] = "TRIANGLES";
-        MESH_PRIMITIVE_MODE[MESH_PRIMITIVE_MODE["TRIANGLE_STRIP"] = 5] = "TRIANGLE_STRIP";
-        MESH_PRIMITIVE_MODE[MESH_PRIMITIVE_MODE["TRIANGLE_FAN"] = 6] = "TRIANGLE_FAN";
-    })(MESH_PRIMITIVE_MODE = GLTF.MESH_PRIMITIVE_MODE || (GLTF.MESH_PRIMITIVE_MODE = {}));
-})(GLTF || (GLTF = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class GLTFLoader {
-        static #defaultMaterial;
-        static #defaultSkinMaterial;
-        #url;
-        #gltf;
-        #resources = {};
-        #buffers;
-        constructor(_gltf, _url, _bufferChunk) {
-            this.#gltf = _gltf;
-            this.#url = _url;
-            if (_bufferChunk)
-                this.#buffers = [_bufferChunk];
-        }
-        static get defaultMaterial() {
-            if (!this.#defaultMaterial) {
-                this.#defaultMaterial = new FudgeCore.Material("GLTFDefaultMaterial", FudgeCore.ShaderPhong, new FudgeCore.CoatRemissive(FudgeCore.Color.CSS("white"), 1, 0.5));
-                FudgeCore.Project.deregister(this.#defaultMaterial);
-            }
-            return this.#defaultMaterial;
-        }
-        static get defaultSkinMaterial() {
-            if (!this.#defaultSkinMaterial) {
-                this.#defaultSkinMaterial = new FudgeCore.Material("GLTFDefaultSkinMaterial", FudgeCore.ShaderPhongSkin, new FudgeCore.CoatRemissive(FudgeCore.Color.CSS("white"), 1, 0.5));
-                FudgeCore.Project.deregister(this.#defaultSkinMaterial);
-            }
-            return this.#defaultSkinMaterial;
-        }
-        static async loadResource(_resource, _url) {
-            const loader = await GLTFLoader.LOAD((_resource.url ?? _url).toString());
-            if (!loader) {
-                if (!(_resource instanceof FudgeCore.GraphInstance))
-                    _resource.status = FudgeCore.RESOURCE_STATUS.ERROR;
-                return _resource;
-            }
-            let loaded;
-            if (_resource instanceof FudgeCore.GraphInstance)
-                loaded = await loader.getGraph(_resource.get().name, _resource);
-            else if (_resource instanceof FudgeCore.GraphGLTF)
-                loaded = await loader.getGraph(_resource.name, _resource);
-            else if (_resource instanceof FudgeCore.MeshGLTF)
-                loaded = await loader.getMesh(_resource.name, _resource.iPrimitive, _resource);
-            else if (_resource instanceof FudgeCore.MaterialGLTF)
-                loaded = await loader.getMaterial(_resource.name, _resource);
-            else if (_resource instanceof FudgeCore.AnimationGLTF)
-                loaded = await loader.getAnimation(_resource.name, _resource);
-            if (!loaded) {
-                FudgeCore.Debug.error(`${_resource.constructor.name} | ${_resource instanceof FudgeCore.GraphInstance ? _resource.idSource : _resource.idResource}: Failed to load resource.`);
-                if (!(_resource instanceof FudgeCore.GraphInstance))
-                    _resource.status = FudgeCore.RESOURCE_STATUS.ERROR;
-                return _resource;
-            }
-            if (!(loaded instanceof FudgeCore.GraphInstance)) {
-                loaded.status = FudgeCore.RESOURCE_STATUS.READY;
-            }
-            return loaded;
-        }
-        static async LOAD(_url, _registerResources = false) {
-            if (!this.loaders)
-                GLTFLoader.loaders = {};
-            if (!this.loaders[_url]) {
-                let gltf;
-                let buffer;
-                try {
-                    const response = await fetch(new URL(_url, FudgeCore.Project.baseURL));
-                    const fileExtension = _url.split('.').pop()?.toLowerCase();
-                    if (fileExtension == "gltf")
-                        gltf = await response.json();
-                    if (fileExtension == "glb") {
-                        const arrayBuffer = await response.arrayBuffer();
-                        const dataView = new DataView(arrayBuffer);
-                        const magic = dataView.getUint32(0, true);
-                        if (magic !== 0x46546C67)
-                            throw new Error(`${GLTFLoader.name} | ${_url}: Invalid magic number in GLB file.`);
-                        const version = dataView.getUint32(4, true);
-                        if (version != 2)
-                            throw new Error(`${GLTFLoader.name} | ${_url}: Unsupported version in GLB file.`);
-                        const jsonLength = dataView.getUint32(12, true);
-                        const jsonFormat = dataView.getUint32(16, true);
-                        if (jsonFormat !== 0x4E4F534A)
-                            throw new Error('Invalid format. The first chunk of the file is not in JSON format.');
-                        const decoder = new TextDecoder();
-                        const jsonChunk = decoder.decode(new Uint8Array(arrayBuffer, 20, jsonLength));
-                        gltf = JSON.parse(jsonChunk);
-                        if (arrayBuffer.byteLength >= 20 + jsonLength) {
-                            const binaryLength = dataView.getUint32(20 + jsonLength, true);
-                            const binaryFormat = dataView.getUint32(24 + jsonLength, true);
-                            if (binaryFormat !== 0x004E4942)
-                                throw new Error('Invalid format. The second chunk of the file is not in binary format.');
-                            buffer = arrayBuffer.slice(28 + jsonLength, 28 + jsonLength + binaryLength);
-                        }
-                    }
-                }
-                catch (error) {
-                    FudgeCore.Debug.error(`${GLTFLoader.name} | ${_url}: Failed to load file. ${error}`);
-                    return null;
-                }
-                GLTFLoader.checkCompatibility(gltf, _url);
-                GLTFLoader.preProcess(gltf, _url);
-                GLTFLoader.loaders[_url] = new GLTFLoader(gltf, _url, buffer);
-            }
-            return GLTFLoader.loaders[_url];
-        }
-        static checkCompatibility(_gltf, _url) {
-            if (_gltf.asset.version != "2.0")
-                FudgeCore.Debug.warn(`${GLTFLoader.name} | ${_url}: This loader was developed for glTF 2.0. It may not work as intended with version ${_gltf.asset.version}.`);
-            if (_gltf.asset.minVersion != undefined && _gltf.asset.minVersion != "2.0")
-                throw new Error(`${GLTFLoader.name} | ${_url}: This loader was developed for glTF 2.0. It does not work with required min version ${_gltf.asset.minVersion}.`);
-            if (_gltf.extensionsUsed?.length > 0)
-                FudgeCore.Debug.warn(`${GLTFLoader.name} | ${_url}: This loader does not support glTF extensions. It may not work as intended with extensions ${_gltf.extensionsUsed.toString()}.`);
-            if (_gltf.extensionsRequired?.length > 0)
-                throw new Error(`${GLTFLoader.name} | ${_url}: This loader does not support glTF extensions. It does not work with required extensions ${_gltf.extensionsRequired.toString()}.`);
-        }
-        static preProcess(_gltf, _url) {
-            if (_gltf.scenes) {
-                _gltf.scene = _gltf.scene ?? 0;
-                addNames("Scene", _gltf.scenes);
-            }
-            if (_gltf.nodes) {
-                _gltf.animations?.forEach(_animation => {
-                    _animation.channels.forEach(_channel => {
-                        const iNode = _channel.target.node;
-                        if (iNode != undefined)
-                            _gltf.nodes[iNode].isAnimated = true;
-                    });
-                });
-                _gltf.nodes.forEach((_node, _iNode) => _node.children?.forEach(_iChild => _gltf.nodes[_iChild].parent = _iNode));
-                _gltf.nodes.forEach((_node, _iNode) => {
-                    if (_node.name == undefined)
-                        _node.name = `Node${_iNode}`;
-                    if (_node.isAnimated) {
-                        let iParent = _node.parent;
-                        let path = [];
-                        path.push(_iNode);
-                        while (iParent != undefined) {
-                            path.push(iParent);
-                            iParent = _gltf.nodes[iParent].parent;
-                        }
-                        _node.path = path.reverse();
-                    }
-                });
-            }
-            if (_gltf.materials)
-                addNames("Material", _gltf.materials);
-            if (_gltf.meshes)
-                addNames("Mesh", _gltf.meshes);
-            if (_gltf.animations)
-                addNames("Animation", _gltf.animations);
-            function addNames(_template, _target) {
-                _target.forEach((_item, _index) => {
-                    if (_item.name == undefined)
-                        _item.name = `${_template}${_index}`;
-                });
-            }
-        }
-        get name() {
-            return this.#url.split("\\").pop();
-        }
-        async loadResources(_class) {
-            let resources = [];
-            switch (_class.name) {
-                case FudgeCore.Graph.name:
-                    for (let iScene = 0; iScene < this.#gltf.scenes?.length; iScene++)
-                        resources.push(await this.getGraph(iScene, new FudgeCore.GraphGLTF()));
-                    break;
-                case FudgeCore.Mesh.name:
-                    for (let iMesh = 0; iMesh < this.#gltf.meshes?.length; iMesh++)
-                        for (let iPrimitive = 0; iPrimitive < this.#gltf.meshes[iMesh].primitives.length; iPrimitive++)
-                            resources.push(await this.getMesh(iMesh, iPrimitive, new FudgeCore.MeshGLTF()));
-                    break;
-                case FudgeCore.Material.name:
-                    for (let iMaterial = 0; iMaterial < this.#gltf.materials?.length; iMaterial++)
-                        resources.push(await this.getMaterial(iMaterial, new FudgeCore.MaterialGLTF("Hi :)")));
-                    break;
-                case FudgeCore.Animation.name:
-                    for (let iAnimation = 0; iAnimation < this.#gltf.animations?.length; iAnimation++)
-                        resources.push(await this.getAnimation(iAnimation, new FudgeCore.AnimationGLTF()));
-                    break;
-            }
-            for (const resource of resources) {
-                if (!FudgeCore.Project.resources[resource.idResource])
-                    FudgeCore.Project.register(resource);
-                resource.status = FudgeCore.RESOURCE_STATUS.READY;
-            }
-            return resources;
-        }
-        async getGraph(_iScene = this.#gltf.scene, _graphOut) {
-            _iScene = this.getIndex(_iScene, this.#gltf.scenes);
-            if (_iScene == -1)
-                return null;
-            const id = `${FudgeCore.GraphGLTF.name}|${_iScene}`;
-            if (!_graphOut && this.#resources[id])
-                return this.#resources[id];
-            let cache = {
-                nodes: [],
-                skeletons: []
-            };
-            const gltfScene = this.#gltf.scenes[_iScene];
-            const graph = _graphOut ?? new FudgeCore.GraphGLTF();
-            graph.name = gltfScene.name;
-            if (graph instanceof FudgeCore.GraphGLTF)
-                graph.url = this.#url;
-            if (_graphOut) {
-                _graphOut.removeAllChildren();
-                _graphOut.removeComponents(FudgeCore.ComponentSkeleton);
-            }
-            for (const iNode of gltfScene.nodes)
-                graph.addChild(await this.getNodeByIndex(iNode, cache));
-            for (const skeleton of cache.skeletons)
-                graph.addComponent(skeleton);
-            if (!_graphOut)
-                this.#resources[id] = graph;
-            return graph;
-        }
-        async getAnimation(_iAnimation, _animationOut) {
-            _iAnimation = this.getIndex(_iAnimation, this.#gltf.animations);
-            if (_iAnimation == -1)
-                return null;
-            const id = `${FudgeCore.Animation.name}|${_iAnimation}`;
-            if (!_animationOut && this.#resources[id])
-                return this.#resources[id];
-            const gltfAnimation = this.#gltf.animations?.[_iAnimation];
-            if (!gltfAnimation)
-                throw new Error(`${this}: Couldn't find animation with index ${_iAnimation}.`);
-            const animationStructure = {};
-            for (const gltfChannel of gltfAnimation.channels) {
-                if (gltfChannel.target.path == "weights") {
-                    FudgeCore.Debug.warn(`${this}: Animation with index ${_iAnimation} has a target path of 'weights'. FUDGE does not support morph targets.`);
-                    continue;
-                }
-                const gltfNode = this.#gltf.nodes[gltfChannel.target.node];
-                if (!gltfNode)
-                    continue;
-                let node = animationStructure;
-                for (const iNode of gltfNode.path) {
-                    const childName = this.#gltf.nodes[iNode].name;
-                    node = (node.children ??= {})[childName] ??= {};
-                }
-                let mtxLocal = ((((node.components ??= {}).ComponentTransform ??= [])[0] ??= {}).mtxLocal ??= {});
-                mtxLocal[toInternTransformation[gltfChannel.target.path]] =
-                    await this.getAnimationSequence(gltfAnimation.samplers[gltfChannel.sampler], gltfChannel.target.path);
-            }
-            const animation = _animationOut ?? new FudgeCore.AnimationGLTF();
-            animation.animationStructure = animationStructure;
-            animation.clearCache();
-            animation.name = gltfAnimation.name;
-            animation.calculateTotalTime();
-            if (animation instanceof FudgeCore.AnimationGLTF)
-                animation.url = this.#url;
-            if (!_animationOut) {
-                FudgeCore.Project.deregister(animation);
-                this.#resources[id] = animation;
-            }
-            return animation;
-        }
-        async getAnimationNew(_iAnimation, _animationOut) {
-            _iAnimation = this.getIndex(_iAnimation, this.#gltf.animations);
-            if (_iAnimation == -1)
-                return null;
-            const id = `${FudgeCore.Animation.name}|${_iAnimation}`;
-            if (!_animationOut && this.#resources[id])
-                return this.#resources[id];
-            const gltfAnimation = this.#gltf.animations?.[_iAnimation];
-            if (!gltfAnimation)
-                throw new Error(`${this}: Couldn't find animation with index ${_iAnimation}.`);
-            const gltfChannels = gltfAnimation.channels;
-            const channels = new Array(gltfChannels.length);
-            let duration = 0;
-            for (let i = 0; i < gltfChannels.length; i++) {
-                const gltfChannel = gltfChannels[i];
-                const gltfTarget = gltfChannel.target;
-                const gltfPath = gltfTarget.path;
-                if (gltfPath == "weights") {
-                    FudgeCore.Debug.warn(`${this}: Animation with index ${_iAnimation} has a target path of 'weights'. FUDGE does not support morph targets.`);
-                    continue;
-                }
-                const gltfNode = this.#gltf.nodes[gltfTarget.node];
-                if (!gltfNode)
-                    continue;
-                const path = `${gltfNode.path.map((_iNode) => `${this.#gltf.nodes[_iNode].name}`).join("/")}/components/ComponentTransform/0/mtxLocal/${toInternTransformationNew[gltfPath]}`;
-                const sampler = gltfAnimation.samplers[gltfChannel.sampler];
-                const interpolation = this.toInternInterpolation(sampler.interpolation);
-                const input = (await this.getFloat32Array(sampler.input)).map((_time) => _time * 1000);
-                duration = Math.max(duration, input[input.length - 1]);
-                const output = await this.getFloat32Array(sampler.output);
-                if (gltfPath == "rotation")
-                    channels[i] = new FudgeCore.AnimationSystem.AnimationChannelQuaternion(path, input, output, interpolation);
-                else
-                    channels[i] = new FudgeCore.AnimationSystem.AnimationChannelVector(path, input, output, interpolation);
-            }
-            const animation = new FudgeCore.AnimationSystem.Animation();
-            animation.name = gltfAnimation.name;
-            animation.channels = channels;
-            animation.duration = duration;
-            return animation;
-        }
-        async getMesh(_iMesh, _iPrimitive = 0, _meshOut) {
-            _iMesh = this.getIndex(_iMesh, this.#gltf.meshes);
-            if (_iMesh == -1)
-                return null;
-            const id = `${FudgeCore.MeshGLTF.name}|${_iMesh}|${_iPrimitive}`;
-            if (!_meshOut && this.#resources[id])
-                return this.#resources[id];
-            const gltfMesh = this.#gltf.meshes[_iMesh];
-            const gltfPrimitive = gltfMesh.primitives[_iPrimitive];
-            if (gltfPrimitive.indices == undefined)
-                FudgeCore.Debug.warn(`${this}: Mesh with index ${_iMesh} primitive ${_iPrimitive} has no indices. FUDGE does not support non-indexed meshes.`);
-            if (gltfPrimitive.attributes.POSITION == undefined)
-                FudgeCore.Debug.warn(`${this}: Mesh with index ${_iMesh} primitive ${_iPrimitive} has no position attribute. Primitive will be ignored.`);
-            if (gltfPrimitive.mode != undefined && gltfPrimitive.mode != GLTF.MESH_PRIMITIVE_MODE.TRIANGLES)
-                FudgeCore.Debug.warn(`${this}: Mesh with index ${_iMesh} primitive ${_iPrimitive} has topology type mode ${GLTF.MESH_PRIMITIVE_MODE[gltfPrimitive.mode]}. FUDGE only supports ${GLTF.MESH_PRIMITIVE_MODE[4]}.`);
-            checkMaxSupport(this, "TEXCOORD", 2);
-            checkMaxSupport(this, "COLOR", 1);
-            checkMaxSupport(this, "JOINTS", 1);
-            checkMaxSupport(this, "WEIGHTS", 1);
-            let positions, indices;
-            let normals, tangents;
-            let colors, textureUVs;
-            let bones, weights;
-            if (gltfPrimitive.indices != undefined) {
-                indices = await this.getVertexIndices(gltfPrimitive.indices);
-                for (let i = 0; i < indices.length; i += 3) {
-                    const temp = indices[i + 2];
-                    indices[i + 2] = indices[i + 0];
-                    indices[i + 0] = indices[i + 1];
-                    indices[i + 1] = temp;
-                }
-            }
-            else {
-                FudgeCore.Debug.warn(`${this}: Mesh with index ${_iMesh} primitive ${_iPrimitive} has no indices. FUDGE does not support non-indexed meshes.`);
-            }
-            if (gltfPrimitive.attributes.POSITION != undefined)
-                positions = await this.getFloat32Array(gltfPrimitive.attributes.POSITION);
-            else
-                FudgeCore.Debug.warn(`${this}: Mesh with index ${_iMesh} primitive ${_iPrimitive} has no position attribute. Primitive will be ignored.`);
-            if (gltfPrimitive.attributes.NORMAL != undefined)
-                normals = await this.getFloat32Array(gltfPrimitive.attributes.NORMAL);
-            if (gltfPrimitive.attributes.TANGENT != undefined)
-                tangents = await this.getFloat32Array(gltfPrimitive.attributes.TANGENT);
-            if (gltfPrimitive.attributes.TEXCOORD_1 != undefined)
-                textureUVs = await this.getFloat32Array(gltfPrimitive.attributes.TEXCOORD_1);
-            else if (gltfPrimitive.attributes.TEXCOORD_0 != undefined)
-                textureUVs = await this.getFloat32Array(gltfPrimitive.attributes.TEXCOORD_0);
-            if (gltfPrimitive.attributes.COLOR_0 != undefined)
-                colors = await this.getVertexColors(gltfPrimitive.attributes.COLOR_0);
-            if (gltfPrimitive.attributes.JOINTS_0 != undefined && gltfPrimitive.attributes.WEIGHTS_0 != undefined) {
-                bones = await this.getBoneIndices(gltfPrimitive.attributes.JOINTS_0);
-                weights = await this.getFloat32Array(gltfPrimitive.attributes.WEIGHTS_0);
-            }
-            const mesh = _meshOut ?? new FudgeCore.MeshGLTF();
-            mesh.name = gltfMesh.name;
-            if (mesh instanceof FudgeCore.MeshGLTF) {
-                mesh.iPrimitive = _iPrimitive;
-                mesh.url = this.#url;
-            }
-            if (_meshOut) {
-                _meshOut.clear();
-                _meshOut.faces = [];
-                _meshOut.vertices = new FudgeCore.Vertices();
-            }
-            if (!normals || !tangents) {
-                for (let iVector2 = 0, iVector3 = 0, iVector4 = 0; iVector3 < positions?.length; iVector2 += 2, iVector3 += 3, iVector4 += 4) {
-                    mesh.vertices.push(new FudgeCore.Vertex(new FudgeCore.Vector3(positions[iVector3 + 0], positions[iVector3 + 1], positions[iVector3 + 2]), textureUVs && new FudgeCore.Vector2(textureUVs[iVector2 + 0], textureUVs[iVector2 + 1]), normals && new FudgeCore.Vector3(normals[iVector3 + 0], normals[iVector3 + 1], normals[iVector3 + 2]), tangents && new FudgeCore.Vector4(tangents[iVector4 + 0], tangents[iVector4 + 1], tangents[iVector4 + 2], tangents[iVector4 + 3]), colors && new FudgeCore.Color(colors[iVector4 + 0], colors[iVector4 + 1], colors[iVector4 + 2], colors[iVector4 + 3]), bones && weights && [
-                        { index: bones[iVector4 + 0], weight: weights[iVector4 + 0] },
-                        { index: bones[iVector4 + 1], weight: weights[iVector4 + 1] },
-                        { index: bones[iVector4 + 2], weight: weights[iVector4 + 2] },
-                        { index: bones[iVector4 + 3], weight: weights[iVector4 + 3] }
-                    ]));
-                }
-                for (let iFaceVertexIndex = 0; iFaceVertexIndex < indices?.length; iFaceVertexIndex += 3) {
-                    try {
-                        mesh.faces.push(new FudgeCore.Face(mesh.vertices, indices[iFaceVertexIndex + 0], indices[iFaceVertexIndex + 1], indices[iFaceVertexIndex + 2]));
-                    }
-                    catch (_e) {
-                        FudgeCore.Debug.fudge("Face excluded", _e.message);
-                    }
-                }
-            }
-            const renderMesh = mesh.renderMesh;
-            renderMesh.positions = positions;
-            renderMesh.indices = indices;
-            renderMesh.normals = normals;
-            renderMesh.tangents = tangents;
-            renderMesh.textureUVs = textureUVs;
-            renderMesh.colors = colors;
-            renderMesh.bones = bones;
-            renderMesh.weights = weights;
-            if (!_meshOut) {
-                FudgeCore.Project.deregister(mesh);
-                this.#resources[id] = mesh;
-            }
-            return mesh;
-            function checkMaxSupport(_loader, _check, _max) {
-                if (Object.keys(gltfPrimitive.attributes).filter((_key) => _key.startsWith(_check)).length > _max)
-                    FudgeCore.Debug.warn(`${_loader}: Mesh with index ${_iMesh} primitive ${_iPrimitive} has more than ${_max} sets of '${_check}' associated with it. FUGDE only supports up to ${_max} ${_check} sets per primitive.`);
-            }
-        }
-        async getMaterial(_iMaterial, _materialOut, _skin = false) {
-            _iMaterial = this.getIndex(_iMaterial, this.#gltf.materials);
-            if (_iMaterial == -1)
-                return null;
-            const id = `${FudgeCore.Material.name}|${_iMaterial}`;
-            if (this.#resources[id] && !_materialOut)
-                return this.#resources[id];
-            const gltfMaterial = this.#gltf.materials[_iMaterial];
-            if (!gltfMaterial)
-                throw new Error(`${this}: Couldn't find material with index ${_iMaterial}.`);
-            const gltfBaseColorFactor = gltfMaterial.pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1, 1];
-            const gltfMetallicFactor = gltfMaterial.pbrMetallicRoughness?.metallicFactor ?? 1;
-            const gltfRoughnessFactor = gltfMaterial.pbrMetallicRoughness?.roughnessFactor ?? 1;
-            const gltfEmissiveFactor = gltfMaterial.emissiveFactor ?? [0, 0, 0];
-            const gltfBaseColorTexture = gltfMaterial.pbrMetallicRoughness?.baseColorTexture;
-            const gltfNormalTexture = gltfMaterial.normalTexture;
-            const diffuse = 1;
-            const specular = 1.8 * (1 - gltfRoughnessFactor) + 0.6 * gltfMetallicFactor;
-            const intensity = 0.7 * (1 - gltfRoughnessFactor) + gltfMetallicFactor;
-            const metallic = gltfMetallicFactor;
-            const isLit = gltfEmissiveFactor[0] > 0 || gltfEmissiveFactor[1] > 0 || gltfEmissiveFactor[2] > 0;
-            const color = new FudgeCore.Color(...gltfBaseColorFactor);
-            if (isLit)
-                color.add(new FudgeCore.Color(...gltfEmissiveFactor, 0));
-            const coat = gltfBaseColorTexture ?
-                isLit ? new FudgeCore.CoatTextured(color, await this.getTexture(gltfBaseColorTexture.index)) :
-                    gltfNormalTexture ?
-                        new FudgeCore.CoatRemissiveTexturedNormals(color, await this.getTexture(gltfBaseColorTexture.index), await this.getTexture(gltfNormalTexture.index), diffuse, specular, intensity, metallic) :
-                        new FudgeCore.CoatRemissiveTextured(color, await this.getTexture(gltfBaseColorTexture.index), diffuse, specular, intensity, metallic) :
-                isLit ? new FudgeCore.CoatColored(color) : new FudgeCore.CoatRemissive(color, diffuse, specular, intensity, metallic);
-            if (gltfMaterial.alphaCutoff != undefined)
-                coat.alphaClip = gltfMaterial.alphaCutoff;
-            let shader;
-            if (isLit) {
-                shader = gltfBaseColorTexture ?
-                    (_skin ? FudgeCore.ShaderLitTexturedSkin : FudgeCore.ShaderLitTextured) :
-                    (_skin ? FudgeCore.ShaderLitSkin : FudgeCore.ShaderLit);
-            }
-            else {
-                shader = gltfBaseColorTexture ?
-                    gltfNormalTexture ?
-                        (_skin ? FudgeCore.ShaderPhongTexturedNormalsSkin : FudgeCore.ShaderPhongTexturedNormals) :
-                        (_skin ? FudgeCore.ShaderPhongTexturedSkin : FudgeCore.ShaderPhongTextured) :
-                    (_skin ? FudgeCore.ShaderPhongSkin : FudgeCore.ShaderPhong);
-            }
-            const material = _materialOut ?? new FudgeCore.MaterialGLTF(gltfMaterial.name);
-            material.name = gltfMaterial.name;
-            material.coat = coat;
-            Reflect.set(material, "shaderType", shader);
-            if (material instanceof FudgeCore.MaterialGLTF)
-                material.url = this.#url;
-            if (!_materialOut) {
-                FudgeCore.Project.deregister(material);
-                this.#resources[id] = material;
-            }
-            return material;
-        }
-        async getTexture(_iTexture) {
-            const id = `${FudgeCore.Texture.name}|${_iTexture}`;
-            if (this.#resources[id])
-                return this.#resources[id];
-            const gltfTexture = this.#gltf.textures[_iTexture];
-            const gltfSampler = this.#gltf.samplers?.[gltfTexture.sampler];
-            const gltfImage = this.#gltf.images?.[gltfTexture.source];
-            if (gltfImage == undefined) {
-                FudgeCore.Debug.warn(`${this}: Texture with index ${_iTexture} has no image.`);
-                return FudgeCore.TextureDefault.color;
-            }
-            let url = new URL(gltfImage.uri, new URL(this.#url, FudgeCore.Project.baseURL)).toString();
-            if (!gltfImage.uri && gltfImage.bufferView) {
-                const gltfBufferView = this.#gltf.bufferViews[gltfImage.bufferView];
-                const buffer = await this.getBuffer(gltfBufferView.buffer);
-                const byteOffset = gltfBufferView.byteOffset || 0;
-                const byteLength = gltfBufferView.byteLength || 0;
-                url = URL.createObjectURL(new Blob([new Uint8Array(buffer, byteOffset, byteLength / Uint8Array.BYTES_PER_ELEMENT)], { type: gltfImage.mimeType }));
-            }
-            const texture = new FudgeCore.TextureImage();
-            await texture.load(url);
-            if (gltfSampler) {
-                gltfSampler.magFilter = gltfSampler.magFilter ?? WebGL2RenderingContext.NEAREST;
-                gltfSampler.minFilter = gltfSampler.minFilter ?? WebGL2RenderingContext.NEAREST;
-                if (gltfSampler.magFilter == WebGL2RenderingContext.NEAREST && gltfSampler.minFilter == WebGL2RenderingContext.NEAREST)
-                    texture.mipmap = FudgeCore.MIPMAP.CRISP;
-                else if (gltfSampler.magFilter == WebGL2RenderingContext.NEAREST && gltfSampler.minFilter == WebGL2RenderingContext.NEAREST_MIPMAP_LINEAR)
-                    texture.mipmap = FudgeCore.MIPMAP.MEDIUM;
-                else if (gltfSampler.magFilter == WebGL2RenderingContext.LINEAR && gltfSampler.minFilter == WebGL2RenderingContext.LINEAR_MIPMAP_LINEAR)
-                    texture.mipmap = FudgeCore.MIPMAP.BLURRY;
-                else
-                    FudgeCore.Debug.warn(`${this}: Texture with index ${_iTexture} has a magFilter and minFilter of '${getWebGLParameterName(gltfSampler.magFilter)}' and '${getWebGLParameterName(gltfSampler.minFilter)}' respectively. FUDGE only supports the following combinations: NEAREST and NEAREST | NEAREST and NEAREST_MIPMAP_LINEAR | LINEAR and LINEAR_MIPMAP_LINEAR.`);
-                gltfSampler.wrapS = gltfSampler.wrapS ?? WebGL2RenderingContext.REPEAT;
-                gltfSampler.wrapT = gltfSampler.wrapT ?? WebGL2RenderingContext.REPEAT;
-                if (gltfSampler.wrapS == WebGL2RenderingContext.REPEAT && gltfSampler.wrapT == WebGL2RenderingContext.REPEAT)
-                    texture.wrap = FudgeCore.WRAP.REPEAT;
-                else if (gltfSampler.wrapS == WebGL2RenderingContext.CLAMP_TO_EDGE && gltfSampler.wrapT == WebGL2RenderingContext.CLAMP_TO_EDGE)
-                    texture.wrap = FudgeCore.WRAP.CLAMP;
-                else if (gltfSampler.wrapS == WebGL2RenderingContext.MIRRORED_REPEAT && gltfSampler.wrapT == WebGL2RenderingContext.MIRRORED_REPEAT)
-                    texture.wrap = FudgeCore.WRAP.MIRROR;
-                else
-                    FudgeCore.Debug.warn(`${this}: Texture with index ${_iTexture} has a wrapS and wrapT of '${getWebGLParameterName(gltfSampler.wrapS)}' and '${getWebGLParameterName(gltfSampler.wrapT)}' respectively. FUDGE only supports the following combinations: REPEAT and REPEAT | CLAMP_TO_EDGE and CLAMP_TO_EDGE | MIRRORED_REPEAT and MIRRORED_REPEAT.`);
-            }
-            FudgeCore.Project.deregister(texture);
-            this.#resources[id] = texture;
-            return texture;
-        }
-        toString() {
-            return `${GLTFLoader.name} | ${this.#url}`;
-        }
-        async getNodeByIndex(_iNode, _cache) {
-            if (!_cache.nodes[_iNode]) {
-                const gltfNode = this.#gltf.nodes[_iNode];
-                const node = new FudgeCore.Node(gltfNode.name);
-                _cache.nodes[_iNode] = node;
-                if (gltfNode.children)
-                    for (const iNode of gltfNode.children)
-                        node.addChild(await this.getNodeByIndex(iNode, _cache));
-                if (gltfNode.matrix || gltfNode.rotation || gltfNode.scale || gltfNode.translation || gltfNode.isAnimated) {
-                    node.addComponent(new FudgeCore.ComponentTransform());
-                    if (gltfNode.matrix) {
-                        node.mtxLocal.fromArray(gltfNode.matrix);
-                    }
-                    else {
-                        if (gltfNode.translation) {
-                            const translation = FudgeCore.Recycler.get(FudgeCore.Vector3);
-                            translation.fromArray(gltfNode.translation);
-                            node.mtxLocal.translation = translation;
-                            FudgeCore.Recycler.store(translation);
-                        }
-                        if (gltfNode.rotation) {
-                            const rotation = FudgeCore.Recycler.get(FudgeCore.Quaternion);
-                            rotation.fromArray(gltfNode.rotation);
-                            node.mtxLocal.rotation = rotation;
-                            FudgeCore.Recycler.store(rotation);
-                        }
-                        if (gltfNode.scale) {
-                            const scale = FudgeCore.Recycler.get(FudgeCore.Vector3);
-                            scale.fromArray(gltfNode.scale);
-                            node.mtxLocal.scaling = scale;
-                            FudgeCore.Recycler.store(scale);
-                        }
-                    }
-                }
-                if (gltfNode.camera != undefined) {
-                    node.addComponent(await this.getCameraByIndex(gltfNode.camera));
-                }
-                if (gltfNode.mesh != undefined) {
-                    const gltfMesh = this.#gltf.meshes?.[gltfNode.mesh];
-                    const subComponents = [];
-                    for (let iPrimitive = 0; iPrimitive < gltfMesh.primitives.length; iPrimitive++) {
-                        const cmpMesh = new FudgeCore.ComponentMesh(await this.getMesh(gltfNode.mesh, iPrimitive));
-                        const isSkin = gltfNode.skin != undefined;
-                        if (isSkin)
-                            cmpMesh.skeleton = await this.getSkeletonByIndex(gltfNode.skin, _cache);
-                        let cmpMaterial;
-                        const iMaterial = gltfMesh.primitives?.[iPrimitive]?.material;
-                        if (iMaterial == undefined) {
-                            cmpMaterial = new FudgeCore.ComponentMaterial(isSkin ?
-                                GLTFLoader.defaultSkinMaterial :
-                                GLTFLoader.defaultMaterial);
-                        }
-                        else {
-                            cmpMaterial = new FudgeCore.ComponentMaterial(await this.getMaterial(iMaterial, null, isSkin));
-                            const gltfMaterial = this.#gltf.materials[iMaterial];
-                            if (gltfMaterial)
-                                cmpMaterial.sortForAlpha = gltfMaterial.alphaMode == "BLEND";
-                        }
-                        subComponents.push([cmpMesh, cmpMaterial]);
-                    }
-                    if (subComponents.length == 1) {
-                        node.addComponent(subComponents[0][0]);
-                        node.addComponent(subComponents[0][1]);
-                    }
-                    else {
-                        subComponents.forEach(([_cmpMesh, _cmpMaterial], _i) => {
-                            const nodePart = new FudgeCore.Node(`${node.name}_Primitive${_i}`);
-                            nodePart.addComponent(_cmpMesh);
-                            nodePart.addComponent(_cmpMaterial);
-                            node.addChild(nodePart);
-                        });
-                    }
-                }
-            }
-            return _cache.nodes[_iNode];
-        }
-        async getSkeletonByIndex(_iSkeleton, _cache) {
-            if (!_cache.skeletons[_iSkeleton]) {
-                const gltfSkin = this.#gltf.skins[_iSkeleton];
-                const bones = [];
-                let mtxData;
-                if (gltfSkin.inverseBindMatrices != undefined)
-                    mtxData = await this.getFloat32Array(gltfSkin.inverseBindMatrices);
-                const mtxDataSpan = 16;
-                const mtxBindInverses = [];
-                for (let iBone = 0; iBone < gltfSkin.joints.length; iBone++) {
-                    let mtxBindInverse;
-                    if (mtxData)
-                        mtxBindInverse = new FudgeCore.Matrix4x4(mtxData.slice(iBone * mtxDataSpan, (iBone + 1) * mtxDataSpan));
-                    bones.push(await this.getNodeByIndex(gltfSkin.joints[iBone], _cache));
-                    mtxBindInverses.push(mtxBindInverse);
-                }
-                _cache.skeletons[_iSkeleton] = new FudgeCore.ComponentSkeleton(bones, mtxBindInverses);
-            }
-            return _cache.skeletons[_iSkeleton];
-        }
-        async getCameraByIndex(_iCamera) {
-            const gltfCamera = this.#gltf.cameras[_iCamera];
-            const camera = new FudgeCore.ComponentCamera();
-            if (gltfCamera.perspective)
-                camera.projectCentral(gltfCamera.perspective.aspectRatio, gltfCamera.perspective.yfov * FudgeCore.Calc.rad2deg, null, gltfCamera.perspective.znear, gltfCamera.perspective.zfar);
-            else
-                camera.projectOrthographic(-gltfCamera.orthographic.xmag, gltfCamera.orthographic.xmag, -gltfCamera.orthographic.ymag, gltfCamera.orthographic.ymag);
-            return camera;
-        }
-        getIndex(_nameOrIndex, _array) {
-            let index = typeof _nameOrIndex == "number" ?
-                _nameOrIndex :
-                _array.findIndex(_object => _object.name == _nameOrIndex);
-            if (index == -1) {
-                let arrayName = Object.entries(this.#gltf).find(([_key, _value]) => _value == _array)?.[0];
-                FudgeCore.Debug.error(`${this}: Couldn't find name '${_nameOrIndex}' in glTF ${arrayName}.`);
-            }
-            return index;
-        }
-        async getBoneIndices(_iAccessor) {
-            const array = await this.getBufferData(_iAccessor);
-            const componentType = this.#gltf.accessors[_iAccessor]?.componentType;
-            if (componentType == GLTF.COMPONENT_TYPE.UNSIGNED_BYTE)
-                return array;
-            if (componentType == GLTF.COMPONENT_TYPE.UNSIGNED_SHORT) {
-                FudgeCore.Debug.log(`${this}: Bone indices are stored as '${GLTF.COMPONENT_TYPE[GLTF.COMPONENT_TYPE.UNSIGNED_SHORT]}'. FUDGE will convert them to '${GLTF.COMPONENT_TYPE[GLTF.COMPONENT_TYPE.UNSIGNED_BYTE]}'. FUDGE only supports skeletons with up to 256 bones, so make sure your skeleton has no more than 256 bones.`);
-                return Uint8Array.from(array);
-            }
-            throw new Error(`${this}: Invalid component type '${GLTF.COMPONENT_TYPE[componentType]}' for bone indices. Expected '${GLTF.COMPONENT_TYPE[GLTF.COMPONENT_TYPE.UNSIGNED_BYTE]}' or '${GLTF.COMPONENT_TYPE[GLTF.COMPONENT_TYPE.UNSIGNED_SHORT]}'.`);
-        }
-        async getFloat32Array(_iAccessor) {
-            const array = await this.getBufferData(_iAccessor);
-            const gltfAccessor = this.#gltf.accessors[_iAccessor];
-            if (gltfAccessor.componentType == GLTF.COMPONENT_TYPE.FLOAT)
-                return array;
-            if (gltfAccessor.normalized) {
-                switch (gltfAccessor.componentType) {
-                    case GLTF.COMPONENT_TYPE.BYTE:
-                        return Float32Array.from(array, _value => Math.max(_value / 127, -1));
-                    case GLTF.COMPONENT_TYPE.UNSIGNED_BYTE:
-                        return Float32Array.from(array, _value => _value / 255);
-                    case GLTF.COMPONENT_TYPE.SHORT:
-                        return Float32Array.from(array, _value => Math.max(_value / 32767, -1));
-                    case GLTF.COMPONENT_TYPE.UNSIGNED_SHORT:
-                        return Float32Array.from(array, _value => _value / 65535);
-                    default:
-                        throw new Error(`${this}: Invalid component type '${GLTF.COMPONENT_TYPE[gltfAccessor.componentType]}' for normalized accessor.`);
-                }
-            }
-            FudgeCore.Debug.warn(`${this}: Expected component type '${GLTF.COMPONENT_TYPE[GLTF.COMPONENT_TYPE.FLOAT]}' but was '${GLTF.COMPONENT_TYPE[gltfAccessor?.componentType]}'.`);
-            return Float32Array.from(array);
-        }
-        async getVertexIndices(_iAccessor) {
-            const array = await this.getBufferData(_iAccessor);
-            const gltfAccessor = this.#gltf.accessors[_iAccessor];
-            if (gltfAccessor.componentType == GLTF.COMPONENT_TYPE.UNSIGNED_SHORT)
-                return array;
-            if (gltfAccessor.count > 65535 && gltfAccessor.type == "SCALAR")
-                throw new Error(`${this}: File includes a mesh with more than 65535 vertices. FUDGE does not support meshes with more than 65535 vertices.`);
-            if (gltfAccessor.componentType == GLTF.COMPONENT_TYPE.UNSIGNED_BYTE || gltfAccessor.componentType == GLTF.COMPONENT_TYPE.UNSIGNED_INT)
-                return Uint16Array.from(array);
-            FudgeCore.Debug.warn(`${this}: Expected an unsigned integer component type but was '${GLTF.COMPONENT_TYPE[this.#gltf.accessors[_iAccessor]?.componentType]}'.`);
-            return Uint16Array.from(array);
-        }
-        async getVertexColors(_iAccessor) {
-            const array = await this.getFloat32Array(_iAccessor);
-            const gltfAccessor = this.#gltf.accessors[_iAccessor];
-            if (gltfAccessor.type == GLTF.ACCESSOR_TYPE.VEC3) {
-                const rgbaArray = new Float32Array(array.length * 4 / 3);
-                for (let iVec3 = 0, iVec4 = 0; iVec3 < array.length; iVec3 += 3, iVec4 += 4) {
-                    rgbaArray[iVec4] = array[iVec3];
-                    rgbaArray[iVec4 + 1] = array[iVec3 + 1];
-                    rgbaArray[iVec4 + 2] = array[iVec3 + 2];
-                    rgbaArray[iVec4 + 3] = 1;
-                }
-                return rgbaArray;
-            }
-            return array;
-        }
-        async getBufferData(_iAccessor) {
-            const gltfAccessor = this.#gltf.accessors[_iAccessor];
-            if (!gltfAccessor)
-                throw new Error(`${this}: Couldn't find accessor with index ${_iAccessor}.`);
-            let array;
-            const componentType = gltfAccessor.componentType;
-            const accessorType = gltfAccessor.type;
-            if (gltfAccessor.bufferView != undefined)
-                array = await this.getBufferViewData(this.#gltf.bufferViews[gltfAccessor.bufferView], gltfAccessor.byteOffset, componentType, accessorType);
-            if (gltfAccessor.sparse) {
-                const gltfBufferViewIndices = this.#gltf.bufferViews[gltfAccessor.sparse.indices.bufferView];
-                const gltfBufferViewValues = this.#gltf.bufferViews[gltfAccessor.sparse.values.bufferView];
-                if (!gltfBufferViewIndices || !gltfBufferViewValues)
-                    throw new Error(`${this}: Couldn't find buffer views for sparse indices or values of accessor with index ${_iAccessor}.`);
-                const arrayIndices = await this.getBufferViewData(gltfBufferViewIndices, gltfAccessor.sparse.indices.byteOffset, gltfAccessor.sparse.indices.componentType, GLTF.ACCESSOR_TYPE.SCALAR);
-                const arrayValues = await this.getBufferViewData(gltfBufferViewValues, gltfAccessor.sparse.values.byteOffset, componentType, accessorType);
-                const accessorTypeLength = toAccessorTypeLength[gltfAccessor.type];
-                if (gltfAccessor.bufferView == undefined)
-                    array = new toArrayConstructor[gltfAccessor.componentType](gltfAccessor.count * accessorTypeLength);
-                for (let i = 0; i < gltfAccessor.sparse.count; i++) {
-                    array.set(arrayValues.slice(i * accessorTypeLength, (i + 1) * accessorTypeLength), arrayIndices[i] * accessorTypeLength);
-                }
-            }
-            return array;
-        }
-        async getBufferViewData(_bufferView, _byteOffset, _componentType, _accessorType) {
-            const buffer = await this.getBuffer(_bufferView.buffer);
-            const byteOffset = (_bufferView.byteOffset ?? 0) + (_byteOffset ?? 0);
-            const byteLength = _bufferView.byteLength ?? 0;
-            const byteStride = _bufferView.byteStride;
-            const arrayConstructor = toArrayConstructor[_componentType];
-            const array = new arrayConstructor(buffer, byteOffset, byteLength / arrayConstructor.BYTES_PER_ELEMENT);
-            if (byteStride != undefined) {
-                const nComponentsPerElement = toAccessorTypeLength[_accessorType];
-                const nElements = byteLength / byteStride;
-                const stride = byteStride / arrayConstructor.BYTES_PER_ELEMENT;
-                const newArray = new arrayConstructor(nElements * nComponentsPerElement);
-                for (let iNewElement = 0; iNewElement < nElements; iNewElement++) {
-                    const iElement = iNewElement * stride;
-                    for (let iComponent = 0; iComponent < nComponentsPerElement; iComponent++)
-                        newArray[iNewElement * nComponentsPerElement + iComponent] = array[iElement + iComponent];
-                }
-                return newArray;
-            }
-            return array;
-        }
-        async getBuffer(_iBuffer) {
-            const gltfBuffer = this.#gltf.buffers[_iBuffer];
-            if (!gltfBuffer)
-                throw new Error(`${this}: Couldn't find buffer with index ${_iBuffer}.`);
-            if (!this.#buffers)
-                this.#buffers = [];
-            if (!this.#buffers[_iBuffer]) {
-                const response = await fetch(new URL(gltfBuffer.uri, new URL(this.#url, FudgeCore.Project.baseURL)));
-                this.#buffers[_iBuffer] = await response.arrayBuffer();
-            }
-            return this.#buffers[_iBuffer];
-        }
-        async getAnimationSequence(_sampler, _transformationType) {
-            const input = await this.getFloat32Array(_sampler.input);
-            const output = await this.getFloat32Array(_sampler.output);
-            const millisPerSecond = 1000;
-            const isRotation = _transformationType == "rotation";
-            const vectorLength = isRotation ? 4 : 3;
-            const propertyType = isRotation ? FudgeCore.Quaternion : FudgeCore.Vector3;
-            const interpolation = this.toInternInterpolation(_sampler.interpolation);
-            const isCubic = interpolation == FudgeCore.ANIMATION_INTERPOLATION.CUBIC;
-            const vectorsPerInput = isCubic ? 3 : 1;
-            const sequence = [];
-            for (let iInput = 0; iInput < input.length; iInput++) {
-                const iOutput = iInput * vectorsPerInput * vectorLength + (isCubic ? vectorLength : 0);
-                const iOutputInTangent = iOutput - vectorLength;
-                const iOutputOutTangent = iOutput + vectorLength;
-                const time = millisPerSecond * input[iInput];
-                let value = new propertyType(output[iOutput + 0], output[iOutput + 1], output[iOutput + 2], output[iOutput + 3]);
-                let slopeIn;
-                let slopeOut;
-                if (isCubic) {
-                    slopeIn = new propertyType(output[iOutputInTangent + 0], output[iOutputInTangent + 1], output[iOutputInTangent + 2], output[iOutputInTangent + 3]);
-                    slopeOut = new propertyType(output[iOutputOutTangent + 0], output[iOutputOutTangent + 1], output[iOutputOutTangent + 2], output[iOutputOutTangent + 3]);
-                }
-                sequence.push(new FudgeCore.AnimationKey(time, value, interpolation, slopeIn, slopeOut));
-            }
-            return new FudgeCore.AnimationSequence(sequence, isRotation ? FudgeCore.Quaternion : FudgeCore.Vector3);
-        }
-        toInternInterpolation(_interpolation) {
-            switch (_interpolation) {
-                case "LINEAR":
-                    return FudgeCore.ANIMATION_INTERPOLATION.LINEAR;
-                case "STEP":
-                    return FudgeCore.ANIMATION_INTERPOLATION.CONSTANT;
-                case "CUBICSPLINE":
-                    return FudgeCore.ANIMATION_INTERPOLATION.CUBIC;
-                default:
-                    if (_interpolation != undefined)
-                        FudgeCore.Debug.warn(`${this}: Unknown interpolation type ${_interpolation}.`);
-                    return FudgeCore.ANIMATION_INTERPOLATION.LINEAR;
-            }
-        }
-    }
-    FudgeCore.GLTFLoader = GLTFLoader;
-    function getWebGLParameterName(_value) {
-        return Object.keys(WebGL2RenderingContext).find(_key => Reflect.get(WebGL2RenderingContext, _key) == _value);
-    }
-    const toInternTransformation = {
-        "translation": "translation",
-        "rotation": "rotation",
-        "scale": "scaling"
-    };
-    const toInternTransformationNew = {
-        "translation": "translation",
-        "rotation": "quaternion",
-        "scale": "scaling"
-    };
-    const toAccessorTypeLength = {
-        "SCALAR": 1,
-        "VEC2": 2,
-        "VEC3": 3,
-        "VEC4": 4,
-        "MAT2": 4,
-        "MAT3": 9,
-        "MAT4": 16
-    };
-    const toArrayConstructor = {
-        [GLTF.COMPONENT_TYPE.UNSIGNED_BYTE]: Uint8Array,
-        [GLTF.COMPONENT_TYPE.BYTE]: Int8Array,
-        [GLTF.COMPONENT_TYPE.UNSIGNED_SHORT]: Uint16Array,
-        [GLTF.COMPONENT_TYPE.SHORT]: Int16Array,
-        [GLTF.COMPONENT_TYPE.UNSIGNED_INT]: Uint32Array,
-        [GLTF.COMPONENT_TYPE.FLOAT]: Float32Array
-    };
+            return MaterialPropertyTextureToon = _classThis;
+        })();
+        Experimental.MaterialPropertyTextureToon = MaterialPropertyTextureToon;
+    })(Experimental = FudgeCore.Experimental || (FudgeCore.Experimental = {}));
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
@@ -16578,7 +13274,7 @@ uniform float u_fBias;
 uniform float u_fAttenuationConstant;
 uniform float u_fAttenuationLinear;
 uniform float u_fAttenuationQuadratic;
-uniform vec2 u_vctResolution;
+uniform vec4 u_vctViewport;
 uniform vec3 u_vctCamera;
 // uniform mat4 u_mtxViewProjectionInverse;
 
@@ -16634,14 +13330,15 @@ void main() {
   vec2 vctRandom = normalize(texture(u_texNoise, v_vctTexture).xy * 2.0 - 1.0);
   float fDepth = (length(vctPosition - u_vctCamera) - u_fNear) / (u_fFar - u_fNear); // linear euclidean depth in range [0,1], when changing to view space, don't subtract camera position
   float fKernelRadius = u_fSampleRadius * (1.0 - fDepth);
+  vec2 vctResolution = u_vctViewport.zw;
 
   float fOcclusion = 0.0;
   for (int i = 0; i < 4; ++i) {
     vec2 vctK1 = reflect(kernel[i], vctRandom);
     vec2 vctK2 = vec2(vctK1.x * sin45 - vctK1.y * sin45, vctK1.x * sin45 + vctK1.y * sin45);
 
-    vctK1 /= u_vctResolution;
-    vctK2 /= u_vctResolution;
+    vctK1 /= vctResolution;
+    vctK2 /= vctResolution;
 
     vctK1 *= fKernelRadius;
     vctK2 *= fKernelRadius;
@@ -16674,7 +13371,7 @@ uniform int u_iMode; // 0: extract, 1: downsample, 2: upsample, 3: apply
 uniform float u_fThreshold;
 uniform float u_fIntensity;
 uniform float u_fHighlightDesaturation;
-uniform vec2 u_vctTexel;
+uniform vec2 u_vctHalfTexel;
 
 uniform sampler2D u_texSource;
 
@@ -16729,23 +13426,23 @@ vec3 extract(vec2 _vctTexture) {
 
 vec4 downsample(vec2 _vctTexture) {
   vec4 sum = texture(u_texSource, _vctTexture) * 4.0;
-  sum += texture(u_texSource, _vctTexture - u_vctTexel.xy);
-  sum += texture(u_texSource, _vctTexture + u_vctTexel.xy);
-  sum += texture(u_texSource, _vctTexture + vec2(u_vctTexel.x, -u_vctTexel.y));
-  sum += texture(u_texSource, _vctTexture - vec2(u_vctTexel.x, -u_vctTexel.y));
+  sum += texture(u_texSource, _vctTexture - u_vctHalfTexel.xy);
+  sum += texture(u_texSource, _vctTexture + u_vctHalfTexel.xy);
+  sum += texture(u_texSource, _vctTexture + vec2(u_vctHalfTexel.x, -u_vctHalfTexel.y));
+  sum += texture(u_texSource, _vctTexture - vec2(u_vctHalfTexel.x, -u_vctHalfTexel.y));
 
   return sum / 8.0;
 }
 
 vec4 upsample(vec2 _vctTexture) {
-  vec4 sum = texture(u_texSource, _vctTexture + vec2(-u_vctTexel.x * 2.0, 0.0));
-  sum += texture(u_texSource, _vctTexture + vec2(-u_vctTexel.x, u_vctTexel.y)) * 2.0;
-  sum += texture(u_texSource, _vctTexture + vec2(0.0, u_vctTexel.y * 2.0));
-  sum += texture(u_texSource, _vctTexture + vec2(u_vctTexel.x, u_vctTexel.y)) * 2.0;
-  sum += texture(u_texSource, _vctTexture + vec2(u_vctTexel.x * 2.0, 0.0));
-  sum += texture(u_texSource, _vctTexture + vec2(u_vctTexel.x, -u_vctTexel.y)) * 2.0;
-  sum += texture(u_texSource, _vctTexture + vec2(0.0, -u_vctTexel.y * 2.0));
-  sum += texture(u_texSource, _vctTexture + vec2(-u_vctTexel.x, -u_vctTexel.y)) * 2.0;
+  vec4 sum = texture(u_texSource, _vctTexture + vec2(-u_vctHalfTexel.x * 2.0, 0.0));
+  sum += texture(u_texSource, _vctTexture + vec2(-u_vctHalfTexel.x, u_vctHalfTexel.y)) * 2.0;
+  sum += texture(u_texSource, _vctTexture + vec2(0.0, u_vctHalfTexel.y * 2.0));
+  sum += texture(u_texSource, _vctTexture + vec2(u_vctHalfTexel.x, u_vctHalfTexel.y)) * 2.0;
+  sum += texture(u_texSource, _vctTexture + vec2(u_vctHalfTexel.x * 2.0, 0.0));
+  sum += texture(u_texSource, _vctTexture + vec2(u_vctHalfTexel.x, -u_vctHalfTexel.y)) * 2.0;
+  sum += texture(u_texSource, _vctTexture + vec2(0.0, -u_vctHalfTexel.y * 2.0));
+  sum += texture(u_texSource, _vctTexture + vec2(-u_vctHalfTexel.x, -u_vctHalfTexel.y)) * 2.0;
   return sum / 12.0;
 }
 
@@ -16841,14 +13538,13 @@ void main() {
 * @authors Jonas Plotzky, HFU, 2023
 */
 precision mediump float;
-precision highp int;
 
-uniform mat4 u_mtxMeshToWorld; // u_mtxModel
+uniform mat4 u_mtxModel;
 
-layout(std140) uniform Camera {
-  mat4 u_mtxWorldToCamera; // u_mtxView
+layout(std140) uniform View {
+  mat4 u_mtxView;
   mat4 u_mtxProjection; 
-  mat4 u_mtxWorldToView; // u_mtxViewProjection
+  mat4 u_mtxViewProjection;
   vec3 u_vctCamera;
 };
 
@@ -16862,7 +13558,7 @@ layout(location = 0) in vec3 a_vctPosition;
 #endif
 
 void main() {
-  gl_Position = u_mtxWorldToView * u_mtxMeshToWorld * vec4(a_vctPosition, 1.0);
+  gl_Position = u_mtxViewProjection * u_mtxModel * vec4(a_vctPosition, 1.0);
 
   #if defined(TEXTURE)
 
@@ -17166,12 +13862,12 @@ void main() {
 * Renders for Raycasting
 * @authors Jirka Dell'Oro-Friedl, HFU, 2019
 */
-uniform mat4 u_mtxMeshToWorld; // u_mtxModel
+uniform mat4 u_mtxModel; // u_mtxModel
 
-layout(std140) uniform Camera {
-  mat4 u_mtxWorldToCamera; // u_mtxView
+layout(std140) uniform View {
+  mat4 u_mtxView;
   mat4 u_mtxProjection; 
-  mat4 u_mtxWorldToView; // u_mtxViewProjection
+  mat4 u_mtxViewProjection;
   vec3 u_vctCamera;
 };
 
@@ -17185,7 +13881,7 @@ layout(location = 0) in vec3 a_vctPosition;
 #endif
 
 void main() {
-  gl_Position = u_mtxWorldToView * u_mtxMeshToWorld * vec4(a_vctPosition, 1.0);
+  gl_Position = u_mtxViewProjection * u_mtxModel * vec4(a_vctPosition, 1.0);
 
   #if defined(TEXTURE)
 
@@ -17198,7 +13894,7 @@ precision mediump float;
 precision highp int;
 /**
  * Creates a fullscreen triangle which cotains the screen quad and sets the texture coordinates accordingly.
- * @authors Roland Heer, HFU, 2023 | Jirka Dell'Oro-Friedl, HFU, 2023 | Jonas Plotzky, HFU, 2023
+ * @authors Roland Heer, HFU, 2023 | Jirka Dell'Oro-Friedl, HFU, 2023 | Jonas Plotzky, HFU, 2023-2026
  *
  *  2  3 .
  *       .  .
@@ -17216,6 +13912,8 @@ precision highp int;
  */
 
 // uniform vec2 u_vctResolution;
+uniform vec2 u_vctFramebufferSize; // the size of the bound framebuffer
+uniform vec4 u_vctViewport; // the portion of the buffer to render to (x, y, width, height)
 
 out vec2 v_vctTexture;
 
@@ -17230,6 +13928,8 @@ void main() {
   float y = float((gl_VertexID / 2) * 4); // 0, 0, 4
   gl_Position = vec4(x - 1.0, y - 1.0, 0.0, 1.0); // (-1, -1), (3, -1), (-1, 3)
   v_vctTexture = vec2(x / 2.0, y / 2.0);  // (0, 0), (2, 0), (0, 2) -> interpolation will yield (0, 0), (1, 0), (0, 1) as the positions are double the size of the screen
+  v_vctTexture = (v_vctTexture * u_vctViewport.zw + u_vctViewport.xy) / u_vctFramebufferSize; // adjust texture coordinates to viewport within the buffer
+  // TODO: using a sub-region of the framebuffer we need to clamp uvs to the edges of the viewport when sampling neighboring pixels in the fragment shaders, if this causes artifacts we need to manually clamp to the viewport bounds.
 
   // #ifdef SAMPLE
 
@@ -17250,12 +13950,16 @@ void main() {
 precision mediump float;
 precision highp int;
 
-layout(std140) uniform Node {
-  uniform mat4 u_mtxMeshToWorld; // u_mtxModel
-  uniform mat3 u_mtxPivot; // texture pivot matrix
-  uniform vec4 u_vctColorPrimary; // component material color
+layout(std140) uniform Object {
+  // transform data
+  uniform mat4 u_mtxModel;
 
+  // surface instance data
+  uniform mat3 u_mtxPivot; // texture pivot matrix
+  uniform vec4 u_vctObjectColor; // component material color
   uniform uint u_iBlendMode;
+
+  // particle system data
   uniform float u_fParticleSystemDuration;
   uniform float u_fParticleSystemSize;
   uniform float u_fParticleSystemTime;
@@ -17264,15 +13968,15 @@ layout(std140) uniform Node {
   uniform bool u_bFaceCameraRestrict;
 };
 
-layout(std140) uniform Camera {
-  mat4 u_mtxWorldToCamera; // u_mtxView
+layout(std140) uniform View {
+  mat4 u_mtxView;
   mat4 u_mtxProjection; 
-  mat4 u_mtxWorldToView; // u_mtxViewProjection
+  mat4 u_mtxViewProjection;
   vec3 u_vctCamera;
 };
 
 layout(std140) uniform Material {
-  uniform vec4 u_vctColor;
+  uniform vec4 u_vctMaterialColor;
 
   uniform float u_fDiffuse;
   uniform float u_fSpecular;
@@ -17328,11 +14032,13 @@ layout(location = 2) out vec4 vctFragNormal;
     vec4 vctColor;
     mat4 mtxShape;
     mat4 mtxShapeInverse;
+    float fShadowIndex; // -1 = no shadow, otherwise index in shadow array
   };
 
   #define MAX_LIGHTS_DIRECTIONAL 15u
   #define MAX_LIGHTS_POINT 100u
   #define MAX_LIGHTS_SPOT 100u
+  #define SHADOW_TEXTURE_LAYERS 20u // dir/spot = 1 slot, point = 6 slots
 
   layout(std140) uniform Lights { // TODO: put ambient color in header
     uint u_nLightsDirectional;
@@ -17345,16 +14051,31 @@ layout(location = 2) out vec4 vctFragNormal;
     Light u_spot[MAX_LIGHTS_SPOT];
   };
 
+  struct ShadowParameters {
+    float fBias;
+    float fNormalBias;
+    float fFilterScale; // scales the shadow kernel for blurrier shadows
+    float fMaxDistance;
+    float fFadeDistance;
+  };
+
+  layout(std140) uniform Shadows {
+    float u_fShadowTexelSize; // used for biasing
+    uint u_iShadowSampleCount; // used for pcf sampling
+    vec4 u_fShadowKernel[32];
+
+    mat4 u_mtxShadows[SHADOW_TEXTURE_LAYERS]; // light space view projection matrices
+    ShadowParameters u_shadowParameters[SHADOW_TEXTURE_LAYERS];
+  };
+
   /**
    * _vctLight: direction from position to light
    * _vctView: direction from position to camera
    * _vctNormal: surface normal at position
    * _vctColor: color of the light
    */
-  void illuminateDirected(vec3 _vctLightDirection, vec3 _vctViewDirection, vec3 _vctNormal, vec3 _vctColor, inout vec3 _vctDiffuse, inout vec3 _vctSpecular) {
-    vec3 vctLightDirection = normalize(_vctLightDirection);
-
-    float fDiffuse = dot(_vctNormal, vctLightDirection);
+  void illuminateDirected(vec3 _vctLightDirection, vec3 _vctViewDirection, vec3 _vctNormal, vec3 _vctColor, float _fAttenuation, inout vec3 _vctDiffuse, inout vec3 _vctSpecular) {
+    float fDiffuse = dot(_vctNormal, _vctLightDirection);
 
     if(fDiffuse > 0.0) {
 
@@ -17364,13 +14085,13 @@ layout(location = 2) out vec4 vctFragNormal;
 
       #endif
 
-      _vctDiffuse += u_fDiffuse * fDiffuse * _vctColor;
+      _vctDiffuse += u_fDiffuse * fDiffuse * _vctColor * _fAttenuation;
 
       if(u_fSpecular <= 0.0 || u_fIntensity <= 0.0)
         return;
       
       //BLINN-Phong Shading
-      vec3 halfwayDir = normalize(vctLightDirection + _vctViewDirection);
+      vec3 halfwayDir = normalize(_vctLightDirection + _vctViewDirection);
       float factor = fDiffuse;                  // Factor for smoothing out transition from surface facing the lightsource to surface facing away from the lightsource
       factor = 1.0 - (pow(factor - 1.0, 8.0));  // The factor is altered in order to clearly see the specular highlight even at steep angles, while still preventing artifacts
 
@@ -17382,7 +14103,7 @@ layout(location = 2) out vec4 vctFragNormal;
 
       #endif
 
-      _vctSpecular += fSpecular * u_fIntensity * _vctColor;
+      _vctSpecular += fSpecular * u_fIntensity * _vctColor * _fAttenuation;
     }
   }
 
@@ -17400,6 +14121,59 @@ layout(location = 2) out vec4 vctFragNormal;
   uniform sampler2D u_texNormal;
   in vec3 v_vctTangent;
   in vec3 v_vctBitangent;
+
+#endif
+
+#if defined(SHADOW)
+
+  uniform mediump sampler2DArrayShadow u_texShadowMap;
+
+  int getCubeFace(vec3 _dirFromLight) {
+    vec3 a = abs(_dirFromLight);
+
+    if (a.x >= a.y && a.x >= a.z)
+      return _dirFromLight.x > 0.0 ? 0 : 1; // +X, -X
+
+    if (a.y >= a.z)
+      return _dirFromLight.y > 0.0 ? 2 : 3; // +Y, -Y
+
+    return _dirFromLight.z > 0.0 ? 4 : 5;   // +Z, -Z
+  }
+
+  float quickHash(vec2 _pos) {
+	  const vec3 magic = vec3(0.06711056f, 0.00583715f, 52.9829189f);
+	  return fract(magic.z * fract(dot(_pos, magic.xy)));
+  }
+
+  float sampleShadow(mediump sampler2DArrayShadow _sampler, int _iShadowIndex, mat4 _mtxShadow, ShadowParameters _shadowParameters, vec3 _vctPosition, vec3 _vctNormal, vec3 _vctLightDirection) { // TODO: the biasing in this function might only be applicable to directional lights, check point and spot shadows
+    // biasing from godot directional shadow
+
+    vec3 fBias = _vctNormal * _shadowParameters.fNormalBias; // calculate normal bias
+    fBias -= _vctLightDirection * dot(_vctLightDirection, fBias); // remove component of normal bias in the direction of the light
+    fBias += _vctLightDirection * _shadowParameters.fBias; // add constant bias in the direction to the light
+
+    vec4 vctPosition = _mtxShadow * vec4(_vctPosition + fBias, 1.0);
+    vec3 vctShadowCoord = vctPosition.xyz / vctPosition.w;
+
+    // filtering from godot shadow
+
+    if (u_iShadowSampleCount == 0u) 
+      return texture(_sampler, vec4(vctShadowCoord.xy, float(_iShadowIndex), vctShadowCoord.z));
+
+    mat2 mtxDiskRotation;
+    {
+      float r = quickHash(gl_FragCoord.xy) * 2.0 * 3.14159265; // random rotation based on screen position to reduce banding artifacts
+      float sr = sin(r);
+      float cr = cos(r);
+      mtxDiskRotation = mat2(vec2(cr, -sr), vec2(sr, cr));
+    }
+
+    float fAverage = 0.0;
+    for (uint i = 0u; i < u_iShadowSampleCount; i++) 
+      fAverage += texture(_sampler, vec4(vctShadowCoord.xy + u_fShadowTexelSize * _shadowParameters.fFilterScale * (mtxDiskRotation * u_fShadowKernel[i].xy), float(_iShadowIndex), vctShadowCoord.z));
+
+    return fAverage / float(u_iShadowSampleCount);
+  }
 
 #endif
 
@@ -17445,45 +14219,89 @@ void main() {
   
   #if defined(FLAT) || defined(PHONG)
 
-    vec3 vctDiffuse = u_fDiffuse * u_vctAmbientColor.rgb;
+    vec3 vctDiffuse = vec3(0, 0, 0);
     vec3 vctSpecular = vec3(0, 0, 0);
+
+    float fDistance = length(vctPosition - u_vctCamera); // TODO: euclidian depth is also used in getFog, try computing it only once.
 
     // directional lights
     for(uint i = 0u; i < u_nLightsDirectional; i++) {
-      vec3 vctLightDirection = vec3(u_directional[i].mtxShape * vec4(0.0, 0.0, -1.0, 1.0));
-      illuminateDirected(vctLightDirection, vctViewDirection, vctNormal, u_directional[i].vctColor.rgb, vctDiffuse, vctSpecular);
+      vec3 vctLightDirection = normalize(-u_directional[i].mtxShape[2].xyz); // directional light direction is the inverted forward vector of the light's transform
+
+      float fAttenuation = 1.0;
+
+      #if defined(SHADOW)
+
+        int iShadow = int(u_directional[i].fShadowIndex);
+        if (iShadow > -1) {
+          if (fDistance < u_shadowParameters[iShadow].fMaxDistance) {
+            fAttenuation *= sampleShadow(u_texShadowMap, iShadow, u_mtxShadows[iShadow], u_shadowParameters[iShadow], vctPosition, vctNormal, vctLightDirection);
+            fAttenuation = mix(fAttenuation, 1.0, smoothstep(u_shadowParameters[iShadow].fFadeDistance, u_shadowParameters[iShadow].fMaxDistance, fDistance));
+          }
+        }
+
+      #endif
+
+      illuminateDirected(vctLightDirection, vctViewDirection, vctNormal, u_directional[i].vctColor.rgb, fAttenuation, vctDiffuse, vctSpecular);
     }
 
     // point lights
     for(uint i = 0u; i < u_nLightsPoint; i++) {
-      vec3 vctLightPosition = vec3(u_point[i].mtxShape * vec4(0.0, 0.0, 0.0, 1.0));
-      vec3 vctLightDirection = vctLightPosition - vctPosition;
-      float fIntensity = 1.0 - length(mat3(u_point[i].mtxShapeInverse) * vctLightDirection);
-      if(fIntensity < 0.0)
+      vec3 vctLightPosition = u_point[i].mtxShape[3].xyz; // light position is the translation component of the light's transform
+      vec3 vctLight = vctLightPosition - vctPosition;
+      float fAttenuation = 1.0 - length(mat3(u_point[i].mtxShapeInverse) * vctLight);
+      if(fAttenuation < 0.0)
         continue;
 
-      illuminateDirected(vctLightDirection, vctViewDirection, vctNormal, u_point[i].vctColor.rgb * fIntensity, vctDiffuse, vctSpecular);
+      vec3 vctLightDirection = normalize(vctLight);
+
+      #if defined(SHADOW)
+
+        int iShadowBase = int(u_point[i].fShadowIndex);
+        if (iShadowBase > -1) {
+          int iShadow = iShadowBase + getCubeFace(-vctLight);
+          fAttenuation *= sampleShadow(u_texShadowMap, iShadow, u_mtxShadows[iShadow], u_shadowParameters[iShadowBase], vctPosition, vctNormal, vctLightDirection);
+        }
+        
+      #endif
+
+      illuminateDirected(vctLightDirection, vctViewDirection, vctNormal, u_point[i].vctColor.rgb, fAttenuation, vctDiffuse, vctSpecular);
     }
 
     // spot lights
     for(uint i = 0u; i < u_nLightsSpot; i++) {
-      vec3 vctLightPosition = vec3(u_spot[i].mtxShape * vec4(0.0, 0.0, 0.0, 1.0));
-      vec3 vctLightDirection = vctLightPosition - vctPosition;
-      vec3 vctLightDirectionInverted = mat3(u_spot[i].mtxShapeInverse) * -vctLightDirection;
-      if(vctLightDirectionInverted.z <= 0.0)
+      Light spotLight = u_spot[i];
+      vec3 vctLightPosition = spotLight.mtxShape[3].xyz; // position is the translation component of the light's transform
+      vec3 vctLight = vctLightPosition - vctPosition;
+      vec3 vctLightLocal = mat3(spotLight.mtxShapeInverse) * -vctLight;
+      if(vctLightLocal.z <= 0.0)
         continue;
 
-      float fIntensity = 1.0 - min(1.0, 2.0 * length(vctLightDirectionInverted.xy) / vctLightDirectionInverted.z);    // Coneshape that is brightest in the center. Possible TODO: "Variable Spotlightsoftness"
-      fIntensity *= 1.0 - pow(vctLightDirectionInverted.z, 2.0);                                                      // Prevents harsh lighting artifacts at boundary of the given spotlight
-      if(fIntensity < 0.0)
+      float fAttenuation = 1.0 - min(1.0, 2.0 * length(vctLightLocal.xy) / vctLightLocal.z);    // Coneshape that is brightest in the center. Possible TODO: "Variable Spotlightsoftness"
+      fAttenuation *= 1.0 - pow(vctLightLocal.z, 2.0);                                                   // Prevents harsh lighting artifacts at boundary of the given spotlight
+      
+      if(fAttenuation < 0.0)
         continue;
 
-      illuminateDirected(vctLightDirection, vctViewDirection, vctNormal, u_spot[i].vctColor.rgb * fIntensity, vctDiffuse, vctSpecular);
+      vec3 vctLightDirection = normalize(vctLight);
+
+      #if defined(SHADOW)
+
+        int iShadow = int(u_spot[i].fShadowIndex);
+        if (iShadow > -1) {
+          fAttenuation *= sampleShadow(u_texShadowMap, iShadow, u_mtxShadows[iShadow], u_shadowParameters[iShadow], vctPosition, vctNormal, vctLightDirection);
+        }
+
+      #endif
+
+      illuminateDirected(vctLightDirection, vctViewDirection, vctNormal, u_spot[i].vctColor.rgb, fAttenuation, vctDiffuse, vctSpecular);
     }
+
+    vctDiffuse = vctDiffuse + u_fDiffuse * u_vctAmbientColor.rgb;
 
   #endif
 
-  vec4 vctColor = u_vctColor * u_vctColorPrimary * v_vctColor;
+  vec4 vctColor = u_vctMaterialColor * u_vctObjectColor * v_vctColor;
 
   #if defined(GOURAUD)
 
@@ -17532,19 +14350,18 @@ void main() {
   #endif
 
   // discard pixel alltogether when transparent: don't show in Z-Buffer
-  if(vctFrag.a < u_fAlphaClip)
-    discard;
+  // ⚠️ NOTE: The presence of "discard" in shader code has adverse effects on the Early-Z culling rate, 
+  // because the GPU must defer depth writes until after the fragment shader has executed.
+  if(vctFrag.a < u_fAlphaClip) 
+    discard; 
 
   if (u_bFogActive) {
     float fFog = getFog(v_vctPosition);
     vctFrag.rgb = mix(vctFrag.rgb, u_vctFogColor.rgb, fFog);
 
-    #if defined(PARTICLE)
+    if (u_iBlendMode == 2u || u_iBlendMode == 3u || u_iBlendMode == 4u)  // for blend additive, subtractive, multiplicative
+      vctFrag.a = mix(vctFrag.a, 0.0, fFog);                          // fade out when in fog to make it disappear completely
 
-      if (u_iBlendMode == 2u || u_iBlendMode == 3u || u_iBlendMode == 4u)  // for blend additive, subtractive, modulate
-        vctFrag.a = mix(vctFrag.a, 0.0, fFog);                          // fade out particle when in fog to make it disappear completely
-
-    #endif
   }
 }`;
     FudgeCore.shaderSources["ShaderUniversal.vert"] = `#version 300 es
@@ -17555,11 +14372,15 @@ void main() {
 precision mediump float;
 precision highp int;
 
-layout(std140) uniform Node {
-  uniform mat4 u_mtxMeshToWorld; // u_mtxModel
-  uniform mat3 u_mtxPivot; // texture pivot matrix
-  uniform vec4 u_vctColorPrimary; // component material color
+layout(std140) uniform Object {
+  // transform data
+  uniform mat4 u_mtxModel;
 
+  // surface instance data
+  uniform mat3 u_mtxPivot; // texture pivot matrix
+  uniform vec4 u_vctObjectColor; // component material color
+
+  // particle system data
   uniform uint u_iBlendMode;
   uniform float u_fParticleSystemDuration;
   uniform float u_fParticleSystemSize;
@@ -17569,15 +14390,15 @@ layout(std140) uniform Node {
   uniform bool u_bFaceCameraRestrict;
 };
 
-layout(std140) uniform Camera {
-  mat4 u_mtxWorldToCamera; // u_mtxView
+layout(std140) uniform View {
+  mat4 u_mtxView;
   mat4 u_mtxProjection; 
-  mat4 u_mtxWorldToView; // u_mtxViewProjection
+  mat4 u_mtxViewProjection;
   vec3 u_vctCamera;
 };
 
 layout(std140) uniform Material {
-  uniform vec4 u_vctColor;
+  uniform vec4 u_vctMaterialColor;
 
   uniform float u_fDiffuse;
   uniform float u_fSpecular;
@@ -17615,6 +14436,7 @@ out vec4 v_vctColor;
     vec4 vctColor;
     mat4 mtxShape;
     mat4 mtxShapeInverse;
+    float fShadowLayer; // -1 = no shadow, otherwise index in shadow array
   };
 
   #define MAX_LIGHTS_DIRECTIONAL 15u
@@ -17687,7 +14509,7 @@ out vec4 v_vctColor;
   layout(location = 6) in vec4 a_vctWeights;
 
   const uint MAX_BONES = 256u; // CAUTION: this number must be the same as in RenderInjectorSkeletonInstance where the corresponding buffers are created
-  layout(std140) uniform Skin {
+  layout(std140) uniform Skeleton {
     mat4 u_mtxBones[MAX_BONES];
   };
 
@@ -17704,13 +14526,13 @@ out vec4 v_vctColor;
 
 #endif
 
-mat4 lookAtCamera(mat4 _mtxWorld, bool _bRestrict) {
+mat4 faceCamera(mat4 _mtxWorld, bool _bRestrict) {
   vec3 vctUp = vec3(0.0, 1.0, 0.0);
 
   vec3 vctPosition = _mtxWorld[3].xyz;
 
   // vec3 zAxis = normalize(u_vctCamera - vctPosition); // look at camera position
-  vec3 zAxis = normalize(-vec3(u_mtxWorldToCamera[0].z, u_mtxWorldToCamera[1].z, u_mtxWorldToCamera[2].z)); // look in camera direction
+  vec3 zAxis = normalize(-vec3(u_mtxView[0].z, u_mtxView[1].z, u_mtxView[2].z)); // look in camera direction
 
   vec3 xAxis = normalize(cross(vctUp, zAxis));
   vec3 yAxis = _bRestrict ? vctUp : normalize(cross(zAxis, xAxis));
@@ -17731,10 +14553,7 @@ mat4 lookAtCamera(mat4 _mtxWorld, bool _bRestrict) {
 void main() {
 
   vec4 vctPosition = vec4(a_vctPosition, 1.0);
-  mat4 mtxMeshToWorld = u_mtxMeshToWorld;
-
-  // if (u_bBillboardActive) 
-  //   mtxMeshToWorld = lookAtCamera(mtxMeshToWorld, u_bBillboardRestrict);
+  mat4 mtxModel = u_mtxModel;
 
   #if defined(PARTICLE)
   
@@ -17744,34 +14563,41 @@ void main() {
     /*$variables*/
     /*$mtxLocal*/
     /*$mtxWorld*/
-    mtxMeshToWorld = /*$mtxWorld*/ mtxMeshToWorld /*$mtxLocal*/;
+    mtxModel = /*$mtxWorld*/ mtxModel /*$mtxLocal*/;
     if(u_bFaceCameraActive) 
-      mtxMeshToWorld = lookAtCamera(mtxMeshToWorld, u_bFaceCameraRestrict);
+      mtxModel = faceCamera(mtxModel, u_bFaceCameraRestrict);
 
   #endif
 
   #if defined(SKIN)
 
-    mtxMeshToWorld = a_vctWeights.x * u_mtxBones[a_vctBones.x] +
+    mtxModel = a_vctWeights.x * u_mtxBones[a_vctBones.x] +
       a_vctWeights.y * u_mtxBones[a_vctBones.y] +
       a_vctWeights.z * u_mtxBones[a_vctBones.z] +
       a_vctWeights.w * u_mtxBones[a_vctBones.w];
 
   #endif
 
-  mat4 mtxMeshToView = u_mtxWorldToView * mtxMeshToWorld;
+  mat4 mtxModelViewProjection = u_mtxViewProjection * mtxModel;
 
   #if defined(FLAT) || defined(GOURAUD) || defined(PHONG) || defined(MATCAP) // only these work with particle and skinning
 
-    mat4 mtxNormalMeshToWorld = transpose(inverse(mtxMeshToWorld));
+    mat3 mtxNormal = transpose(inverse(mat3(mtxModel)));
 
   #endif
 
-  gl_Position = mtxMeshToView * vctPosition; 
-  vctPosition = mtxMeshToWorld * vctPosition;
+  gl_Position = mtxModelViewProjection * vctPosition; 
+  vctPosition = mtxModel * vctPosition;
 
   v_vctColor = a_vctColor;
   v_vctPosition = vctPosition.xyz;
+
+  #if defined(SHADOW_PANCAKE)
+
+    if (gl_Position.z <= -0.9999)
+      gl_Position.z = -0.9999;
+
+  #endif
 
   #if defined(PARTICLE_COLOR)
 
@@ -17787,13 +14613,13 @@ void main() {
 
   #if defined(FLAT) || defined(GOURAUD) || defined(PHONG)
 
-    v_vctNormal = mat3(mtxNormalMeshToWorld) * a_vctNormal; // unnormalized as it must be normalized in the fragment shader anyway
+    v_vctNormal = mtxNormal * a_vctNormal; // unnormalized as it must be normalized in the fragment shader anyway
 
   #endif 
 
   #if defined(NORMALMAP)
 
-    v_vctTangent = mat3(mtxNormalMeshToWorld) * a_vctTangent.xyz;
+    v_vctTangent = mtxNormal * a_vctTangent.xyz;
     v_vctBitangent = cross(v_vctNormal, v_vctTangent) * a_vctTangent.w;
 
   #endif
@@ -17846,17 +14672,17 @@ void main() {
 
   #if defined(MATCAP)
 
-    vec4 vctVertexInCamera = normalize(u_mtxWorldToCamera * vctPosition);
+    vec4 vctVertexInCamera = normalize(u_mtxView * vctPosition);
     vctVertexInCamera.xy *= - 1.0;
     mat4 mtx_RotX = mat4(1, 0, 0, 0, 0, vctVertexInCamera.z, vctVertexInCamera.y, 0, 0, - vctVertexInCamera.y, vctVertexInCamera.z, 0, 0, 0, 0, 1);
     mat4 mtx_RotY = mat4(vctVertexInCamera.z, 0, - vctVertexInCamera.x, 0, 0, 1, 0, 0, vctVertexInCamera.x, 0, vctVertexInCamera.z, 0, 0, 0, 0, 1);
 
-    vec3 vctNormal = mat3(mtxNormalMeshToWorld) * a_vctNormal;
+    vec3 vctNormal = mtxNormal * a_vctNormal;
 
     // adds correction for things being far and to the side, but distortion for things being close
     vctNormal = mat3(mtx_RotX * mtx_RotY) * vctNormal;
 
-    vec3 vctReflection = normalize(mat3(u_mtxWorldToCamera) * normalize(vctNormal));
+    vec3 vctReflection = normalize(mat3(u_mtxView) * normalize(vctNormal));
     vctReflection.y = - vctReflection.y;
 
     v_vctTexture = 0.5 * vctReflection.xy + 0.5;
@@ -17938,6 +14764,49 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
+    class WebGLMaterialUniformBuffer extends FudgeCore.WebGLUniformBuffer {
+        constructor(_capacity) {
+            const blockSize = (4 + 1 + 1 + 1 + 1 + 1) * 4;
+            super(FudgeCore.UNIFORM_BLOCK.MATERIAL.BINDING, blockSize, _capacity);
+        }
+        write(_slot, _properties, _alphaClip) {
+            const floatView = this.floatView;
+            const offset = _slot * this.elementStride;
+            for (let i = 0; i < _properties.length; i++)
+                _properties[i].updateRenderData(floatView, offset);
+            floatView[offset + 8] = _alphaClip;
+        }
+    }
+    FudgeCore.WebGLMaterialUniformBuffer = WebGLMaterialUniformBuffer;
+    let buffer;
+    class RenderInjectorMaterial {
+        static initialize() {
+            buffer = new WebGLMaterialUniformBuffer(128);
+        }
+        static decorate(_method, _context) {
+            const method = Reflect.get(this, _context.name);
+            return method;
+        }
+        static resetRenderData() {
+            buffer.reset();
+        }
+        static updateRenderbuffer() {
+            buffer.update();
+        }
+        static updateRenderData() {
+            buffer.write(buffer.assign(this), this.properties, this.alphaClip);
+        }
+        static useRenderData() {
+            buffer.use(buffer.get(this));
+            const properties = this.properties;
+            for (let i = 0; i < properties.length; i++)
+                properties[i].useRenderData();
+        }
+    }
+    FudgeCore.RenderInjectorMaterial = RenderInjectorMaterial;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
     let Experimental;
     (function (Experimental) {
         FudgeCore.Serializer.registerNamespace(Experimental);
@@ -17966,8 +14835,8 @@ var FudgeCore;
                     _alphaClip_decorators = [FudgeCore.serialize(Number)];
                     _get_features_decorators = [FudgeCore.serializeFunction(Array, Experimental.ShaderFeature)];
                     _get_properties_decorators = [FudgeCore.serialize(Array, Experimental.MaterialProperty)];
-                    _updateRenderData_decorators = [(_a = FudgeCore.RenderManagerMaterial).decorate.bind(_a)];
-                    _useRenderData_decorators = [(_b = FudgeCore.RenderManagerMaterial).decorate.bind(_b)];
+                    _updateRenderData_decorators = [(_a = FudgeCore.RenderInjectorMaterial).decorate.bind(_a)];
+                    _useRenderData_decorators = [(_b = FudgeCore.RenderInjectorMaterial).decorate.bind(_b)];
                     __esDecorate(this, null, _get_features_decorators, { kind: "getter", name: "features", static: false, private: false, access: { has: obj => "features" in obj, get: obj => obj.features }, metadata: _metadata }, null, _instanceExtraInitializers);
                     __esDecorate(this, null, _get_properties_decorators, { kind: "getter", name: "properties", static: false, private: false, access: { has: obj => "properties" in obj, get: obj => obj.properties }, metadata: _metadata }, null, _instanceExtraInitializers);
                     __esDecorate(this, null, _updateRenderData_decorators, { kind: "method", name: "updateRenderData", static: false, private: false, access: { has: obj => "updateRenderData" in obj, get: obj => obj.updateRenderData }, metadata: _metadata }, null, _instanceExtraInitializers);
@@ -18062,10 +14931,10 @@ var FudgeCore;
                 this.program = program;
                 this.uniforms = RenderWebGLShader.detectUniforms(crc3, program);
                 RenderWebGLShader.bindUniformBlock(crc3, program, FudgeCore.UNIFORM_BLOCK.LIGHTS.NAME, FudgeCore.UNIFORM_BLOCK.LIGHTS.BINDING);
-                RenderWebGLShader.bindUniformBlock(crc3, program, FudgeCore.UNIFORM_BLOCK.CAMERA.NAME, FudgeCore.UNIFORM_BLOCK.CAMERA.BINDING);
+                RenderWebGLShader.bindUniformBlock(crc3, program, FudgeCore.UNIFORM_BLOCK.VIEW.NAME, FudgeCore.UNIFORM_BLOCK.VIEW.BINDING);
                 RenderWebGLShader.bindUniformBlock(crc3, program, FudgeCore.UNIFORM_BLOCK.MATERIAL.NAME, FudgeCore.UNIFORM_BLOCK.MATERIAL.BINDING);
-                RenderWebGLShader.bindUniformBlock(crc3, program, FudgeCore.UNIFORM_BLOCK.NODE.NAME, FudgeCore.UNIFORM_BLOCK.NODE.BINDING);
-                RenderWebGLShader.bindUniformBlock(crc3, program, FudgeCore.UNIFORM_BLOCK.SKIN.NAME, FudgeCore.UNIFORM_BLOCK.SKIN.BINDING);
+                RenderWebGLShader.bindUniformBlock(crc3, program, FudgeCore.UNIFORM_BLOCK.OBJECT.NAME, FudgeCore.UNIFORM_BLOCK.OBJECT.BINDING);
+                RenderWebGLShader.bindUniformBlock(crc3, program, FudgeCore.UNIFORM_BLOCK.SKELETON.NAME, FudgeCore.UNIFORM_BLOCK.SKELETON.BINDING);
                 RenderWebGLShader.bindUniformBlock(crc3, program, FudgeCore.UNIFORM_BLOCK.FOG.NAME, FudgeCore.UNIFORM_BLOCK.FOG.BINDING);
                 crc3.useProgram(this.program);
                 let uniform = this.uniforms[FudgeCore.TEXTURE_LOCATION.COLOR.UNIFORM];
@@ -18087,10 +14956,9 @@ var FudgeCore;
             }
         }
         static useProgram() {
-            const program = this.program;
-            if (!program)
+            if (!this.program)
                 this.createProgram();
-            FudgeCore.RenderWebGL.getRenderingContext().useProgram(program);
+            FudgeCore.RenderWebGL.getRenderingContext().useProgram(this.program);
         }
         static deleteProgram() {
             const program = this.program;
@@ -18228,41 +15096,6 @@ var FudgeCore;
             return _a.name.localeCompare(_b.name);
         }
     })(Experimental = FudgeCore.Experimental || (FudgeCore.Experimental = {}));
-})(FudgeCore || (FudgeCore = {}));
-var FudgeCore;
-(function (FudgeCore) {
-    class Graph extends FudgeCore.Node {
-        constructor(_name = "Graph") {
-            super(_name);
-            this.idResource = undefined;
-            this.hndMutate = async (_event) => {
-                _event.detail.path = Reflect.get(_event, "path");
-                this.dispatchEvent(new CustomEvent("mutateGraph", { detail: _event.detail }));
-                this.dispatchEvent(new CustomEvent("graphMutated", { detail: _event.detail }));
-            };
-            this.addEventListener("mutate", this.hndMutate);
-        }
-        get type() {
-            return this.constructor.name;
-        }
-        get isResource() {
-            return true;
-        }
-        serialize() {
-            let serialization = super.serialize();
-            serialization.idResource = this.idResource;
-            serialization.type = this.type;
-            return serialization;
-        }
-        async deserialize(_serialization) {
-            await super.deserialize(_serialization);
-            await FudgeCore.Project.resyncGraphInstances(this);
-            this.broadcastEvent(new Event("graphDeserialized"));
-            FudgeCore.Debug.log("Deserialized", this.name);
-            return this;
-        }
-    }
-    FudgeCore.Graph = Graph;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
@@ -18407,17 +15240,25 @@ var FudgeCore;
 var FudgeCore;
 (function (FudgeCore) {
     let CoatColored = (() => {
+        let _classDecorators = [FudgeCore.editable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
         let _classSuper = FudgeCore.Coat;
         let _color_decorators;
         let _color_initializers = [];
         let _color_extraInitializers = [];
-        return class CoatColored extends _classSuper {
+        var CoatColored = class extends _classSuper {
+            static { _classThis = this; }
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
                 _color_decorators = [FudgeCore.order(1), FudgeCore.edit(FudgeCore.Color)];
                 __esDecorate(null, null, _color_decorators, { kind: "field", name: "color", static: false, private: false, access: { has: obj => "color" in obj, get: obj => obj.color, set: (obj, value) => { obj.color = value; } }, metadata: _metadata }, _color_initializers, _color_extraInitializers);
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                CoatColored = _classThis = _classDescriptor.value;
                 if (_metadata)
-                    Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                __runInitializers(_classThis, _classExtraInitializers);
             }
             constructor(_color = new FudgeCore.Color()) {
                 super();
@@ -18426,13 +15267,14 @@ var FudgeCore;
                 this.color = _color;
             }
         };
+        return CoatColored = _classThis;
     })();
     FudgeCore.CoatColored = CoatColored;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
     let CoatRemissive = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -18492,38 +15334,48 @@ var FudgeCore;
 var FudgeCore;
 (function (FudgeCore) {
     let CoatTextured = (() => {
+        var _a;
+        let _classDecorators = [FudgeCore.editable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
         let _classSuper = FudgeCore.CoatColored;
+        let _instanceExtraInitializers = [];
         let _texture_decorators;
         let _texture_initializers = [];
         let _texture_extraInitializers = [];
-        return class CoatTextured extends _classSuper {
+        let _useRenderData_decorators;
+        var CoatTextured = class extends _classSuper {
+            static { _classThis = this; }
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
                 _texture_decorators = [FudgeCore.edit(FudgeCore.Texture)];
+                _useRenderData_decorators = [(_a = FudgeCore.RenderInjectorCoatTextured).decorate.bind(_a)];
+                __esDecorate(this, null, _useRenderData_decorators, { kind: "method", name: "useRenderData", static: false, private: false, access: { has: obj => "useRenderData" in obj, get: obj => obj.useRenderData }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(null, null, _texture_decorators, { kind: "field", name: "texture", static: false, private: false, access: { has: obj => "texture" in obj, get: obj => obj.texture, set: (obj, value) => { obj.texture = value; } }, metadata: _metadata }, _texture_initializers, _texture_extraInitializers);
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                CoatTextured = _classThis = _classDescriptor.value;
                 if (_metadata)
-                    Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                __runInitializers(_classThis, _classExtraInitializers);
             }
             constructor(_color = new FudgeCore.Color(), _texture = FudgeCore.TextureDefault.color) {
                 super(_color);
-                this.texture = __runInitializers(this, _texture_initializers, void 0);
+                this.texture = (__runInitializers(this, _instanceExtraInitializers), __runInitializers(this, _texture_initializers, void 0));
                 __runInitializers(this, _texture_extraInitializers);
                 this.texture = _texture;
             }
-            async deserialize(_serialization) {
-                await super.deserialize(_serialization);
-                if (_serialization.idTexture)
-                    this.texture = await FudgeCore.Project.getResource(_serialization.idTexture);
-                return this;
-            }
+            useRenderData() { }
+            ;
         };
+        return CoatTextured = _classThis;
     })();
     FudgeCore.CoatTextured = CoatTextured;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
     let CoatRemissiveTextured = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -18583,49 +15435,109 @@ var FudgeCore;
 var FudgeCore;
 (function (FudgeCore) {
     let CoatRemissiveTexturedNormals = (() => {
+        var _a;
+        let _classDecorators = [FudgeCore.editable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
         let _classSuper = FudgeCore.CoatRemissiveTextured;
+        let _instanceExtraInitializers = [];
         let _normalMap_decorators;
         let _normalMap_initializers = [];
         let _normalMap_extraInitializers = [];
-        return class CoatRemissiveTexturedNormals extends _classSuper {
+        let _useRenderData_decorators;
+        var CoatRemissiveTexturedNormals = class extends _classSuper {
+            static { _classThis = this; }
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
                 _normalMap_decorators = [FudgeCore.edit(FudgeCore.Texture)];
+                _useRenderData_decorators = [(_a = FudgeCore.RenderInjectorCoatRemissiveTexturedNormals).decorate.bind(_a)];
+                __esDecorate(this, null, _useRenderData_decorators, { kind: "method", name: "useRenderData", static: false, private: false, access: { has: obj => "useRenderData" in obj, get: obj => obj.useRenderData }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(null, null, _normalMap_decorators, { kind: "field", name: "normalMap", static: false, private: false, access: { has: obj => "normalMap" in obj, get: obj => obj.normalMap, set: (obj, value) => { obj.normalMap = value; } }, metadata: _metadata }, _normalMap_initializers, _normalMap_extraInitializers);
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                CoatRemissiveTexturedNormals = _classThis = _classDescriptor.value;
                 if (_metadata)
-                    Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                __runInitializers(_classThis, _classExtraInitializers);
             }
             constructor(_color = new FudgeCore.Color(), _texture = FudgeCore.TextureDefault.color, _normalMap = FudgeCore.TextureDefault.normal, _diffuse, _specular = undefined, _intensity = undefined, _metallic = undefined) {
                 super(_color, _texture, _diffuse, _specular, _intensity, _metallic);
-                this.normalMap = __runInitializers(this, _normalMap_initializers, void 0);
+                this.normalMap = (__runInitializers(this, _instanceExtraInitializers), __runInitializers(this, _normalMap_initializers, void 0));
                 __runInitializers(this, _normalMap_extraInitializers);
                 this.normalMap = _normalMap;
             }
-            async deserialize(_serialization) {
-                await super.deserialize(_serialization);
-                if (_serialization.idNormalMap)
-                    this.normalMap = await FudgeCore.Project.getResource(_serialization.idNormalMap);
-                return this;
-            }
+            useRenderData() { }
+            ;
         };
+        return CoatRemissiveTexturedNormals = _classThis;
     })();
     FudgeCore.CoatRemissiveTexturedNormals = CoatRemissiveTexturedNormals;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    class CoatToon extends mixinCoatToon(FudgeCore.CoatRemissive) {
-        constructor(_color = new FudgeCore.Color(), _texToon = FudgeCore.TextureDefault.toon, _diffuse, _specular = 1.2, _intensity, _metallic) {
-            super(_color, _diffuse, _specular, _intensity, _metallic);
-            this.texToon = _texToon;
-        }
-    }
+    let CoatToon = (() => {
+        var _a;
+        let _classDecorators = [FudgeCore.editable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = mixinCoatToon(FudgeCore.CoatRemissive);
+        let _instanceExtraInitializers = [];
+        let _useRenderData_decorators;
+        var CoatToon = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                _useRenderData_decorators = [(_a = FudgeCore.RenderInjectorCoatToon).decorate.bind(_a)];
+                __esDecorate(this, null, _useRenderData_decorators, { kind: "method", name: "useRenderData", static: false, private: false, access: { has: obj => "useRenderData" in obj, get: obj => obj.useRenderData }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                CoatToon = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+            constructor(_color = new FudgeCore.Color(), _texToon = FudgeCore.TextureDefault.toon, _diffuse, _specular = 1.2, _intensity, _metallic) {
+                super(_color, _diffuse, _specular, _intensity, _metallic);
+                __runInitializers(this, _instanceExtraInitializers);
+                this.texToon = _texToon;
+            }
+            useRenderData() { }
+            ;
+        };
+        return CoatToon = _classThis;
+    })();
     FudgeCore.CoatToon = CoatToon;
-    class CoatToonTextured extends mixinCoatToon(FudgeCore.CoatRemissiveTextured) {
-        constructor(_color = new FudgeCore.Color(), _texture = FudgeCore.TextureDefault.color, _texToon = FudgeCore.TextureDefault.toon, _diffuse, _specular = 1.2, _intensity, _metallic) {
-            super(_color, _texture, _diffuse, _specular, _intensity, _metallic);
-            this.texToon = _texToon;
-        }
-    }
+    let CoatToonTextured = (() => {
+        var _a;
+        let _classDecorators = [FudgeCore.editable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = mixinCoatToon(FudgeCore.CoatRemissiveTextured);
+        let _instanceExtraInitializers = [];
+        let _useRenderData_decorators;
+        var CoatToonTextured = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                _useRenderData_decorators = [(_a = FudgeCore.RenderInjectorCoatToonTextured).decorate.bind(_a)];
+                __esDecorate(this, null, _useRenderData_decorators, { kind: "method", name: "useRenderData", static: false, private: false, access: { has: obj => "useRenderData" in obj, get: obj => obj.useRenderData }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                CoatToonTextured = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+            constructor(_color = new FudgeCore.Color(), _texture = FudgeCore.TextureDefault.color, _texToon = FudgeCore.TextureDefault.toon, _diffuse, _specular = 1.2, _intensity, _metallic) {
+                super(_color, _texture, _diffuse, _specular, _intensity, _metallic);
+                __runInitializers(this, _instanceExtraInitializers);
+                this.texToon = _texToon;
+            }
+            useRenderData() { }
+            ;
+        };
+        return CoatToonTextured = _classThis;
+    })();
     FudgeCore.CoatToonTextured = CoatToonTextured;
     function mixinCoatToon(_base) {
         let CoatToon = (() => {
@@ -18640,12 +15552,6 @@ var FudgeCore;
                     __esDecorate(null, null, _texToon_decorators, { kind: "field", name: "texToon", static: false, private: false, access: { has: obj => "texToon" in obj, get: obj => obj.texToon, set: (obj, value) => { obj.texToon = value; } }, metadata: _metadata }, _texToon_initializers, _texToon_extraInitializers);
                     if (_metadata)
                         Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
-                }
-                async deserialize(_serialization) {
-                    await super.deserialize(_serialization);
-                    if (_serialization.idTexToon)
-                        this.texToon = await FudgeCore.Project.getResource(_serialization.idTexToon);
-                    return this;
                 }
                 constructor() {
                     super(...arguments);
@@ -18685,6 +15591,9 @@ var FudgeCore;
         }
         static snap(_value, _increment, _round = Math.round) {
             return _round(_value / _increment) * _increment;
+        }
+        static hypot(_x, _y) {
+            return Math.sqrt(_x * _x + _y * _y);
         }
         static isSmaller(_value1, _value2) {
             return _value1 < _value2;
@@ -18731,9 +15640,8 @@ var FudgeCore;
             this.normWidth = _normWidth;
             this.normHeight = _normHeight;
         }
-        getPoint(_pointInFrame, _rectFrame) {
-            let result = new FudgeCore.Vector2(this.normWidth * (_pointInFrame.x - _rectFrame.x), this.normHeight * (_pointInFrame.y - _rectFrame.y));
-            return result;
+        getPoint(_pointInFrame, _rectFrame, _out = FudgeCore.Recycler.reuse(FudgeCore.Vector2)) {
+            return _out.set(this.normWidth * (_pointInFrame.x - _rectFrame.x), this.normHeight * (_pointInFrame.y - _rectFrame.y));
         }
         getPointInverse(_point, _rect) {
             let result = new FudgeCore.Vector2(_point.x / this.normWidth + _rect.x, _point.y / this.normHeight + _rect.y);
@@ -18750,9 +15658,8 @@ var FudgeCore;
             this.margin = { left: 0, top: 0, right: 0, bottom: 0 };
             this.padding = { left: 0, top: 0, right: 0, bottom: 0 };
         }
-        getPoint(_pointInFrame, _rectFrame) {
-            let result = new FudgeCore.Vector2(_pointInFrame.x - this.padding.left - this.margin.left * _rectFrame.width, _pointInFrame.y - this.padding.top - this.margin.top * _rectFrame.height);
-            return result;
+        getPoint(_pointInFrame, _rectFrame, _out = FudgeCore.Recycler.reuse(FudgeCore.Vector2)) {
+            return _out.set(_pointInFrame.x - this.padding.left - this.margin.left * _rectFrame.width, _pointInFrame.y - this.padding.top - this.margin.top * _rectFrame.height);
         }
         getPointInverse(_point, _rect) {
             let result = new FudgeCore.Vector2(_point.x + this.padding.left + this.margin.left * _rect.width, _point.y + this.padding.top + this.margin.top * _rect.height);
@@ -18772,6 +15679,25 @@ var FudgeCore;
         }
     }
     FudgeCore.FramingComplex = FramingComplex;
+    class FramingScaledInteger extends mixinFramingInteger(FramingScaled) {
+    }
+    FudgeCore.FramingScaledInteger = FramingScaledInteger;
+    class FramingComplexInteger extends mixinFramingInteger(FramingComplex) {
+    }
+    FudgeCore.FramingComplexInteger = FramingComplexInteger;
+    function mixinFramingInteger(_base) {
+        return class extends _base {
+            getPoint(_pointInFrame, _rectFrame, _out = FudgeCore.Recycler.reuse(FudgeCore.Vector2)) {
+                return super.getPoint(_pointInFrame, _rectFrame, _out).trunc();
+            }
+            getPointInverse(_point, _rect) {
+                return super.getPointInverse(_point, _rect).trunc();
+            }
+            getRect(_rectFrame, _rectOut = FudgeCore.Recycler.reuse(FudgeCore.Rectangle)) {
+                return super.getRect(_rectFrame, _rectOut).trunc();
+            }
+        };
+    }
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
@@ -19932,12 +16858,6 @@ var FudgeCore;
                 delete serialization.resolution;
                 return serialization;
             }
-            async deserialize(_serialization) {
-                await super.deserialize(_serialization);
-                if (_serialization.idTexture)
-                    this.texture = await FudgeCore.Project.getResource(_serialization.idTexture);
-                return this;
-            }
             async mutate(_mutator) {
                 return FudgeCore.Mutable.mutateBase(this, _mutator);
             }
@@ -20606,7 +17526,7 @@ var FudgeCore;
         BODY_INIT[BODY_INIT["TO_PIVOT"] = 2] = "TO_PIVOT";
     })(BODY_INIT = FudgeCore.BODY_INIT || (FudgeCore.BODY_INIT = {}));
     let ComponentRigidbody = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -21002,18 +17922,6 @@ var FudgeCore;
                 }
                 return hitInfo;
             }
-            async deserialize(_serialization) {
-                await super.deserialize(_serialization);
-                if (_serialization.pivot != undefined)
-                    this.mtxPivot.deserialize(_serialization.pivot);
-                if (typeof _serialization.initialization == "string")
-                    this.initialization = BODY_INIT[_serialization.initialization];
-                if (typeof _serialization.typeBody == "string")
-                    this.typeBody = FudgeCore.BODY_TYPE[_serialization.typeBody];
-                if (typeof _serialization.typeCollider == "string")
-                    this.typeCollider = FudgeCore.COLLIDER_TYPE[_serialization.typeCollider];
-                return this;
-            }
             async mutate(_mutator, _dispatchMutate = true) {
                 await super.mutate(_mutator, _dispatchMutate);
                 if (_mutator.initialization != undefined && this.active)
@@ -21227,9 +18135,6 @@ var FudgeCore;
                 this.stride += _attribs[i].float32Count * Float32Array.BYTES_PER_ELEMENT;
             }
         }
-        loadAttribIndices(_program) {
-            this.indices = _program.getAttribIndices(this.attribs);
-        }
         bindAttribs() {
             if (this.indices == null)
                 throw "indices are not loaded";
@@ -21265,59 +18170,9 @@ var FudgeCore;
         }
     }
     FudgeCore.PhysicsDebugVertexAttribute = PhysicsDebugVertexAttribute;
-    class PhysicsDebugShader {
-        constructor(_renderingContext) {
-            this.gl = _renderingContext;
-            this.program = this.gl.createProgram();
-            this.vertexShader = this.gl.createShader(this.gl.VERTEX_SHADER);
-            this.fragmentShader = this.gl.createShader(this.gl.FRAGMENT_SHADER);
-        }
-        compile(_vertexSource, _fragmentSource) {
-            this.uniformLocationMap = new Map();
-            this.compileShader(this.vertexShader, _vertexSource);
-            this.compileShader(this.fragmentShader, _fragmentSource);
-            this.gl.attachShader(this.program, this.vertexShader);
-            this.gl.attachShader(this.program, this.fragmentShader);
-            this.gl.linkProgram(this.program);
-            if (!this.gl.getProgramParameter(this.program, this.gl.LINK_STATUS)) {
-                FudgeCore.Debug.log(this.gl.getProgramInfoLog(this.program));
-            }
-            this.gl.validateProgram(this.program);
-            if (!this.gl.getProgramParameter(this.program, this.gl.VALIDATE_STATUS)) {
-                console.error("ERROR validating program!", this.gl.getProgramInfoLog(this.program));
-                return;
-            }
-        }
-        getAttribIndex(_name) {
-            return this.gl.getAttribLocation(this.program, _name);
-        }
-        getUniformLocation(_name) {
-            if (this.uniformLocationMap.has(_name))
-                return this.uniformLocationMap.get(_name);
-            let location = this.gl.getUniformLocation(this.program, _name);
-            this.uniformLocationMap.set(_name, location);
-            return location;
-        }
-        getAttribIndices(_attribs) {
-            let indices = [];
-            _attribs.forEach(_value => {
-                indices.push(this.getAttribIndex(_value.name));
-            });
-            return indices;
-        }
-        use() {
-            this.gl.useProgram(this.program);
-        }
-        compileShader(_shader, _source) {
-            this.gl.shaderSource(_shader, _source);
-            this.gl.compileShader(_shader);
-            if (!this.gl.getShaderParameter(_shader, this.gl.COMPILE_STATUS)) {
-                FudgeCore.Debug.log(this.gl.getShaderInfoLog(_shader));
-            }
-        }
-    }
-    FudgeCore.PhysicsDebugShader = PhysicsDebugShader;
     class PhysicsDebugDraw extends FudgeCore.RenderWebGL {
+        #objectUniformBuffer;
+        #coatUniformBuffer;
         constructor() {
             super();
             this.style = new OIMO.DebugDrawStyle();
@@ -21325,9 +18180,23 @@ var FudgeCore;
             this.oimoDebugDraw.wireframe = true;
             this.gl = FudgeCore.RenderWebGL.getRenderingContext();
             this.initializeOverride();
-            this.shader = new PhysicsDebugShader(this.gl);
-            this.shader.compile(this.vertexShaderSource(), this.fragmentShaderSource());
             this.initializeBuffers();
+        }
+        get objectUniformBuffer() {
+            if (!this.#objectUniformBuffer) {
+                this.#objectUniformBuffer = new FudgeCore.WebGLObjectUniformBuffer(1);
+                this.#objectUniformBuffer.write(0, FudgeCore.Matrix4x4.IDENTITY(), undefined, FudgeCore.Color.CSS("white"));
+                this.#objectUniformBuffer.update();
+            }
+            return this.#objectUniformBuffer;
+        }
+        get coatUniformBuffer() {
+            if (!this.#coatUniformBuffer) {
+                this.#coatUniformBuffer = new FudgeCore.WebGLCoatUniformBuffer(1);
+                this.#coatUniformBuffer.write(0, FudgeCore.Color.CSS("white"), 1, 1, 1, 0, 0.01);
+                this.#coatUniformBuffer.update();
+            }
+            return this.#coatUniformBuffer;
         }
         setDebugMode(_mode = FudgeCore.PHYSICS_DEBUGMODE.NONE) {
             let draw = { drawAabbs: false, drawBases: false, drawBvh: false, drawContactBases: false, drawContacts: false, drawJointLimits: false, drawJoints: false, drawPairs: false, drawShapes: false };
@@ -21352,22 +18221,23 @@ var FudgeCore;
         }
         initializeBuffers() {
             let attribs = [
-                new PhysicsDebugVertexAttribute(3, "aPosition"),
-                new PhysicsDebugVertexAttribute(3, "aNormal"),
-                new PhysicsDebugVertexAttribute(3, "aColor")
+                new PhysicsDebugVertexAttribute(3, "a_vctPosition"),
+                new PhysicsDebugVertexAttribute(3, "a_vctNormal"),
+                new PhysicsDebugVertexAttribute(3, "a_vctColor")
             ];
+            const attribIndices = [FudgeCore.SHADER_ATTRIBUTE.POSITION, FudgeCore.SHADER_ATTRIBUTE.NORMAL, FudgeCore.SHADER_ATTRIBUTE.COLOR];
             this.pointVBO = new PhysicsDebugVertexBuffer(this.gl);
             this.pointIBO = new PhysicsDebugIndexBuffer(this.gl);
             this.pointVBO.setAttribs(attribs);
-            this.pointVBO.loadAttribIndices(this.shader);
+            this.pointVBO.indices = attribIndices;
             this.lineVBO = new PhysicsDebugVertexBuffer(this.gl);
             this.lineIBO = new PhysicsDebugIndexBuffer(this.gl);
             this.lineVBO.setAttribs(attribs);
-            this.lineVBO.loadAttribIndices(this.shader);
+            this.lineVBO.indices = attribIndices;
             this.triVBO = new PhysicsDebugVertexBuffer(this.gl);
             this.triIBO = new PhysicsDebugIndexBuffer(this.gl);
             this.triVBO.setAttribs(attribs);
-            this.triVBO.loadAttribIndices(this.shader);
+            this.triVBO.indices = attribIndices;
             this.clearBuffers();
         }
         clearBuffers() {
@@ -21380,8 +18250,9 @@ var FudgeCore;
             this.numTriData = 0;
         }
         drawBuffers() {
-            this.shader.use();
-            this.gl.uniformMatrix4fv(this.shader.getUniformLocation("u_mtxWorldToView"), false, FudgeCore.Physics.mainCam.mtxWorldToView.getArray());
+            FudgeCore.ShaderLit.useProgram();
+            this.objectUniformBuffer.use(0);
+            this.coatUniformBuffer.use(0);
             this.gl.bindVertexArray(null);
             if (this.numPointData > 0) {
                 this.pointIboData = [];
@@ -21465,43 +18336,13 @@ var FudgeCore;
                 }
             };
         }
-        vertexShaderSource() {
-            return `
-			precision mediump float;
-			attribute vec3 aPosition;
-			attribute vec3 aColor;
-			attribute vec3 aNormal;
-			varying vec3 vPosition;
-			varying vec3 vNormal;
-			varying vec3 vColor;
-			uniform mat4 u_mtxWorldToView;
-
-			void main() {
-				vPosition = aPosition;
-				vColor = aColor;
-				vNormal = aNormal;
-				gl_Position = u_mtxWorldToView * vec4(aPosition,1.0);
-				gl_PointSize = 6.0;
-			}`;
-        }
-        fragmentShaderSource() {
-            return `
-      precision mediump float;
-			varying vec3 vPosition;
-			varying vec3 vNormal;
-			varying vec3 vColor;
-
-			void main() {
-				gl_FragColor = vec4(vColor, 1.0);
-			}`;
-        }
     }
     FudgeCore.PhysicsDebugDraw = PhysicsDebugDraw;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
     let JointCylindrical = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -21687,7 +18528,7 @@ var FudgeCore;
 var FudgeCore;
 (function (FudgeCore) {
     let JointPrismatic = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -21951,7 +18792,7 @@ var FudgeCore;
 var FudgeCore;
 (function (FudgeCore) {
     let JointRevolute = (() => {
-        let _classDecorators = [FudgeCore.orderFlat];
+        let _classDecorators = [FudgeCore.editable()];
         let _classDescriptor;
         let _classExtraInitializers = [];
         let _classThis;
@@ -22415,6 +19256,7 @@ var FudgeCore;
         static draw(_cmpCamera, _mode) {
             Physics.ƒactive.#debugDraw.setDebugMode(_mode);
             Physics.ƒactive.#mainCam = _cmpCamera;
+            FudgeCore.RenderWebGLComponentCamera.useRenderbuffer(_cmpCamera);
             Physics.ƒactive.oimoWorld.debugDraw();
             Physics.ƒactive.#debugDraw.drawBuffers();
             Physics.ƒactive.#debugDraw.clearBuffers();
@@ -22925,7 +19767,7 @@ var FudgeCore;
             FudgeCore.RenderWebGL.getRenderingContext().uniform4fv(_shader.uniforms["u_vctColor"], _color.toArray(Gizmos.#colorData));
         }
         static bufferMatrix(_shader, _mtxWorld) {
-            FudgeCore.RenderWebGL.getRenderingContext().uniformMatrix4fv(_shader.uniforms["u_mtxMeshToWorld"], false, _mtxWorld.getArray());
+            FudgeCore.RenderWebGL.getRenderingContext().uniformMatrix4fv(_shader.uniforms["u_mtxModel"], false, _mtxWorld.getArray());
         }
         static drawGizmos(_shader, _draw, _count, _color, _alphaOccluded = Gizmos.alphaOccluded) {
             const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
@@ -22985,24 +19827,27 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
+    const SORT_KEY = Symbol("sortKey");
+    const Z_CAMERA = Symbol("zCamera");
     class Render extends FudgeCore.RenderWebGL {
         static { this.rectClip = new FudgeCore.Rectangle(-1, 1, 2, -2); }
         static { this.nodesPhysics = new FudgeCore.RecycableArray(); }
         static { this.componentsPick = new FudgeCore.RecycableArray(); }
         static { this.lights = new Map(); }
-        static { this.nodesSimple = new FudgeCore.RecycableArray(); }
+        static { this.nodesOpaque = new FudgeCore.RecycableArray(); }
         static { this.nodesAlpha = new FudgeCore.RecycableArray(); }
+        static { this.nodesShadow = new FudgeCore.RecycableArray(); }
         static { this.componentsSkeleton = new FudgeCore.RecycableArray(); }
         static #eventPrepare = FudgeCore.RecyclableEvent.get("renderPrepare");
         static #eventPrepareStart = FudgeCore.RecyclableEvent.get("renderPrepareStart");
         static #eventPrepareEnd = FudgeCore.RecyclableEvent.get("renderPrepareEnd");
         static #defaultRootNode = new FudgeCore.Node("Root");
         static #defaultOptions = {};
-        static #mapNodeToParent = new WeakMap();
         static prepare(_branch, _options = Render.#defaultOptions, _recalculate = false) {
             Render.timestampUpdate = performance.now();
-            Render.nodesSimple.reset();
+            Render.nodesOpaque.reset();
             Render.nodesAlpha.reset();
+            Render.nodesShadow.reset();
             Render.nodesPhysics.reset();
             Render.componentsPick.reset();
             Render.componentsSkeleton.reset();
@@ -23017,29 +19862,27 @@ var FudgeCore;
                 cmpSkeleton.updateRenderBuffer();
             FudgeCore.Node.updateRenderbuffer();
             FudgeCore.Coat.updateRenderbuffer();
-            FudgeCore.ComponentLight.updateRenderbuffer(Render.lights);
+            Render.nodesOpaque.sort(Render.compareOpaqueNodes);
+            Render.nodesShadow.sort(Render.compareOpaqueNodes);
+            FudgeCore.ComponentLight.processLights(Render.lights);
+            FudgeCore.ComponentLight.processShadowsSpot(Render.nodesShadow);
+            FudgeCore.ComponentLight.processShadowsPoint(Render.nodesShadow);
         }
-        static addLights(_cmpLights) {
-            for (let cmpLight of _cmpLights) {
-                if (!cmpLight.isActive)
-                    continue;
-                let type = cmpLight.lightType;
-                let lightsOfType = Render.lights.get(type);
-                if (!lightsOfType) {
-                    lightsOfType = new FudgeCore.RecycableArray();
-                    Render.lights.set(type, lightsOfType);
-                }
-                lightsOfType.push(cmpLight);
+        static addLight(_cmpLight) {
+            let type = _cmpLight.light.getType();
+            let lightsOfType = Render.lights.get(type);
+            if (!lightsOfType) {
+                lightsOfType = new FudgeCore.RecycableArray();
+                Render.lights.set(type, lightsOfType);
             }
+            lightsOfType.push(_cmpLight);
         }
         static draw(_cmpCamera) {
-            let nodesAlpha;
-            if (Render.nodesAlpha.length > 0) {
-                for (let node of Render.nodesAlpha)
-                    Reflect.set(node, "zCamera", _cmpCamera.pointWorldToClip(node.getComponent(FudgeCore.ComponentMesh).mtxWorld.translation).z);
-                nodesAlpha = Render.nodesAlpha.getSorted((_a, _b) => Reflect.get(_b, "zCamera") - Reflect.get(_a, "zCamera"));
-            }
-            Render.drawNodes(Render.nodesSimple, nodesAlpha ?? Render.nodesAlpha, _cmpCamera);
+            for (let node of Render.nodesAlpha)
+                node[Z_CAMERA] = _cmpCamera.pointWorldToClip(node.getComponent(FudgeCore.ComponentMesh).mtxWorld.translation).z;
+            Render.nodesAlpha.sort(Render.compareAlphaNodes);
+            FudgeCore.ComponentLight.processShadowsDirectional(Render.nodesShadow, _cmpCamera);
+            Render.drawNodes(Render.nodesOpaque, Render.nodesAlpha, _cmpCamera);
         }
         static prepareBranch(_branch, _options, _parent, _recalculate) {
             if (!_branch.isActive)
@@ -23050,62 +19893,79 @@ var FudgeCore;
             _branch.dispatchEventToTargetOnly(Render.#eventPrepare);
             const mtxWorldParent = _parent.mtxWorld;
             const mtxWorldBranch = _branch.mtxWorld;
-            let previousParent = Render.#mapNodeToParent.get(_branch);
-            if (_parent != previousParent) {
-                Render.#mapNodeToParent.set(_branch, _parent);
+            if (_branch.transformDirty) {
                 _recalculate = true;
+                _branch.transformDirty = false;
             }
             const cmpTransform = _branch.getComponent(FudgeCore.ComponentTransform);
-            if (cmpTransform?.isActive) {
+            if (cmpTransform && cmpTransform.active) {
                 const mtxLocal = cmpTransform.mtxLocal;
-                if ((_recalculate ||= mtxLocal.modified)) {
+                if ((_recalculate ||= mtxLocal.dirty)) {
                     FudgeCore.Matrix4x4.PRODUCT(mtxWorldParent, mtxLocal, mtxWorldBranch);
-                    mtxLocal.modified = false;
+                    mtxLocal.dirty = false;
                 }
             }
-            else
+            else {
                 mtxWorldBranch.copy(mtxWorldParent);
+            }
             const cmpRigidbody = _branch.getComponent(FudgeCore.ComponentRigidbody);
-            if (cmpRigidbody?.isActive) {
+            if (cmpRigidbody?.active) {
                 Render.nodesPhysics.push(_branch);
                 if (!_options?.ignorePhysics)
                     this.transformByPhysics(_branch, cmpRigidbody);
             }
             const cmpPick = _branch.getComponent(FudgeCore.ComponentPick);
-            if (cmpPick?.isActive) {
+            if (cmpPick?.active) {
                 Render.componentsPick.push(cmpPick);
             }
             const cmpLights = _branch.getComponents(FudgeCore.ComponentLight);
-            Render.addLights(cmpLights);
+            for (let iLight = 0; iLight < cmpLights.length; iLight++) {
+                const cmpLight = cmpLights[iLight];
+                if (!cmpLight.active || !cmpLight.light)
+                    continue;
+                if ((cmpLight.mtxPivot.dirty || _recalculate)) {
+                    FudgeCore.Matrix4x4.PRODUCT(mtxWorldBranch, cmpLight.mtxPivot, cmpLight.mtxWorld);
+                    cmpLight.mtxPivot.dirty = false;
+                }
+                Render.addLight(cmpLight);
+            }
             const cmpMesh = _branch.getComponent(FudgeCore.ComponentMesh);
             const cmpMaterial = _branch.getComponent(FudgeCore.ComponentMaterial);
-            if (cmpMesh?.isActive && cmpMaterial?.isActive) {
-                if (cmpMesh.mtxPivot.modified || _recalculate) {
+            if (cmpMesh?.active && cmpMesh.mesh && cmpMaterial?.active && cmpMaterial.material) {
+                if (cmpMesh.mtxPivot.dirty || _recalculate) {
                     FudgeCore.Matrix4x4.PRODUCT(mtxWorldBranch, cmpMesh.mtxPivot, cmpMesh.mtxWorld);
-                    cmpMesh.mtxPivot.modified = false;
+                    cmpMesh.mtxPivot.dirty = false;
                 }
                 const cmpFaceCamera = _branch.getComponent(FudgeCore.ComponentFaceCamera);
                 const cmpParticleSystem = _branch.getComponent(FudgeCore.ComponentParticleSystem);
                 _branch.updateRenderData(cmpMesh, cmpMaterial, cmpFaceCamera, cmpParticleSystem);
-                _branch.radius = cmpMesh.radius;
-                if (cmpMaterial.sortForAlpha || _branch.getComponent(FudgeCore.ComponentText))
-                    Render.nodesAlpha.push(_branch);
-                else
-                    Render.nodesSimple.push(_branch);
                 const material = cmpMaterial.material;
+                const shader = cmpParticleSystem?.active && cmpParticleSystem.particleSystem != null
+                    ? cmpParticleSystem.particleSystem.getShaderFrom(material.shader)
+                    : material.shader;
+                _branch[SORT_KEY] = Render.getSortKey(shader, material);
+                _branch.radius = cmpMesh.radius;
+                if (material.blendMode == FudgeCore.BLEND_MODE.OPAQUE) {
+                    Render.nodesOpaque.push(_branch);
+                    if (cmpMesh.castShadows)
+                        Render.nodesShadow.push(_branch);
+                }
+                else {
+                    Render.nodesAlpha.push(_branch);
+                }
                 if (material?.timestampUpdate < Render.timestampUpdate) {
                     material.timestampUpdate = Render.timestampUpdate;
                     material.coat.updateRenderData();
                 }
             }
             const cmpCamera = _branch.getComponent(FudgeCore.ComponentCamera) ?? _branch.getComponent(FudgeCore.ComponentVRDevice);
-            if (cmpCamera && cmpCamera.isActive && (cmpCamera.mtxPivot.modified || _recalculate)) {
+            if (cmpCamera && cmpCamera.active && (cmpCamera.mtxPivot.dirty || _recalculate)) {
                 FudgeCore.Matrix4x4.PRODUCT(mtxWorldBranch, cmpCamera.mtxPivot, cmpCamera.mtxWorld);
-                cmpCamera.mtxPivot.modified = false;
+                cmpCamera.mtxPivot.dirty = false;
             }
             const cmpSkeletons = _branch.getComponents(FudgeCore.ComponentSkeleton);
             for (let cmpSkeleton of cmpSkeletons)
-                if (cmpSkeleton?.isActive)
+                if (cmpSkeleton?.active)
                     Render.componentsSkeleton.push(cmpSkeleton);
             for (let child of _branch.getChildren()) {
                 Render.prepareBranch(child, _options, _branch, _recalculate);
@@ -23140,8 +20000,23 @@ var FudgeCore;
             FudgeCore.Recycler.store(mtxWorld);
             FudgeCore.Recycler.store(mtxLocal);
         }
+        static compareOpaqueNodes(_a, _b) {
+            return _a[SORT_KEY] - _b[SORT_KEY];
+        }
+        static compareAlphaNodes(_a, _b) {
+            const zDifference = _b[Z_CAMERA] - _a[Z_CAMERA];
+            if (zDifference != 0)
+                return zDifference;
+            return _a[SORT_KEY] - _b[SORT_KEY];
+        }
+        static getSortKey(_shader, _material) {
+            const shaderID = _shader[ENTITY_ID] ??= nextShaderId++;
+            return shaderID;
+        }
     }
     FudgeCore.Render = Render;
+    const ENTITY_ID = Symbol("ENTITY_ID");
+    let nextShaderId = 0;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
@@ -23333,10 +20208,10 @@ var FudgeCore;
             super(...arguments);
             this.name = "Viewport";
             this.camera = null;
-            this.frameClientToCanvas = new FudgeCore.FramingScaled();
-            this.frameCanvasToDestination = new FudgeCore.FramingComplex();
-            this.frameDestinationToSource = new FudgeCore.FramingScaled();
-            this.frameSourceToRender = new FudgeCore.FramingScaled();
+            this.frameClientToCanvas = new FudgeCore.FramingScaledInteger();
+            this.frameCanvasToDestination = new FudgeCore.FramingComplexInteger();
+            this.frameDestinationToSource = new FudgeCore.FramingScaledInteger();
+            this.frameSourceToRender = new FudgeCore.FramingScaledInteger();
             this.adjustingFrames = true;
             this.adjustingCamera = true;
             this.physicsDebugMode = FudgeCore.PHYSICS_DEBUGMODE.NONE;
@@ -23345,18 +20220,17 @@ var FudgeCore;
             this.#branch = null;
             this.#crc2 = null;
             this.#canvas = null;
-            this.#rectCanvas = FudgeCore.Rectangle.GET(0, 0, 0, 0);
+            this.#rectClientDirty = true;
             this.#rectClient = FudgeCore.Rectangle.GET(0, 0, 0, 0);
             this.#canvasResizeObserver = new ResizeObserver(() => {
-                this.#rectClient.width = this.#canvas.clientWidth;
-                this.#rectClient.height = this.#canvas.clientHeight;
+                this.#rectClientDirty = true;
             });
         }
         #branch;
         #crc2;
         #canvas;
         #gizmosFilter;
-        #rectCanvas;
+        #rectClientDirty;
         #rectClient;
         #canvasResizeObserver;
         get hasFocus() {
@@ -23368,10 +20242,12 @@ var FudgeCore;
         get context() {
             return this.#crc2;
         }
-        get rectCanvas() {
-            return this.#rectCanvas;
-        }
         get rectClient() {
+            if (this.#rectClientDirty) {
+                this.#rectClient.width = this.#canvas.clientWidth;
+                this.#rectClient.height = this.#canvas.clientHeight;
+                this.#rectClientDirty = false;
+            }
             return this.#rectClient;
         }
         get gizmosFilter() {
@@ -23389,12 +20265,14 @@ var FudgeCore;
             this.#crc2 = _canvas.getContext("2d");
             this.#crc2.imageSmoothingEnabled = false;
             this.#canvas.tabIndex = 0;
-            this.#rectCanvas.width = _canvas.width;
-            this.#rectCanvas.height = _canvas.height;
             this.#rectClient.width = _canvas.clientWidth;
             this.#rectClient.height = _canvas.clientHeight;
-            this.rectSource = FudgeCore.Render.getCanvasRectangle().clone;
+            this.#rectClientDirty = false;
+            this.rectSource = FudgeCore.Render.getViewportRectangle().clone;
             this.rectDestination = FudgeCore.Rectangle.GET(0, 0, this.#canvas.clientWidth, this.#canvas.clientHeight);
+            const pixelRatio = window.devicePixelRatio || 1;
+            this.frameClientToCanvas.normWidth = pixelRatio;
+            this.frameClientToCanvas.normHeight = pixelRatio;
             this.#canvasResizeObserver.disconnect();
             this.#canvasResizeObserver.observe(this.#canvas);
             this.setBranch(_branch);
@@ -23434,6 +20312,7 @@ var FudgeCore;
             const eventRenderEnd = FudgeCore.RecyclableEvent.get("renderEnd");
             this.dispatchEvent(eventRenderEnd);
             FudgeCore.RecyclableEvent.store(eventRenderEnd);
+            this.#crc2.clearRect(this.rectDestination.x, this.rectDestination.y, this.rectDestination.width, this.rectDestination.height);
             this.#crc2.drawImage(FudgeCore.Render.getCanvas(), this.rectSource.x, this.rectSource.y, this.rectSource.width, this.rectSource.height, this.rectDestination.x, this.rectDestination.y, this.rectDestination.width, this.rectDestination.height);
         }
         prepare(_prepareBranch = true) {
@@ -23482,27 +20361,32 @@ var FudgeCore;
             }
         }
         adjustFrames() {
-            const rectCanvas = this.frameClientToCanvas.getRect(this.#rectClient);
-            if (this.#rectClient.width != this.#rectCanvas.width) {
-                this.#rectCanvas.width = rectCanvas.width;
+            const rectCanvas = this.frameClientToCanvas.getRect(this.rectClient);
+            if (this.#canvas.width != rectCanvas.width)
                 this.#canvas.width = rectCanvas.width;
-            }
-            if (this.#rectClient.height != this.#rectCanvas.height) {
-                this.#rectCanvas.height = rectCanvas.height;
+            if (this.#canvas.height != rectCanvas.height)
                 this.#canvas.height = rectCanvas.height;
-            }
-            this.frameCanvasToDestination.getRect(rectCanvas, this.rectDestination);
-            this.frameDestinationToSource.getRect(this.rectDestination, this.rectSource);
+            this.rectDestination = this.frameCanvasToDestination.getRect(rectCanvas, this.rectDestination);
+            this.rectSource = this.frameDestinationToSource.getRect(this.rectDestination, this.rectSource);
             this.rectSource.x = this.rectSource.y = 0;
-            const rectRender = this.frameSourceToRender.getRect(this.rectSource);
-            FudgeCore.Render.setRenderRectangle(rectRender);
-            FudgeCore.Render.setCanvasSize(rectRender.width, rectRender.height);
+            const rectViewport = this.frameSourceToRender.getRect(this.rectSource);
+            rectViewport.y = FudgeCore.RenderWebGL.getCanvas().height - rectViewport.y - rectViewport.height;
+            FudgeCore.Render.setViewportRectangle(rectViewport);
             FudgeCore.Recycler.store(rectCanvas);
-            FudgeCore.Recycler.store(rectRender);
+            FudgeCore.Recycler.store(rectViewport);
         }
         adjustCamera() {
-            const rectRender = FudgeCore.Render.getRenderRectangle();
-            this.camera.projectCentral(rectRender.width / rectRender.height, this.camera.fieldOfView, this.camera.direction, this.camera.near, this.camera.far);
+            const rectViewport = FudgeCore.Render.getViewportRectangle();
+            const projection = this.camera.projection;
+            const aspect = rectViewport.width / rectViewport.height;
+            switch (projection) {
+                case FudgeCore.PROJECTION.CENTRAL:
+                    this.camera.projectCentral(aspect);
+                    break;
+                case FudgeCore.PROJECTION.ORTHOGRAPHIC:
+                    this.camera.projectOrthographic(undefined, aspect);
+                    break;
+            }
         }
         getRayFromClient(_point) {
             let posProjection = this.pointClientToProjection(_point);
@@ -23520,8 +20404,10 @@ var FudgeCore;
         }
         pointClientToSource(_client) {
             let result = this.frameClientToCanvas.getPoint(_client, this.#rectClient);
-            result = this.frameCanvasToDestination.getPoint(result, this.#rectCanvas);
-            result = this.frameDestinationToSource.getPoint(result, this.rectSource);
+            const rectCanvas = this.getCanvasRectangle();
+            result = this.frameCanvasToDestination.getPoint(result, rectCanvas, result);
+            result = this.frameDestinationToSource.getPoint(result, this.rectSource, result);
+            FudgeCore.Recycler.store(rectCanvas);
             return result;
         }
         pointSourceToRender(_source) {
@@ -23544,11 +20430,13 @@ var FudgeCore;
             return posProjection;
         }
         pointClipToClient(_normed) {
-            let pointClient = FudgeCore.Render.rectClip.pointToRect(_normed, this.rectDestination);
+            let pointClient = FudgeCore.Render.rectClip.pointToRect(_normed, this.rectClient);
             return pointClient;
         }
         pointClipToCanvas(_normed) {
-            let pointCanvas = FudgeCore.Render.rectClip.pointToRect(_normed, this.#rectCanvas);
+            const rectCanvas = this.getCanvasRectangle();
+            let pointCanvas = FudgeCore.Render.rectClip.pointToRect(_normed, rectCanvas);
+            FudgeCore.Recycler.store(rectCanvas);
             return pointCanvas;
         }
         pointClientToScreen(_client) {
@@ -23599,8 +20487,7 @@ var FudgeCore;
             await session.updateRenderState({ baseLayer: baseLayer });
             FudgeCore.Render.setFramebufferTarget(baseLayer.framebuffer);
             FudgeCore.Render.setCanvasSize(baseLayer.framebufferWidth, baseLayer.framebufferHeight);
-            FudgeCore.Render.setRenderRectangle(FudgeCore.Rectangle.GET(0, 0, baseLayer.framebufferWidth, baseLayer.framebufferHeight));
-            FudgeCore.Render.adjustAttachments();
+            FudgeCore.Render.setViewportRectangle(FudgeCore.Rectangle.GET(0, 0, baseLayer.framebufferWidth, baseLayer.framebufferHeight));
             this.adjustingFrames = false;
             this.vrDevice = this.camera;
             this.initializeReferenceSpace();
@@ -23632,18 +20519,17 @@ var FudgeCore;
             for (let view of pose.views) {
                 let viewport = glLayer.getViewport(view);
                 FudgeCore.Render.setViewport(viewport.x, viewport.y, viewport.width, viewport.height);
-                FudgeCore.Render.setScissorTest(true, viewport.x, viewport.y, viewport.width, viewport.height);
                 if (this.useVRController)
                     this.setControllerConfigs(_xrFrame);
                 this.camera.mtxProjection.fromArray(view.projectionMatrix);
-                this.camera.mtxCameraInverse.fromArray(view.transform.inverse.matrix);
+                this.camera.mtxView.fromArray(view.transform.inverse.matrix);
                 if (this.physicsDebugMode != FudgeCore.PHYSICS_DEBUGMODE.PHYSIC_OBJECTS_ONLY)
                     FudgeCore.Render.draw(this.camera);
                 if (this.physicsDebugMode != FudgeCore.PHYSICS_DEBUGMODE.NONE)
                     FudgeCore.Physics.draw(this.camera, this.physicsDebugMode);
             }
             FudgeCore.Render.setScissorTest(false);
-            FudgeCore.Render.setRenderRectangle(FudgeCore.Render.getRenderRectangle());
+            FudgeCore.Render.setViewportRectangle(FudgeCore.Render.getViewportRectangle());
         }
         initializeReferenceSpace() {
             let mtxWorld = this.vrDevice.node?.getComponent(FudgeCore.ComponentVRDevice)?.mtxWorld;
@@ -23689,6 +20575,33 @@ var FudgeCore;
         }
     }
     FudgeCore.XRViewport = XRViewport;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    function isComparable(_object) {
+        return (_object != null && typeof _object === "object" && typeof _object.equals == "function");
+    }
+    FudgeCore.isComparable = isComparable;
+    function equals(_a, _b) {
+        if (_a === _b)
+            return true;
+        if (_a == null || _b == null)
+            return false;
+        if (typeof _a !== typeof _b)
+            return false;
+        if (typeof _a !== "object")
+            return false;
+        if (isComparable(_a) && isComparable(_b) && _a.equals == _b.equals)
+            return _a.equals(_b);
+        if (Array.isArray(_a) && Array.isArray(_b) && _a.length == _b.length) {
+            for (const i of _a.keys())
+                if (!equals(_a[i], _b[i]))
+                    return false;
+            return true;
+        }
+        return false;
+    }
+    FudgeCore.equals = equals;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
@@ -24972,7 +21885,8 @@ var FudgeCore;
             const material = _materialOut ?? new FudgeCore.MaterialGLTF(gltfMaterial.name);
             material.name = gltfMaterial.name;
             material.coat = coat;
-            Reflect.set(material, "shader", shader);
+            material.shader = shader;
+            material.blendMode = toInternAlphaMode[gltfMaterial.alphaMode];
             if (material instanceof FudgeCore.MaterialGLTF)
                 material.url = this.#url;
             if (!_materialOut) {
@@ -25085,9 +21999,6 @@ var FudgeCore;
                         }
                         else {
                             cmpMaterial = new FudgeCore.ComponentMaterial(await this.getMaterial(iMaterial, null, isSkin));
-                            const gltfMaterial = this.#gltf.materials[iMaterial];
-                            if (gltfMaterial)
-                                cmpMaterial.sortForAlpha = gltfMaterial.alphaMode == "BLEND";
                         }
                         subComponents.push([cmpMesh, cmpMaterial]);
                     }
@@ -25133,7 +22044,7 @@ var FudgeCore;
             if (gltfCamera.perspective)
                 camera.projectCentral(gltfCamera.perspective.aspectRatio, gltfCamera.perspective.yfov * FudgeCore.Calc.rad2deg, null, gltfCamera.perspective.znear, gltfCamera.perspective.zfar);
             else
-                camera.projectOrthographic(-gltfCamera.orthographic.xmag, gltfCamera.orthographic.xmag, -gltfCamera.orthographic.ymag, gltfCamera.orthographic.ymag);
+                camera.projectOrthographicBounds(-gltfCamera.orthographic.xmag, gltfCamera.orthographic.xmag, -gltfCamera.orthographic.ymag, gltfCamera.orthographic.ymag, gltfCamera.orthographic.znear, gltfCamera.orthographic.zfar);
             return camera;
         }
         getIndex(_nameOrIndex, _array) {
@@ -25326,6 +22237,11 @@ var FudgeCore;
         "rotation": "quaternion",
         "scale": "scaling"
     };
+    const toInternAlphaMode = {
+        "OPAQUE": FudgeCore.BLEND_MODE.OPAQUE,
+        "MASK": FudgeCore.BLEND_MODE.OPAQUE,
+        "BLEND": FudgeCore.BLEND_MODE.ALPHA
+    };
     const toNumberOfComponents = {
         "SCALAR": 1,
         "VEC2": 2,
@@ -25372,25 +22288,44 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    class ShaderFlat extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderFlat); }
-        static {
-            this.define = [
-                "FLAT"
-            ];
-        }
-        static getCoat() { return FudgeCore.CoatRemissive; }
-    }
+    let ShaderFlat = (() => {
+        let _classDecorators = [FudgeCore.selectable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = FudgeCore.Shader;
+        var ShaderFlat = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                ShaderFlat = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            static {
+                this.define = [
+                    "FLAT",
+                    "SHADOW"
+                ];
+            }
+            static getCoat() { return FudgeCore.CoatRemissive; }
+            static {
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+        };
+        return ShaderFlat = _classThis;
+    })();
     FudgeCore.ShaderFlat = ShaderFlat;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
     class ShaderFlatSkin extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderFlatSkin); }
         static {
             this.define = [
                 "FLAT",
-                "SKIN"
+                "SKIN",
+                "SHADOW"
             ];
         }
         static getCoat() { return FudgeCore.CoatRemissive; }
@@ -25399,27 +22334,46 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    class ShaderFlatTextured extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderFlatTextured); }
-        static {
-            this.define = [
-                "FLAT",
-                "TEXTURE"
-            ];
-        }
-        static getCoat() { return FudgeCore.CoatRemissiveTextured; }
-    }
+    let ShaderFlatTextured = (() => {
+        let _classDecorators = [FudgeCore.selectable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = FudgeCore.Shader;
+        var ShaderFlatTextured = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                ShaderFlatTextured = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            static {
+                this.define = [
+                    "FLAT",
+                    "TEXTURE",
+                    "SHADOW"
+                ];
+            }
+            static getCoat() { return FudgeCore.CoatRemissiveTextured; }
+            static {
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+        };
+        return ShaderFlatTextured = _classThis;
+    })();
     FudgeCore.ShaderFlatTextured = ShaderFlatTextured;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
     class ShaderFlatTexturedSkin extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderFlatTexturedSkin); }
         static {
             this.define = [
                 "FLAT",
                 "TEXTURE",
-                "SKIN"
+                "SKIN",
+                "SHADOW"
             ];
         }
         static getCoat() { return FudgeCore.CoatRemissiveTextured; }
@@ -25454,21 +22408,38 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    class ShaderGouraud extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderGouraud); }
-        static {
-            this.define = [
-                "GOURAUD"
-            ];
-        }
-        static getCoat() { return FudgeCore.CoatRemissive; }
-    }
+    let ShaderGouraud = (() => {
+        let _classDecorators = [FudgeCore.selectable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = FudgeCore.Shader;
+        var ShaderGouraud = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                ShaderGouraud = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            static {
+                this.define = [
+                    "GOURAUD"
+                ];
+            }
+            static getCoat() { return FudgeCore.CoatRemissive; }
+            static {
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+        };
+        return ShaderGouraud = _classThis;
+    })();
     FudgeCore.ShaderGouraud = ShaderGouraud;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
     class ShaderGouraudSkin extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderGouraudSkin); }
         static {
             this.define = [
                 "GOURAUD",
@@ -25481,22 +22452,39 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    class ShaderGouraudTextured extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderGouraudTextured); }
-        static {
-            this.define = [
-                "GOURAUD",
-                "TEXTURE"
-            ];
-        }
-        static getCoat() { return FudgeCore.CoatRemissiveTextured; }
-    }
+    let ShaderGouraudTextured = (() => {
+        let _classDecorators = [FudgeCore.selectable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = FudgeCore.Shader;
+        var ShaderGouraudTextured = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                ShaderGouraudTextured = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            static {
+                this.define = [
+                    "GOURAUD",
+                    "TEXTURE"
+                ];
+            }
+            static getCoat() { return FudgeCore.CoatRemissiveTextured; }
+            static {
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+        };
+        return ShaderGouraudTextured = _classThis;
+    })();
     FudgeCore.ShaderGouraudTextured = ShaderGouraudTextured;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
     class ShaderGouraudTexturedSkin extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderGouraudTexturedSkin); }
         static {
             this.define = [
                 "GOURAUD",
@@ -25510,16 +22498,47 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    class ShaderLit extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderLit); }
-        static { this.define = []; }
-    }
+    let ShaderLit = (() => {
+        let _classDecorators = [FudgeCore.selectable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = FudgeCore.Shader;
+        var ShaderLit = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                ShaderLit = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            static { this.define = []; }
+            static {
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+        };
+        return ShaderLit = _classThis;
+    })();
     FudgeCore.ShaderLit = ShaderLit;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
+    class ShaderLitShadowPancake extends FudgeCore.Shader {
+        static { this.define = ["SHADOW_PANCAKE"]; }
+    }
+    FudgeCore.ShaderLitShadowPancake = ShaderLitShadowPancake;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
+    class ShaderLitShadowPancakeSkin extends FudgeCore.Shader {
+        static { this.define = ["SHADOW_PANCAKE", "SKIN"]; }
+    }
+    FudgeCore.ShaderLitShadowPancakeSkin = ShaderLitShadowPancakeSkin;
+})(FudgeCore || (FudgeCore = {}));
+var FudgeCore;
+(function (FudgeCore) {
     class ShaderLitSkin extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderLitSkin); }
         static {
             this.define = [
                 "SKIN"
@@ -25530,21 +22549,38 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    class ShaderLitTextured extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderLitTextured); }
-        static {
-            this.define = [
-                "TEXTURE"
-            ];
-        }
-        static getCoat() { return FudgeCore.CoatTextured; }
-    }
+    let ShaderLitTextured = (() => {
+        let _classDecorators = [FudgeCore.selectable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = FudgeCore.Shader;
+        var ShaderLitTextured = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                ShaderLitTextured = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            static {
+                this.define = [
+                    "TEXTURE"
+                ];
+            }
+            static getCoat() { return FudgeCore.CoatTextured; }
+            static {
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+        };
+        return ShaderLitTextured = _classThis;
+    })();
     FudgeCore.ShaderLitTextured = ShaderLitTextured;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
     class ShaderLitTexturedSkin extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderLitTexturedSkin); }
         static {
             this.define = [
                 "TEXTURE",
@@ -25557,15 +22593,33 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    class ShaderMatCap extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderMatCap); }
-        static {
-            this.define = [
-                "MATCAP"
-            ];
-        }
-        static getCoat() { return FudgeCore.CoatTextured; }
-    }
+    let ShaderMatCap = (() => {
+        let _classDecorators = [FudgeCore.selectable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = FudgeCore.Shader;
+        var ShaderMatCap = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                ShaderMatCap = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            static {
+                this.define = [
+                    "MATCAP"
+                ];
+            }
+            static getCoat() { return FudgeCore.CoatTextured; }
+            static {
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+        };
+        return ShaderMatCap = _classThis;
+    })();
     FudgeCore.ShaderMatCap = ShaderMatCap;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
@@ -25583,25 +22637,44 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    class ShaderPhong extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderPhong); }
-        static {
-            this.define = [
-                "PHONG"
-            ];
-        }
-        static getCoat() { return FudgeCore.CoatRemissive; }
-    }
+    let ShaderPhong = (() => {
+        let _classDecorators = [FudgeCore.selectable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = FudgeCore.Shader;
+        var ShaderPhong = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                ShaderPhong = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            static {
+                this.define = [
+                    "PHONG",
+                    "SHADOW"
+                ];
+            }
+            static getCoat() { return FudgeCore.CoatRemissive; }
+            static {
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+        };
+        return ShaderPhong = _classThis;
+    })();
     FudgeCore.ShaderPhong = ShaderPhong;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
     class ShaderPhongSkin extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderPhongSkin); }
         static {
             this.define = [
                 "PHONG",
-                "SKIN"
+                "SKIN",
+                "SHADOW"
             ];
         }
         static getCoat() { return FudgeCore.CoatRemissive; }
@@ -25610,43 +22683,81 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    class ShaderPhongTextured extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderPhongTextured); }
-        static {
-            this.define = [
-                "PHONG",
-                "TEXTURE"
-            ];
-        }
-        static getCoat() { return FudgeCore.CoatRemissiveTextured; }
-    }
+    let ShaderPhongTextured = (() => {
+        let _classDecorators = [FudgeCore.selectable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = FudgeCore.Shader;
+        var ShaderPhongTextured = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                ShaderPhongTextured = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            static {
+                this.define = [
+                    "PHONG",
+                    "TEXTURE",
+                    "SHADOW"
+                ];
+            }
+            static getCoat() { return FudgeCore.CoatRemissiveTextured; }
+            static {
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+        };
+        return ShaderPhongTextured = _classThis;
+    })();
     FudgeCore.ShaderPhongTextured = ShaderPhongTextured;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    class ShaderPhongTexturedNormals extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderPhongTexturedNormals); }
-        static {
-            this.define = [
-                "PHONG",
-                "TEXTURE",
-                "NORMALMAP"
-            ];
-        }
-        static getCoat() { return FudgeCore.CoatRemissiveTexturedNormals; }
-    }
+    let ShaderPhongTexturedNormals = (() => {
+        let _classDecorators = [FudgeCore.selectable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = FudgeCore.Shader;
+        var ShaderPhongTexturedNormals = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                ShaderPhongTexturedNormals = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            static {
+                this.define = [
+                    "PHONG",
+                    "TEXTURE",
+                    "NORMALMAP",
+                    "SHADOW"
+                ];
+            }
+            static getCoat() { return FudgeCore.CoatRemissiveTexturedNormals; }
+            static {
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+        };
+        return ShaderPhongTexturedNormals = _classThis;
+    })();
     FudgeCore.ShaderPhongTexturedNormals = ShaderPhongTexturedNormals;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
     class ShaderPhongTexturedNormalsSkin extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderPhongTexturedNormalsSkin); }
         static {
             this.define = [
                 "PHONG",
                 "TEXTURE",
                 "NORMALMAP",
-                "SKIN"
+                "SKIN",
+                "SHADOW"
             ];
         }
         static getCoat() { return FudgeCore.CoatRemissiveTexturedNormals; }
@@ -25656,12 +22767,12 @@ var FudgeCore;
 var FudgeCore;
 (function (FudgeCore) {
     class ShaderPhongTexturedSkin extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderPhongTexturedSkin); }
         static {
             this.define = [
                 "PHONG",
                 "TEXTURE",
-                "SKIN"
+                "SKIN",
+                "SHADOW"
             ];
         }
         static getCoat() { return FudgeCore.CoatRemissiveTextured; }
@@ -25696,49 +22807,106 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
-    class ShaderToon extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderToon); }
-        static {
-            this.define = [
-                "PHONG",
-                "TOON"
-            ];
-        }
-        static getCoat() { return FudgeCore.CoatToon; }
-    }
+    let ShaderToon = (() => {
+        let _classDecorators = [FudgeCore.selectable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = FudgeCore.Shader;
+        var ShaderToon = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                ShaderToon = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            static {
+                this.define = [
+                    "PHONG",
+                    "TOON",
+                    "SHADOW"
+                ];
+            }
+            static getCoat() { return FudgeCore.CoatToon; }
+            static {
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+        };
+        return ShaderToon = _classThis;
+    })();
     FudgeCore.ShaderToon = ShaderToon;
-    class ShaderToonSkin extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderToonSkin); }
-        static {
-            this.define = [
-                "PHONG",
-                "TOON",
-                "SKIN"
-            ];
-        }
-        static getCoat() { return FudgeCore.CoatToon; }
-    }
+    let ShaderToonSkin = (() => {
+        let _classDecorators = [FudgeCore.selectable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = FudgeCore.Shader;
+        var ShaderToonSkin = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                ShaderToonSkin = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            static {
+                this.define = [
+                    "PHONG",
+                    "TOON",
+                    "SKIN",
+                    "SHADOW"
+                ];
+            }
+            static getCoat() { return FudgeCore.CoatToon; }
+            static {
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+        };
+        return ShaderToonSkin = _classThis;
+    })();
     FudgeCore.ShaderToonSkin = ShaderToonSkin;
-    class ShaderToonTextured extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderToonTextured); }
-        static {
-            this.define = [
-                "PHONG",
-                "TOON",
-                "TEXTURE"
-            ];
-        }
-        static getCoat() { return FudgeCore.CoatToonTextured; }
-    }
+    let ShaderToonTextured = (() => {
+        let _classDecorators = [FudgeCore.selectable()];
+        let _classDescriptor;
+        let _classExtraInitializers = [];
+        let _classThis;
+        let _classSuper = FudgeCore.Shader;
+        var ShaderToonTextured = class extends _classSuper {
+            static { _classThis = this; }
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                __esDecorate(null, _classDescriptor = { value: _classThis }, _classDecorators, { kind: "class", name: _classThis.name, metadata: _metadata }, null, _classExtraInitializers);
+                ShaderToonTextured = _classThis = _classDescriptor.value;
+                if (_metadata)
+                    Object.defineProperty(_classThis, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            static {
+                this.define = [
+                    "PHONG",
+                    "TOON",
+                    "TEXTURE",
+                    "SHADOW"
+                ];
+            }
+            static getCoat() { return FudgeCore.CoatToonTextured; }
+            static {
+                __runInitializers(_classThis, _classExtraInitializers);
+            }
+        };
+        return ShaderToonTextured = _classThis;
+    })();
     FudgeCore.ShaderToonTextured = ShaderToonTextured;
     class ShaderToonTexturedSkin extends FudgeCore.Shader {
-        static { this.iSubclass = FudgeCore.Shader.registerSubclass(ShaderToonTexturedSkin); }
         static {
             this.define = [
                 "PHONG",
                 "TOON",
                 "TEXTURE",
-                "SKIN"
+                "SKIN",
+                "SHADOW"
             ];
         }
         static getCoat() { return FudgeCore.CoatToonTextured; }
@@ -25754,6 +22922,10 @@ var FudgeCore;
         static { this.iconLight = new TextureDefault("IconDefaultLight", TextureDefault.getIconLight(), FudgeCore.MIPMAP.BLURRY, FudgeCore.WRAP.CLAMP, 256, 256); }
         static { this.iconCamera = new TextureDefault("IconDefaultCamera", TextureDefault.getIconCamera(), FudgeCore.MIPMAP.BLURRY, FudgeCore.WRAP.CLAMP, 256, 256); }
         static { this.iconAudio = new TextureDefault("IconDefaultAudio", TextureDefault.getIconAudio(), FudgeCore.MIPMAP.BLURRY, FudgeCore.WRAP.CLAMP, 256, 256); }
+        constructor(_name, _base64, _mipmap = FudgeCore.MIPMAP.CRISP, _wrap = FudgeCore.WRAP.REPEAT, _width, _height) {
+            super(_name, _base64, _mipmap, _wrap, _width, _height);
+            delete this.idResource;
+        }
         static getColor() {
             return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAZAAAAGQCAYAAACAvzbMAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAADWLSURBVHhe7d0HnFTlvf/xH9uXZYGl9yrSRJpEUexYsJIba8Re498WNcZEb+41epOIsWs0Niyxm2g0duwaewO7oqJCAGnSt7H/8304B4dldpk5Z3b3zO7nzeu85pwzM8vMs7PPb35PO61qPBZjrVq18vfiKebFR/lFRPlFQ/lFE/fyy/FvAQBICwEEABAKAQQAEAp9IBHRhhoN5RcN5RdNSyg//YzCwkJr3bq1O169erXbMoEAEhF/wNFQftFQftE09/LLzc21Ll262E9+8hMbP368VVdX2+uvv27Tp093QSTq+yeARMQfcDSUXzSUXzTNtfxycnKspKTEBg0aZEceeaQdeuihtmLFCvvss89s3rx59vjjj9vDDz8cOROJHECqqqps9uzZtmzZMlu5cqVLldq1a2d9+/Z1+1HxAYyG8ouG8ouG8osmTPnl5+db9+7dbffdd7dTTz3V1cXvvvuuvfzyyy4DkVWrVtmNN95oS5YsccdhhQ4g5eXl9uyzz9qMGTNszZo1/tkfKQIq+u29995WWlrqn00fH8BoKL9oKL9oKL9o0ik/PbZNmza2xRZb2HHHHWeTJ0+2hQsX2pNPPmmLFy/2H7XOf/7zH7v11ltdPR5FqACyYMECu+eee1KKXmvXrrX99tvPRo8e7YJKuvgARkP5RROUnz67+iKUl5dnlZWVtnz58li8dj5/0TSn8lOT1b777msXXHCBde7c2V577TV78803k77Hb7/91u644w6rqKjwz4STdgBRtqHUJ4hoChCffPKJffXVV649rX379jZgwAC3BZQuTZo0ybbbbjuXXqWDD2A0lF80Qfl17NjRjjnmGOvUqZN988039sADD7gvUk39+vn8RdOcyq9r1642depU23rrre3RRx91X3JEdbSasIqLi23YsGHuXKYCSNopgXrvg+Ch/o/77rvPvVi9+J///Od29NFH29ChQ90LDGj4mNIlBZm4/8LQssycOdM1xb766qtJm2JF2UfPnj3t17/+tU2YMMF23XVXO/bYY11QQfM1f/58u+mmm1zfgfp44071sV6zPstB8FA9rC/8Tz31lOsXybS0MpAffvjBrr766vUdMUEfiFKm/fff38rKytan+MpGVPjBY/XHqezjrLPOcp3sqeIbTDSUX/3+8Ic/uM+r6EvQT3/6UzfsMSg33SqAqF35mWeesWuvvdadl4ceesjee+89/6hp8PmLpr7y06ilK6+80lXM0r9/fxs5cqT7glxQUODONbR0yi/4onPEEUe4Y420euedd9xgpqOOOsp23HFHNwpLmiQD+eCDDzboxX/77bddxnHggQdanz59rG3bti7bUIDo1q2b60APFBUV2XPPPReLtB9IRn9QL730Usodi7U7JtG8qEN6l1128Y/Mvv76a/vnP/9pf/7zn+3BBx+0L7/8MlZ1mZqq5s6d6z7H+qKjZivR+1DgCyYSZlJaAeSLL77w98w+//xz98IU7fTNLVmkHDFixAYd53q83lTUnn+gISjD1lD0VCuF4MsUmi/1J6hzWp+JYFPGqqZPVdSXXnqpy0w12ikO9JlUdrF06dL1n2NNJmyojCnlAKIX89133/lH5iKd2oPVrpYYJBKpOUujAQLqgHzrrbfqbGsGgDhR3TZu3LiN6rigctYXjldeecV947/++uvtjTfecK0zTSl4bY0h5QCib2dBW6BoCK+G5qpnvz7KTgJq2vr000/JQABkDTX/1FcpB/epA1v9Dmriuvvuu+3jjz9u9llqygGk9pwPRVkN1d3UsFwN6w2oj0RDIINOSwCIO9Vh6UyGVkBRE/+9995rF198cSz7SzIl5QBSOy1T770KVu1r9UkMMNpXlKbtGEA26d27d51N9ckoWKhfWF+WP/zwQ9dfctVVV7lBGmrNaS5SHsar4YoagRC4/PLL3WJc2267revrqItWfnziiSf8I7MrrrjCDS3TkLhU1O6cV2eQRnzFxWOPPebvxdNee+3l78VTU5Wfvsz06tXLTbwKMmLNadKowj333HP9Om4qP1Ucm2++ud12221uGHtA4+s18kWdrE2Fz180qZafRpxqCGzULCKoz3r06OG6ADQ8vL41A9MZxlsXDUvXcHX1QQfDzjM1jDflAKIp8YmFrXa+F154wUaNGlVvZFaweOSRR/yjdYFHHU36g0xF7QJUn8ovfvEL/wgIp0OHDi5Y6FthEEDU5DB8+HAbPHjwBpmzPoP6I5wyZYobdRO45ZZb3ECSVD/LQG2a3vCrX/2qzjq02QSQ2oHgsssuczMeNammvjdZO/Bccsklbo0WRd5U1P7ZajZLnF/S1PRtNc4Ss784aqryU3/cbrvt5r7QBAFE67tp3P/YsWPXD3tU+emPWxO0zj33XJdBBzRRdrPNNnP3NRU+f9GkWn6LFi1yQ2MzSavkaoSXvrTUpdkEEM04V2dQQDM0lYEoENT3JhVkNI1e1PehAKI3oW95qchEATakFIuvyVB+9Uucif73v//drZRw0EEHrR9dqPJTP5+aG1QZXnPNNe68qAlrzpw5/lHT4PMXTarlp+Z61Vthy1ufIdV/Wq1jzJgxtuWWW7ovMZuSifJryACScq9Q7YkomtWoP7xNFWjikN1gOZPE5gGgKSX236kvQ0PVEz/T+gPW8HNlJel0oqJ50UWY1N+VjqDyVx+HgoaWWD/ttNNcs2cqwSMbpPwXUXsYm2aVa8GuTRVq4iJkWvpBP2dTI7eAxpLYgakAohEyiaME9Y1RF+ZR81VcZhujcelLhQJIOtmAHjtw4EC3zJP6ODSYoCmbOhtKygEkcT6H6Pj777/fYHJhMonrBWkuiUa+1DdqC2hMiSvqqj9DQSLxM63mrD/96U8u+0hswkXLoTkdm2ppCYKLVuZQsFDQOOyww9zy6c35C3PKAURtwomLcamgtLRJfQFETVxa8iSg9mINwaUJC3GhjsyAPtMaqpk45+mPf/yja4ZVB3vU60cjO2kqQrLsI2jSVL2ozvCTTjrJTjjhBLe/qRU6GotedzqZU7pSDiAqrMS5G5qFrqn69a1rpdmXQQelaDVLdR5p6BoQB1qmIpFGxGg+iBbL0wSwp59+en3wUIdjpkfiIN70JXn27NnrM5CgQlYrihaL1WKyZ599trtgXuKyTU1Br0tdC5r0qC/qwaams2RzldSvrfv0eHWwh5FyAJEhQ4b4e+uGQeoCUXUtHKYC1yJjAf0S1L48fvz42ERnQJ/jbbbZxj9a90VJ/Xb/+Mc/3FUHP/roI/dZ1qJ5t99+e1ZcWAiZof5djb5KpC/Rutb4Oeec42513JDf8NOhTEiXtL3zzjvdnKZgu+GGG2yHHXbY4HUGCYEWgNTjzz//fLfwbbrvJa0Aojkfif0XmkSoIbq1U3v9wWmJYw0VC2juhx6vSVc0YSFOJk6c6EZaJcumVYkoG9HwXV3LRkMiAyzJ07xp3T7182rSqT4jv/zlL+3www93rShxrMPUsqM6Vv3TGq6rS2do/p4mbmsVEV16PKBgoStrqpVI13lSP83JJ5+c9qoKaV2RUPSCFJWDSKUmKnU+brXVVi4CqqNcLz5x6Xcdawy9Jh8q5UvnRcYlutclzeJrdJRfanT1Oa2gqm9sCgz6oqSMWX90weVBdU7zl9RMoM93U88BET5/0dRXfrpP9ZkCSFNJp/xUryor0kTr4MqD6dI8PWXbqUo7gIjWvldkTuXNaQSDLv25xx57uFm/am9Lp1CoAKOh/FKnIKLhmlo9YdasWa65Skv2JL5Gpf4qU51Ld15AQ+DzF01zKz99uTn44IPdaFf12aXz/jRiVs1d6QgVQNTvoWwiSO+SUWej/hC1CJkWXNTjNWs93SFtfACjofzSpyZZZdYKEJoHEmd8/qJpbuWnxysTUXNW7TlNm6KySLc8QgUQ0bezJ5980i0opzRPzVd68foWp0imFF/XRT/kkEPconUatRVm/gcfwGgov2gov2gov2jiXn6hA4jom5qChYbz6kqDSv81L0STszR8TB066nTUSJdgzHS6+ABGQ/lFQ/lFQ/lF06wDSEDpvtrbFDz049RMpVEKWiYiagHwAYyG8ouG8ouG8osm7uWXkQDSkPgARkP5RUP5RUP5RRP38gvXrgQAaPEIIACAUAggAIBQ1MAW70bAda8RIY0dOzbuv99Ye+vtt/09hNEq5n0McRf30iMDAQCEQgABAIRCAAEAhEIAAQCEQgABAIRCAAEAhJKRAKKrDOpKXVtvvbV/BgDQ3GUkgOhyoAMHDgx9YXYAQPahCQsAEEpGAkjcV7QEAGQeGQgAIBQCCAAgFAIIACCUjAaQuF89CwCQOWQgAIBQCCAAgFAyEkAYxgsALQ8ZCAAgFAIIACCUjAYQRmEBQMtBBgIACIUAAgAIhQACAAglIwGEYbwA0PKQgQAAQiGAAABCyWgAYRgvALQcZCAAgFAIIACAUAggAIBQMhJAGMYLAC0PGQgAIBQCCAAglIwGEIbxAkDLQQYCAAiFAAIACIUAAgAIJSMBhGG8ANDykIEAAELJUfYQdZs2bZr7YUcddVTS+6NsANBSaWRrnLeMZCD6QQCAloUmLABAKAQQAEAoGQ0g9FkAQMtBBgIACIUAAgAIhQACAAglIwGEYbwA0PKQgQAAQiGAAABCyWgAYRgvALQcZCAAgFAIIACAUAggAIBQMhJAGMYLAC0PGQgAIBQCCAAglIwGEIbxAkDLQQYCAAiFAAIACIUAAgAIJSMBhGG8ANDykIEAAEIhgAAAQsloAGEYLwC0HGQgAIBQCCAAgFAyEkAYhQUALQ8ZCAAgFAIIACAUAggAIJSMBhCG8QJAy0EGAgAIhQACAAglIwGEYbwA0PKQgQAAQiGAAABCIYAAAELJaABhGC8AtBzq/Y5c6w8bNswOOugg+/DDD+3+++/3z2aGF5R29ncRwoknnvicv4sQbvjrDf4ewqhpxZfKSGJefDRhAQBCyUgACZquGM4LAC0HGQgAIBQCCAAgFAIIACAUAggAIBQCCAAgFAIIACCUjAQQhvECQMtDBgIACIUAAgAIhQACAAiFAAIACIUAAgAIhQACAAglIwGEYbwA0PKQgQAAQiGAAABCIYAAAEIhgAAAQiGAAABCIYAAAELJSABhGC8AtDxkIACAUAggAIBQCCAAgFAIIACAUAggAIBQMhJAGIUFAC0PGQgAIBQCCAAgFAIIACAUAggAIBQCCAAgFAIIACCUjAQQhvECQMtDBgIACIUAAgAIhQACAAglR/0XUbfHH3/c/bA999wz6f1RNgBoqdSvHOeNDAQAEAoBBAAQCgEEABAKAQQAEAoBBAAQCgEEABBKRgKIhnMJw24BoOUgAwEAhEIAAQCEQgABAIRCAAEAhEIAAQCEkpEAwigsAGh5yEAAAKEQQAAAoRBAAAChEEAAAKEQQAAAoRBAAAChZCSAMIwXAFoeMhAAQCgEEABAKAQQAEAoBBAAQCgEEABAKAQQAEAoGQkgDOMFgJaHDAQAEEpGAkhubq67ra6udrcAgOYv5QCyYsUKu+OOO+zGG2+0e+65x5YvX+7fU7833njDpk2bZjfffLN9/PHH/lkAQLZLOYAoy5g9e7bNnTvXPv30U7vwwgvt888/t7Vr1/qP2Jgykmeffda++eYb++677+yqq67y7wEAZLuUA0hxcbH179/fPzJbvXq13X///S4zCQSd6YEvvvjCysvL3b6CycMPP+z2AQDZL60+kFGjRvl7Zp06dbLnnnuu3qasmTNn+ntmX375pS1btsw/AgBku7QCyODBg9d3mIv2P/vsM6uqqvLP/EjnlIEEPvroIxs3bpx/BADIdmkFkLy8PBsyZIh/tC6gPPPMM7Zq1Sr/zI/UPxI0X1VUVLhgMmnSJHcMAMh+aQUQGTNmjL9n1qFDB3vttdfWB5DEPpAPP/zQ3zPX6V5QUGATJ070zwAAsl3aAaRfv35WWFjoH5nbnzVrluskV5CQyspK17QVUDDZfvvtrUePHv4ZAEC2SzuA5OTk2JZbbukfmWvSevHFF12fh5q4RMFDQUQ0SkvDePfee28rLS115wAA2S/tACJjx47198zatm1rM2bMcPNB2rRp484lNl+p87ysrMy22247NxQYANA8qNMirRUQ27dvb6eccooLHEHfx5tvvmm9evWynXbayXbffXe77rrr1o/MuuGGG2z+/Pmhlzmpqam5wN9FCF75/4+/ixBOPPEEfw9h1NRsODcM6Yr3ArVpZyBqkpo+fboNHz7cP2M2dOhQN0u9T58+br5HEDy+//57N3OdNbIAoPlJO4AoOGhZksQlTNR0tWTJEmvXrp0bcRXQRMLas9MBAM1DqD4QzSh/6qmn3Gz0QPfu3e2DDz6wr7/+2h3r2iDqGwEANE+hAoiasTTyatCgQf4Zs80339ytvBs0X6lJa+nSpVxkCgCaqVABRM1XCxYssIULF65vomrdurXl5+e7fVE2krjsCQCgeQkVQCRoxurZs6d/Zt2KvaIsREN5yT4AoPkKHUA0hFfNWImz0gOaSKjl3uu7VggAILuFDiDKLtTPcdFFF7nFEoNgof4R9YVoxnoydZ0HAGSXtCcS1qZ+jhEjRriAoiG8a9as8e9JTo9PZ16I93OZSBgBEwmjYSJhNEwkjKqZTSSsTcFAo600A32fffbxz9aNSYUA0DykFEDUz6HOci1X0rVr1/WLJgYUFEpKStxEwoCaqrTcu56jVXg1SgsA0HykFEB0Yag5c+a4Geha1yqY61Ef9YksXrzYPUfLmSS76BQAIHvRow0ACCUjAYT5HgDQ8pCBAABCIYAAAEIhgAAAQsloAOHaHwDQcpCBAABCIYAAAELJSABhGC8AtDxkIACAUAggAIBQCCAAgFAyGkAYxgsALQcZCAAgFAIIACCUjAQQhvECQMtDBgIACIUAAgAIhQACAAglowGEYbwA0HKQgQAAQiGAAABCyUgAYRgvALQ8ZCAAgFAIIACAUDLahMUoLABoOchAAACh5Ch7iLq988477oeNHj066f1RNgBoqdSqE+eNDAQAEEpGAogikZAxAEDLQQYCAAiFAAIACIUAAgAIhQACAAiFAAIACIUAAgAIJSMBhGG8ANDykIEAAEIhgAAAQiGAAABCIYAAAEIhgAAAQiGAAABCyUgAYRgvALQ8ZCAAgFAIIACAUAggAIBQCCAAgFAIIACAUDISQBiFBQAtDxkIACAUAggAIBQCCAAglIz2gQAAWg4yEABAKAQQAEAoGQ0gDOMFgJaDDAQAEAoBBAAQCgEEABBKRgIIw3gBoOUhAwEAhEIAAQCEktEAwjBeAGg5yEAAAKEQQAAAoWQkgDAKCwBaHtX8kTsuOnbsaKeeeqotWrTIrr76av9sZtTU1Lzg7yKEt99+e0d/FyGMHTvW31un9pel2v1+TX1/bbUfX1tDPx/NG01YAIBQCCAAWhxlTm5bu3b9PtKXkQBC4QOIM9VRVZWVtmDed3bjn86xvYYUeFu+7TXUv/W2sw/byT5691WrqCi3tV5gwaaRgQD1UB9A4hZ8Ww22pr4fdVMQWLJogb3y9EN20j4jbd8tiu3IHfvZP6Zd5t27cdl9+NbLdtYh29v+I0rsoK272D9vv8YWzZ9r1dVV/iNQGwEEQLOhoPH15x/avX+92AWBn2/bwy465QD75ouP/EekZuWypXb9/51hU3boYz8b29Funvobm/Xxe14wqfYfAcloE5a+IQFAY1I/xgde9nDnNRfZz8aU2S+8bOPWy85zQSATylevtAduvsROmbyV+/l/u/r39sGbL/n3tmxkIACyRtB0t3Zttc1880Wbdul5tt+IEvvVYTt5Ffv/2hqvsm9I5WtWeYHq9/arKTvbvt7/e+c1F9pnM99ymU9LbFJUyhD5XZeVldnpp59uixcvtquuuso/mxneL4V5IBEwDySauM8D2ZTaz69tUz+voZ+fKv2c6qoqm/3FRzb9wdvtyQem2eqVy/x7m15Zp2626+TDbe9DT7DO3XtbTk5u2r+rbEQGAiCWgqAx5+vP7doLTrVjdx9ip0weaw/ddmWsgocsWTjPHrjpEjt610F2+s+2sTuvvcgWfz/P1lZXZyyIxhEBBECsqKP6hyUL7b4bptrpB4y34/YYao/efb0tmDvbf0S8qbP9zqsvsCN26mfnHrW7Pf+ve2zl8h+aZSAhgACIhVUrltkLj91nZx26g03ZvrfrCJ/18bv+vQ0nJ6eV5eXluvb8TFL2NPONF2zq2Ye7zOSCX0y2T99/w8rXrPYfkf1UZpHDIn0g8UUfSDRbbbWVv7dO7W+R6fZZNPT9tdV+fG1N/XzNsVgw5xu769qL7M0XHnOZR0MoLCiwfn172E4TxllJSZE7p5deXFxsnTuVWV5urpVXVNisr761Bx6abvMXLHKPyTSVl/pIdvuvo23Pg46xjl16bLIM40yvvP7fcArat29vZ5xxhi1ZssSuvPJK/2xmeB9AAkgEBJBoCCAN8/zKinI39Pa6C0+3ObM/d30FDaV3z67227OPd4FiU69X1IQ248PP7fJr77CVKxsuW8gvKLS+g4bbKf97rW02bLTl5uX592QPmrAANCr1ZRyz22D77dF72LdfftKgwSM/P8/O+eUx1qVzh5SCh+R62cioEYPt7FOP9M80DAXRLz58x844cFs7Yuf+9vF7r/n3ZA8CCIBGNfPZh2zN93P8o4bVyvtXVVW1yUyqNgWbFStX+UcNrcbWLJpnj175G/84exBAgHqo4kncVLEkbnG7v/ZW+/G1t2TPSdySPSdxS/acxC2ZZQvnWY82hda3pMCKc1PLCsKqqKy0s357qd121yP23sxPbekPyze5UKJe98LFS+3O+x71zzQcvf9+JfnWyysPVcZ1lVlc6bcX+RXTBxJf9IFEwwWloj0/mQcuOcteuv+v/pHZmqpqW7imylZVp/+zwiguKrRRWw62zp06WNvSEisoyHfnSloXu85zBZr3P/jMf3TDKMlrZZ0K86wwL9c/Y9ZryGg769YXLCcne77Xk4EAaFRVlRX+3jpFXiWqb+B9vW/ipV7F2tBWrym3V9+YYQ8/9rz97d5H7ZY7HrJrb7zXpl55q9129yMNGjza5udYvzYF1rOkcIPgITVa9TdEQG5KBBAAjaq6stLf25Aq1O5exdrfq2A7FGxYuWYzhcROhbk2oLTAurUusILc5NWuRn+FyeiaUkYDyKbSXSDb6DOduOkPPHFr6vuzUe0MpLZ8r4LtWJRnA0sLrYt3m60UArsVe++jbaGVFeZZ3iaaprJx2RMyEACNqrqq/gAiCpa5Oa2svVfxbuZVwD1b51t+lnw/LfZed+/WeTbAe91tC/Isxw/+m1KzVsOZCSAAUKdWrdKrdlQBl+TnWj8vI1H/QZu8HNcsFCd6R2X5Oda/tMB6e6+zOD8vpaCxgSxswMlIAMnWVBpA48vNz/f30qMKWf0H3b1sRBV1p4Jca4Q+93oVeDVo9+I87/UUWufWBZYfYQRVuoE1DrLvFQONKLG/QZsqscStqe/f1Fb7+bW3ZM9J3JI9J3FL9pzELZncvHABJKCfq/6EsqI8l5X09gJK61zv//Pvb2iqNNt6WZA6+/u2KbTSgjzX3BZVK+9n1FVmcUUAAdCoogaQgCpbNW8V5+daz5ICf/RWToP1lRR5FXxXL2gp++mqPhkvG8pkhb8uAyGAAECdkgWQbj262ennnW7Hn36cjdl6tBUUFPj3pMZlJW70Vr6XFRRYL6+Cb5MXPStRE1l7Lyip76W3t7UtyPWyjcwGjoALINkVPzIbQLIt/QLQ+JL1gRxw+M+8INLVBmw+wNs/wM6fep5tv+v2/r2pc1mJV8G39rKS7q0L3NyLLkW5VpTmkima8KcgpMDR2QtK6nvRz27IOq6VAhMZCNB8BJVGsG2qD6Cx789GyTKQ7j27+3vryjzfCzKTfrqn/fzYQ/2z6dPPUbbQvjDfevtNXJrQp47vZNp5QaNbUZ5t5k/4UxBSMNLPiapzt8625+Q9XYCsSyb+n8ZGAAHQqJIFkEULN76AkyrULUZvYWPHb7geWRguKHlZRAcvm+hXWmQDvSDRozjfunmbOuEVNLp6QaNtYV7G16KafMhkO+O8M2zH3XawY089xr2nZFrl5GZdEMlISWXrNyEAjS9ZAPlk5if+3oZUoU7ca1f/KHOUmbQpyHV9GuqEb4gFDPPy8uyYU462n0wY5/38dYFB/89BRx7o7qvNXVCqJQYQAEhVsgDyzOPPurWgkmlX1s7alLbxj7JDUXGRnfk/v7RBQwdtlFWoea5n357+UaJ1zZTZhAAC1KN2n4P+wBO3uN1fe6v9+Npbsuckbsmek7gle07ilkxOkgBSvqbc3nzlraTP0f/Ttn1b/yg7HHb8YVbWocw/2pDe4/IflvtH2Y0AAqBRFRS19vc29M97/2mzZ83eKIjoeFWjXR0wOmVLAwfV3Vm+cvlKW7xwsX+U3TLaB6JvCgBQn6KSUn9vY3+9/Aab/uh0W7li5fp6ZfaX39jSxUvdfjYYssVgN6s8GV0N8ZEH/uUfZT8yEACNqqik/uaoZx9/zi769f/Zf5/+O/vdL//H/nrZj1cvjD0vboz6ySj/YGPPPfG8zXh7hn+U/QggQD0S2/u16Vtx4tbU92ej0larrX1BlbdX/7XJ1aleWZH84lNxlZuTu8GcloB+V7O/nO2yq42ttTKvPIa3L/ePswcBBECjqlw616ssK214uworzMm+a2DUp3pttc35dq5/tC5wqNnqqUeetusvrZ1J1VhpXrWN9ALHMK88cltlXzkQQAA0qvJl6yYNti+ssTEdK2xASYXlumykGQQS7y1oMMCyH5a5wLFw/kKbdu2t9vyTz/sPkBor8gLn0LblNqKswtqkt+xXrBBAADSqtQmXtFVfc/eStbZVp3Lr07rSWjWDQLJowSK75HeX2MX/PdUuu+hy++KTL/x7aiy/1VobVFphoztUWIciNVH6d/myrVkyJ2hLjbLNmTPH/bAePXokvT/KBjSl4DOY+FlUX0Rw29T3B7Sf7FjPS3xu7eNAQz0/mbXVG1/SNs/7Ktu7TbVt1bHcuhVVeYFk4/8jm1RVVduypcu8AtNRjZdh1diANhU21nt/XYrXWrKJ7zVexuI/Yb2gHOO6ZSQD0Q8CmiN9tlVhxvU2G62tqrtjvCDXbGDbKu8b+hprl6eO9uwOJDne6+/tZVZjO66xbl7gyK2nxl1bWe4HkexBExZQj1Qq8aa8DTYdJ56Ly3EyNQlNWHUpzjMbXlZpo8vWWElu9nW0eyVgXQvXBY7eJdWW7wVGr1jqVbPWe591lFlcEUCAegSVYVxvs9Ha6tSG5npv0Vrnm43sUGFjvIxEHc95+XnWqUsn69Cpg/+oONHvo8ba51fZOC9wKJNSRqX3kYqamuzKPiSjASRbP9BAXeqrvONyG+zH8TiZ+pqwktGPUUaiEVtn/uo4O/N3v7Sz//csO/a0Y9O+cmHDqbE2edW2dac1bkhuKhlHbWq+8krPP8oOZCBAPYJKMa632Wht1aabsJJpXdbBynr2ce9d22aDB9qvLzrHiloX+Y9oCmvdXI6xXoY0skOlGwzgvbRwamjCApqVVCrxprwNNh0nnovLcTKpNmHVVrlqpZtbkah1SWs74oTD/aPGFEwCrLAtO1RY0caX90hbtnWgCwEEqEdQGcb1Nhul24QVqKootzkz3vKPftS5Y6kNbRd0tje0GmubX2Vbtl/jAkebgsz9DlwAybLfKQEEqEcqlXhT3wb7cTxOpiZkBiIzHrnXls3/cakQZSTvPXSXdSiscZ3tw7xA0rqBAomGFY9oX25btK+00gbpesm+LwQpBZA1a9bYypUr/aPwFi1aVOdVx4A4CirFuN5mo5y88LWvvqX/e9rVNv/zj6xizWp7+/5bbem3X7n7vCKxMi+QjNogkEQtIzVVrcs4NKy4rZdx6P9pCLomeoP98AaSUgB59tln7YorrrBXXnllozbIVKxatcoeeughu+aaa+yTT5Jf+xiIo1Qq8aa8DTYdJ56Ly3EyOfnROr2rytfYm3fdaE9d/Fub/8lM/+yPvP9+fSBRxtBm/YTEVIPJuse2dYFD61Up49B7W3dvQ8nJzXdll01SCiADBw60qqoqmz59ugskL7/8sq1YscK/d923NKn9gVHG8cQTT7jnvP/+++5x/fv39+8F4i+oDON6m41yCxpn1JRXRC5j2NILACPLyq19frW/REpd5eaVq7dpHsco7/FbNFLgCLTKVU98dgWQVt6HcJOfQmUdl1xyiWvKkuDD26lTJ+vbt68VFRW57KSwsNDGjx9vixcvtq+++sqWL19uOTk57vm63WyzzezQQw91PyMNL/i3COHtt9/e0d9FCGPHjt2o0o7brWhf4nqc6M2rTrCvnrrZP2o8eilrqs3mrc6179fkWWWNXqM2LXJYY52LqqxbcbUVNVFLUrv+I223K970MhHvBfiCcoyrlDIQVf5bbrml5fpvLPhQLFy40N5991179dVX3bECzIsvvmgzZ850wUOCJi/1fYwcOdLtA9lCf8D6vMf1NhtFbcIKyysyNyGxf2m1jelYbsPalVvXokp3q+N+bard/XpcU8j1yqVVslUWYyzlVztq1KikHeAKEEGQ0Ida+8k+2MpOBg8e7B8B2aG+yjsOt8Gm48RzcTlOprBtR3+v6WjCn/pJNmtb5W4jTQDMFO//V9llk5QDSPfu3a1jx/R/8foQKXNJzGCAbBFUhnG9zUYdNh/n7yFR6859/L3skVa+NHr0aPfBTYceT/MVslUqlXhT3wb7cTxOptuY3a3X9gf6R9mhbbee1nv01tZ3q+0stwHW32o/YLSNO+1G/yh7pBVAlEXow5EOPb5du3bWs2dP/wyQPYJKMa632SgnN8/Gn3O3bXH4RV4Bp1UFNbqi0nY27ufH24Tjz7SR+x1iI/Y+wHb6f7/1782Mntv9zHb988uW37rUP5M90vrtlZaWumG4+vCmSh3wYTIXIA5SqcSb8jbYdJx4Li7HddFjhh38G9vpD89YbnFmK8784hJrlYHmcmUdO53yG+s6aJirxwKFrUsyFviGT7nAtv313Y02tDnT0i4FBYOg0zwV+hApcwGyUVAZxvU223UZsYPtfdNn1mXURP9MNNsc/gvb45yLbNJvp9r4o06xjgM29+9Jj5qpfnLYCZZXUOif+VH5qpVexZb+hOpEuUUltvPFL9jwQ85fNwM9S6UdQIYOHZrWGvy9evWysrIy/wjILqlU4k19G+zH8TgVRe262I6/f9zGnPJX/0w4HfoMsE5+wFDG0LHvQNtmykleFvFbKyhJL8vpPXq8FdbxnMry1f5eOF1GTrR9b/3GOg+f4J/JXmkHkLy8PBs+fLj7BemDsinKWIBsFVSKcb1tLjT/YbM9j7P97phrecVt/bPp6Tly49FdKqc2HTvb1lNOTPmbvh43eOc93XOTKS5t5++lb9wZt9iOFz5uBW3a+2eyW6iGPM0JUTNWXQUcUJAZNmyYfwRkn1Qq8aa8DTYdJ56Ly3G6isq62uS7F9jQg8/zjtLrN61vdFTbrj1s2G77+Uf1K+3aPWnT1Y/S788t7TXE9r1jjvWfeKQLls1FqHfSp08fN7KqPvoQDRkyxC1zAmSroDKM621zlJOXb1tMucAm3fipFXVIffTm3Jnv+nsbU3l17L9ZSpV3aefu7vHJVJavsVduvtw/2rRWufmuo3yPa963ovZd/bPNR6gAosLVvI66Cln04WbuB7JdfZV3XG6D/Tgeh6Xntuk2wPa+ZZYNmHSif7Z+S7772tbWc7mIVJdLX7FovnsPibSM/PdffW5PX/LftmLhAv9s/Up7D7VJf/3EhnnZVE5eXqTyiKvQuZSCQ+1CTqTMQ4snAtksqBTjetuc6T3metnI2JOvtYlXvGGtu9W/knflqhX29n3T6iyXvMJCy0mhH+SHOd/YdzPesuqqSvezlsz51p658vf2+u1/8QKUloavn7KOQfuf7mUd73lBsJ97H81VSqvx1uXGG2+0uXN/vDpYQEuWjBs3zvbYYw//TCSsxhsBq/FGE/fVeAM6luBcXI4zqWZttb138zn2+b+uMa92989urPuwUTZ8z8luEmCilYsX2gvXXWxrqzYdBETLq+cXFlmFF5hS1W7AKNv67DusnZd9BGURRSZ+RkOK1JszZswYf29DWrqEuR9oDvQHrMowrrctiZqgRh33Z5t46WvWtt8W/tmN/eej92z6Fb+3L15+1qor110+V01bs/79XMrBQ2q8IJVq8NAKwyOO/pPtfuVb1r7PMPf7aQkiZSDl5eU2derUjSYWdujQwU499VT/KDIykAjIQKLheiCZOc40NSV99tAVNuO287yDuoNCbkGhte3ey8qX/2CrvAykIXQctp1tfeZt1mYTTWxhBOUYV5EyEC3RromFiW9S+3VlJkC20edZlWBcb1sqrac1+L/Oskk3fGxlm431z26suqLclsye1SDBQ9d23+acu2yXi59vkOCRDSIFEKm9wKL2R4wY4R8B2S1ZpR2n22DTceK5uBw3JP0/pd0G2K6X/tu2Ofce13ndWHptf5Dt+7e51meHg73XEbkazVqR37lGWiXO9RgwYIC1bRtuJikQN0FlGNdbrMtG+kw40Pa/a4H12ekw70zDNfvkFZfaxCvfsvFe5lHYhiWaIgcQzTbXzHR9oLUx9wPNSSqVeFPfBvtxPG5MBSVtbZuzb7c9/jLT8ks7+GczQ81VY065zibf/b11GMjq4oGM5F7BnBAFE80+B5qLoFKM6y021q7PUNv/znk2+IBfu4o/Eq+c2w8ca/vfvdAG7nG8myWPH2UkgHTr1s26du3q+j7SWakXiLtUKvGmvA02HSeei8txU9GEwZFH/cH28wJJx2ETXCBIly4xu8slL9tuV7y+7hojIX5GcxdpGG8iDenVSr0NcN1zhvFGwDDeaLbaaqv1FWNcb0X7ErfjuJj33jP29jUn2cp5X/pn6pbXuq1bv2rzfU/x3k/TdpAH5RlXGSsdDeltgOABNClVhPojjvNtsB/H47joNmpXm3T9R15g+L3lFrXxz9bivd5+E4+2/f82zwbvd5p32LTBIxtQQkA9gkoxrrdInfovhh9ynrvmyKD9z/DPrrPZ3ifb5HsW2U/OuMlNPkRqMtaE1YBowoqAJqxoWAsr2nGcVa5ebnNe/af1mnCA5cX0muRBecYVGQhQD/0BqzKM6y3Cyy8utX67TIlt8MgGCm+x/hTG/Y9Ef8hxRvlFQ/lFQ/lFE/fyIwMBAIRCAAGAFkDZzIoVK9xWn4qKClu6dKlVpbD0PU1YEZECR0P5RUP5RdOcyu/xxx+3N954wzp37mwnn3yyf3adjz76yJ588klbtmyZO9YlN/bZZx/r3//HVYRXrVpl//rXv+yTTz5x/6+mZWiZqkmTJtU5RYMMBACy3H/+8x978803rayszGUQiWbPnm0PPPCA9e3b10488UQ7/PDD3aTvu+++23744Qf/UWb33Xefe+yBBx5oJ510kk2YMEGjOG369On+IzYWOYAoMnXs2NH69OnjNr0BAEDjULbw6KOP2rBhw6xXr17+2R+9+OKL1q5dO5s8ebJbdkorpv/0pz+1yspKe+edd9xjvv76axc8dt99d3eNJy1NtdNOO9mgQYPsrbfeqrM5K3QAUepXUlJiW2yxhZ1zzjl2zz332J133mmnnHKKS4/inhoCQHPw/vvv24IFC1zlX5uuFqvgMHDgQLfYbUCBRJfd+O6779zxl1+uW+JFASPR5ptv7oKHfn4yoQKI0p8ePXq4iHbDDTe4tEjR7IMPPnAZyHHHHeciHgCg4WgNQjUx7bDDDkmvw6QOcwURtRLVprp65cqVbl99I8XFxda6dWt3HAhalOrqeE8rgCiC6UXqkrXnn3++XXHFFa7DRm1pzz33nM2fP9+9EL2p6upq/1kAgIagelfrEI4fP94/s6EgQOgxtemcOs5Fj6vrMbJ69Wp3W1vKAUTBQ2nPlClTbNq0aXbwwQfbu+++65qtFDgS6UUpiAAAGsb333/vOs733HPPTS5kqywkmcTn1felP/IoLGUeRx55pF144YUumNx2223273//2/2n6sRZs2aN/8h1nTrpDD8DAKRHw3LV2d2mTRs3CkubMgXVydpXnRw0SSXWzwGdUz+2qPmqrsdI8LjaUg4gulCUrn/+4Ycf2r333rt++NeiRYtcE5bOAwAax7x581ygUD90sH3xxReuv0L7r732mgsgGtC0cOFC/1nr6Au+zrVv394dKwipHzuYJxJQ/S519WmnHEAUiTRJZcaMGe5YTVRPP/20/eUvf7Hly5fbtttu684DABqe5mqcdtppG2yDBw+20tJSt695HPn5+dazZ08XWBKH4s6aNct1NWiUlWiOiHz66afuVhRkVN936tTJjaxNJuUAosikobqa0fjtt9+6wPHKK6+4Tpbjjz/eZScAgMahrEGjpBI3tRSpi0H7Gi0r22+/veskD1qKXn/9dXvwwQddn7amYYgCiY41ouvVV191j9PEwrlz59rEiRPdY5LRZI2UOyuUCgWpTtBJruFhF110kXXv3t11qovGFquPRI+LKu59Kc1pKYSmQPlFQ/lF09zKTwFAlf4RRxzhn1lHUyxeeukl1yRVVFTkAoYCQ+KwXTV9PfXUUy5bUd3dpUsXF3yGDBniP2JjaQWQZPSfqGNd0YsAEj+UXzSUXzSUXzRxL7+Um7AAAEhEAAGAZk7NUpdffrnrelBWc8stt2Rk5CwBBACaOQ1yUj/1888/7xZQVEe7Fl+MigACAC3AXnvtZe+9955b/mS//fbLSP8PAQQAWgAN8dWmmerBEN+oCCAA0AJoiO6IESNs5MiR7uqFmUAAAYBmTtcE0exzLfu+8847u6kWunRtVAQQAGjmtBjuUUcd5ZqwtHrI0Ucf7S7FERUBBACaAfVtLFmyZP01PhJpLSvNOtcyVNq0Xlayi0yJlon/6quvbPHixf6ZuqkbPtJUR2aiM5M1CsovGsovmuZUflolXc1SWgdLiykm0qU3NPoqWFBRmcg+++zj+kQCChj333+/W+U3oEvhHnjggUkvNiVkIACQ5TRRUCvp6gt97aCjBXC1cvo222xj5557rp166qnukuQPPfTQ+mXedcEpLZZbUVHhLlH+m9/8xl2yXNdKf+KJJ9xjkkk7gGgCSrDpKlW6rSuKb+p+AEA0arpSJT9u3DgXQGpT9qH+jl122cVlEmrO2nfffV3QCFqNPv/8c9d0tfvuu7vWJGUoGq2lyYZa0l2BJZmUA4gCgdaFHzVq1AablgNO1pamK1gNHz7cvQilQXo+ACCzdOEoXYlQo6tqU5PVnDlzXB2c+EVeQUQXk9IFqWT27Nnu/n79+rnjwIABA1ygUXBJJuVaXb34xx57rEuFHnvssfXbXXfdZTvuuKOLggFNUhk6dKjdfvvt9sgjj7irY2kqPUEEADJH12l64YUX3NLsWqa9Ni3RLsGVBxPpnK4TInqcOtlr93UEVyIMHldbWhmIsor333/frr/+erddd9117sJS11xzzforFYpSoD322MO1sd1000324osv2pQpU1zPPwAgM/SFXs1Wag1KJqj4k3WC62qFylxEj1OzVW3B84LH1ZZyAFGEUsbx8ccf+2fSozQouAgVACCab775xq2oO2nSpA2apxIFrT6Jl7MNqLNdQUT0uLoeI8Hjaks5gKgTRR0uDzzwgC1YsMBmzpzpjlPdNIRM11UHAESnpUm6du1qP/zwgxtppU37qqu1v3Tp0vVXHExW9yqrUKuSFBcXJ31MMKdEV6JNRmErrYHaSnPU1pZuNqEMJMy8EMaRR0P5RUP5RUP5RVNf+V122WW2fPly/2hju+66qxu6+8c//tH1SR9wwAH+Pevq46lTp7rL1Wq4ri6F+8orr7j5I5pHEtBlcJ999lk788wzk3ZBpB1AGhsfwGgov2gov2gov2jSLb+///3vbiL36aef7p8xN6lbkwN1LuhoV5/1gw8+aIcccogNHjzYzTzXoCcFnQkTJrjHaGCU+riVnRx33HHuXG0MiwKAZkzzP9SsNW3aNJdlaCXehx9+2A3t3Xzzzd1jNHy3f//+rqtB97/88st28803uyYxDYiqCxlIRHwDjIbyi4byi6a5ld+rr77q5mzoglGJ1OGuCYWLFi1yWYgCx7bbbusmewfUxaAmK63aq32N7tpuu+3clQzrQgCJiD/gaCi/aCi/aCi/aGjCAgCEQgABAIRg9v8B4hMOpI+XltsAAAAASUVORK5CYII=";
         }
@@ -25767,10 +22939,17 @@ var FudgeCore;
             return "data:image/svg+xml,%3C%3Fxml version='1.0' encoding='UTF-8' standalone='no'%3F%3E%3Csvg viewBox='0 0 16 16' version='1.1' width='16' height='16' id='Light' xmlns='http://www.w3.org/2000/svg'%3E%3Cstyle%3E .s%7Bfill:%23fff;stroke:%23000;stroke-width:.1px;%7D %3C/style%3E%3Crect class='s' x='0.17039293' y='10.002448' width='3.9000568' height='0.90009934' id='NNE' transform='rotate(-67.5)' /%3E%3Crect x='8.8295078' y='10.002447' width='3.9000568' height='0.90009934' id='ENE' transform='rotate(-22.5)' class='s' /%3E%3Crect x='14.952469' y='3.8795717' width='3.9000139' height='0.90009987' id='ESE' transform='rotate(22.5)' class='s' /%3E%3Crect x='14.95247' y='-4.7795429' width='3.9000139' height='0.90009987' id='SSE' transform='rotate(67.5)' class='s' /%3E%3Crect x='-12.729565' y='10.002447' width='3.9000139' height='0.90009987' id='SSW' transform='rotate(-67.5)' class='s' /%3E%3Crect x='-4.0704498' y='10.002447' width='3.9000139' height='0.90009987' id='WSW' transform='rotate(-22.5)' class='s' /%3E%3Crect x='2.0524685' y='3.8795717' width='3.9000139' height='0.90009987' id='WNW' transform='rotate(22.5)' class='s' /%3E%3Crect x='2.0524685' y='-4.7795429' width='3.9000139' height='0.90009987' id='NNW' transform='rotate(67.5)' class='s' /%3E%3Cellipse id='CENTER' cx='8.000082' cy='8.0002575' rx='3.4500823' ry='3.4502573' class='s' /%3E%3C/svg%3E";
         }
         static getIconCamera() {
-            return "data:image/svg+xml,%3C%3Fxml version='1.0' encoding='UTF-8' standalone='no'%3F%3E%3Csvg id='Camera' viewBox='0 0 16 16' version='1.1' width='16' height='16' xmlns='http://www.w3.org/2000/svg'%3E%3Cstyle id='style1'%3E.s%7Bfill:%23fff;stroke:%23000;stroke-width:.1px;%7D %3C/style%3E%3Cpath class='s' d='M 13.857322,8.8755297 H 12.413424 L 12.413,6.787 h -1.425311 c 0.227026,-0.4494693 0.363243,-0.9453919 0.363243,-1.4885008 0,-1.7978775 -1.4075727,-3.2492893 -3.1511466,-3.2492893 -1.7435746,0 -3.1511479,1.4514118 -3.1511479,3.2492893 v 0.028093 C 4.5764194,5.0363118 4.0315524,4.8583968 3.4503606,4.8583968 1.7067863,4.8677567 0.29921298,6.3191723 0.29921298,8.107686 c 0,1.7885135 1.66538582,3.311789 3.42458512,3.249289 L 3.732,13.976 h 8.681 v -2.113368 h 1.444322 z' id='path1' /%3E%3Crect class='s' x='12.80391' y='8.3979683' width='2.8968766' height='3.8860376' rx='0' ry='0' id='rect1' /%3E%3C/svg%3E%0A";
+            return "data:image/svg+xml,%3C%3Fxml version='1.0' encoding='UTF-8' standalone='no'%3F%3E%3Csvg id='Camera' viewBox='0 0 16 16' version='1.1' width='16' height='16' xmlns='http://www.w3.org/2000/svg' xmlns:svg='http://www.w3.org/2000/svg'%3E%3Cdefs id='defs1' /%3E%3Cstyle id='style1'%3E.s%7Bfill:%23fff;stroke:%23000;stroke-width:.1px;%7D %3C/style%3E%3Cpath class='s' d='M 15.752032,6.7847997 12.176463,8.3700759 V 5.9393191 h -1.716884 c 0.260964,-0.5581179 0.423836,-0.800709 0.423836,-1.52903 0,-1.5919135 -1.2952372,-2.9762365 -2.9617741,-2.9617734 C 5.9919041,1.4652629 4.6516937,3.0861461 5.0163847,5.2929549 4.2465637,5.0477741 3.8308503,4.9559571 3.3444093,4.9559571 c -1.5857154,0 -3.09644136,1.2605396 -3.09644136,3.0949935 0,1.9109951 1.54935716,3.0949944 3.09657276,3.0949944 l -4.068e-4,3.405652 h 8.8319221 l -0.0034,-3.010968 3.579284,1.585276 z' id='path1' style='fill:%23ffffff;fill-opacity:1;stroke-width:0.1;stroke-linejoin:round;stroke-dasharray:none' /%3E%3C/svg%3E%0A";
         }
         static getIconAudio() {
             return "data:image/svg+xml,%3C%3Fxml version='1.0' encoding='UTF-8' standalone='no'%3F%3E%3Csvg id='Audio' viewBox='0 0 16 16' version='1.1' width='16' height='16' xmlns='http://www.w3.org/2000/svg'%3E%3Cstyle%3E.s%7Bfill:%23fff;stroke:%23000;stroke-width:.1px;%7D %3C/style%3E%3Cpath class='s' d='M 9.1563588,1.0804006 3.6729341,4.642017 H 0.54364971 v 6.784031 H 3.7590612 l 5.3972976,3.493776 z' id='path1' /%3E%3Cpath class='s' d='m 13.347518,13.676645 -0.765157,-0.563566 c 4.227485,-5.5605241 0.210418,-9.881202 0.03825,-10.0596648 l 0.698204,-0.6481019 c 0.04782,0.046964 4.75353,5.0627076 0.03825,11.2713327 z' id='path2' /%3E%3Cpath class='s' d='m 11.321868,11.79809 -0.822541,-0.479032 c 2.142434,-3.5786474 0.114773,-6.35891 0.02869,-6.4716232 l 0.765156,-0.5635666 c 0.105208,0.1408915 2.505883,3.3814001 0.02869,7.5048298 z' id='path3' /%3E%3C/svg%3E%0A";
+        }
+        serialize() {
+            const id = Object.entries(TextureDefault).find(([, _value]) => _value === this)?.[0];
+            return { id: id };
+        }
+        async deserialize(_serialization) {
+            return TextureDefault[_serialization.id];
         }
     }
     FudgeCore.TextureDefault = TextureDefault;

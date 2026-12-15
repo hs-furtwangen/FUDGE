@@ -418,6 +418,30 @@ declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
     /**
+     * Values that can participate in a {@link clone} operation. Objects types must implement {@link Cloneable}.
+     */
+    type CloneableValue = String | Number | Boolean | Cloneable | Array<CloneableValue> | Set<CloneableValue> | Map<CloneableValue, CloneableValue> | null | undefined;
+    /**
+     * An object that can create clones of itself.
+     */
+    interface Cloneable {
+        /**
+         * Returns a clone of this object.
+         */
+        get clone(): Cloneable;
+    }
+    function isCloneable(_object: Object): _object is Cloneable;
+    /**
+     * Creates a clone of the given value. This performs different operations depending on the type of the value:
+     *
+     * - Primitive: returned as-is.
+     * - {@link Cloneable}: cloned via its {@link Cloneable.clone | clone} getter.
+     * - {@link Array}, {@link Set}, {@link Map}: a deep clone is created recursively, invoking clone on each element.
+     */
+    function clone<T extends CloneableValue>(_value: T): T;
+}
+declare namespace FudgeCore {
+    /**
      * Tracks class inheritance for editor features that discover subclasses.
      * Classes can be registered via {@link registerSubclass}, the {@link creatable} decorator,
      * or the {@link selectable} decorator.
@@ -455,9 +479,9 @@ declare namespace FudgeCore {
         serializationStrategy?: PropertySerializationStrategy;
         /** The default value to which the property can be reset to. */
         defaultValue?: PropertyDefaultValue;
-        /** Descriptor for a collection's key type (only relevant for `type` {@link Map}). */
+        /** Descriptor for a collections key type (only relevant for `type` {@link Map}). */
         keyDescriptor?: MetaPropertyDescriptor;
-        /** Descriptor for a collection's value type (only relevant for `type` {@link Array}, {@link Set} or {@link Map}). */
+        /** Descriptor for a collections value type (only relevant for `type` {@link Array}, {@link Set} or {@link Map}). */
         valueDescriptor?: MetaPropertyDescriptor;
         /** Options for creation (constructors/factory functions). Use the {@link create} decorator to add create options. */
         getCreateOptions?: PropertyCreateOptionsGetter;
@@ -470,7 +494,7 @@ declare namespace FudgeCore {
      */
     type PropertyDefaultValue = CloneableValue;
     /** The strategy used to serialize the property. */
-    type PropertySerializationStrategy = "primitive" | "serializable" | "resource" | "node" | "function" | "primitiveArray" | "serializableArray" | "resourceArray" | "nodeArray" | "functionArray";
+    type PropertySerializationStrategy = "primitive" | "serializable" | "resource" | "node" | "function" | "array";
     /**
      * A function that returns a record of available creation options for a property.
      * Each entry maps an option name to either a constructor or a factory function that can be used to create a value for the property.
@@ -514,7 +538,7 @@ declare namespace FudgeCore {
     }
     namespace Metadata {
         /**
-         * Retrieves the {@link Metadata} of an instance or class. Instance metadata takes precedence over class metadata.
+         * Retrieves the {@link Metadata} of an instance or class.
          * Includes inherited metadata; use {@link getOwnMetadata} to inspect only metadata defined directly on the instance or class.
          * If none is found, empty metadata is returned.
          */
@@ -541,30 +565,6 @@ declare namespace FudgeCore {
          * Define metadata on an object or class. Object metadata inherits from class metadata, which in turn inherits from its superclass metadata.
          */
         function defineMetadata(_target: object): void;
-        /**
-         * Define a property of an object as mutable within its metadata.
-         */
-        function setMutable(_metadata: Metadata, _key: string, _typePrimary: Function | Record<string, unknown> | typeof Array, _typeSecondary?: Function | Record<string, unknown>, _function?: boolean): void;
-        /**
-         * Define a property of an object as serializable within its metadata.
-         */
-        function setSerializable(_metadata: Metadata, _key: string, _typePrimary: Function | Record<string, unknown> | typeof Array, _typeSecondary?: Function | Record<string, unknown>, _function?: boolean): void;
-        /**
-         * Define a property of an object as mutable and serializable, and add meta configuration for it.
-         */
-        function setEditable(_metadata: Metadata, _key: string, _typePrimary: Function | Record<string, unknown> | typeof Array, _typeSecondary?: Function | Record<string, unknown>, _function?: boolean): void;
-        /**
-         * Set a mutable property of an object as clearable, and add meta configuration for it.
-         */
-        function setClearable(_metadata: Metadata, _key: string, _value: boolean): void;
-        /**
-         * Set the default value of a mutable property of an object, and add meta configuration for it.
-         */
-        function setDefaultValue(_metadata: Metadata, _key: string, _value: PropertyDefaultValue): void;
-        /**
-         * Set the order of a mutable property of an object, and add meta configuration.
-         */
-        function setOrder(_metadata: Metadata, _key: string, _value: number): void;
         /**
          * Checks whether the given target is marked as creatable in its {@link getOwnMetadata own metadata}.
          */
@@ -597,6 +597,14 @@ declare namespace FudgeCore {
     }
     /** {@link ClassFieldDecoratorContext} or {@link ClassGetterDecoratorContext} or {@link ClassAccessorDecoratorContext} */
     type ClassPropertyDecoratorContext<This = unknown, Value = unknown> = ClassFieldDecoratorContext<This, Value> | ClassGetterDecoratorContext<This, Value> | ClassAccessorDecoratorContext<This, Value>;
+    /**
+     * Gets the meta property descriptors exposed by the target object, falling back to its decorator metadata.
+     */
+    function getPropertyDescriptors(_target: object): MetaPropertyDescriptors;
+    /**
+     * Gets the meta property descriptor for a property exposed by the target object, falling back to its decorator metadata.
+     */
+    function getPropertyDescriptor(_target: object, _key: string): MetaPropertyDescriptor;
 }
 declare namespace FudgeCore {
     type General = any;
@@ -626,8 +634,17 @@ declare namespace FudgeCore {
          * Recreates this instance of {@link Serializable} with the information from the given {@link Serialization}.
          */
         deserialize(_serialization: Serialization): Promise<Serializable> | Serializable;
+        /**
+         * Returns the serializable keys of this object.
+         * Subclasses may implement or override this method to provide or customize keys.
+         */
+        getSerializableKeys?(): Iterable<string>;
     }
     function isSerializable(_object: General): _object is Serializable;
+    /**
+     * Returns the {@link Metadata.serializableKeys decorated serializable keys} of this object, if available.
+     */
+    function getSerializableKeys(_target: object): Iterable<string>;
     /**
      * Handles the external serialization and deserialization of {@link Serializable} objects. The internal process is handled by the objects themselves.
      * A {@link Serialization} object can be created from a {@link Serializable} object and a JSON-String may be created from that.
@@ -695,51 +712,6 @@ declare namespace FudgeCore {
          */
         static deserializeFlat<T extends Serializable = Serializable>(_serialization: Serialization, _onConstruct?: (_reconstruct: T, _serialization: Serialization) => void): Promise<T> | T;
         /**
-         * Serializes an array of {@link Serializable} objects.
-         *
-         * If a constructor type is provided, objects whose constructor matches exactly
-         * are serialized **without type information** (`@type` field is omitted).
-         *
-         * Objects of a different type include type information (`@type`)
-         * to enable polymorphic reconstruction.
-         */
-        static serializeArray<T extends Serializable = Serializable>(_serializables: T[], _type?: abstract new () => T): Serialization[];
-        /**
-         * Deserializes an array of {@link Serializable} objects from an array of {@link Serialization}s.
-         *
-         * If a constructor type is provided, it is used to reconstruct objects
-         * whose serializations **do not contain type information** (`@type` field is missing).
-         *
-         * Serializations that include type information (`@type`) are deserialized via {@link Serializer.deserializeFlat},
-         * enabling polymorphic reconstruction of mixed or derived types within the same array.
-         */
-        static deserializeArray<T extends Serializable = Serializable>(_serializations: Serialization[], _type?: new () => T): Promise<T[]>;
-        /**
-         * @deprecated Use {@link Serializer.deserializeArray} instead.
-         */
-        static deserializeArrayLegacy<T extends Serializable = Serializable>(_serialization: Serialization): Promise<T[]>;
-        /**
-         * Returns an array of resource IDs representing the given resources.
-         */
-        static serializeResources(_resources: SerializableResource[]): string[];
-        /**
-         * Returns an array of resources retrieved with the given resource IDs.
-         */
-        static deserializeResources<T extends SerializableResource = SerializableResource>(_resourceIds: string[]): Promise<T[]>;
-        /**
-         * Returns the fully qualified paths of the given functions (constructors) within the {@link Serializer.registerNamespace registered namespaces}.
-         *
-         * @returns An array of fully qualified paths corresponding to the given functions.
-         */
-        static serializeFunctions(_functions: Function[]): string[];
-        /**
-         * Returns the globally registered functions (constructors) at the given fully qualified paths.
-         * The paths must reference functions within a {@link registerNamespace registered namespace}.
-         *
-         * @returns An array of functions corresponding to the given paths.
-         */
-        static deserializeFunctions<T extends Function = Function>(_paths: string[]): T[];
-        /**
          * Prettify a JSON-String, to make it more readable.
          * not implemented yet
          */
@@ -787,6 +759,172 @@ declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
     /**
+     * Interface describing a mutator, which is an associative array with names of attributes and their corresponding values.
+     */
+    interface Mutator {
+        [attribute: string]: General;
+    }
+    /**
+     * Interface describing an animation target mutator, which is an associative array with names of attributes and their corresponding values.
+     * Numeric values are stored as Float32Arrays, which allows for efficient interpolation and blending in the animation system.
+     */
+    interface AnimationMutator {
+        [attribute: string]: Float32Array;
+    }
+    /**
+     * Map from each property of a mutator to its specified type, either a constructor or a map of possible options (for enums).
+     */
+    type MutatorAttributeTypes = {
+        [key: string]: Function | Record<string, unknown>;
+    };
+    /**
+     * Base class for all types that are mutable using {@link Mutator}-objects, thus providing and using graphical interfaces created at runtime.
+     *
+     * Mutables provide a {@link Mutator} built by collecting all their {@link mutate decorated properties}.
+     *
+     * Subclasses can either reduce the standard {@link Mutator} built by this base class by deleting properties or implement an individual {@link Mutable.getMutator} method.
+     * The provided properties of the {@link Mutator} must match public properties or getters/setters of the object.
+     * Otherwise, they will be ignored unless handled by an override of the {@link Mutable.mutate} method in the subclass, and will throw errors in an automatically generated user interface for the object.
+     */
+    abstract class Mutable extends EventTargetUnified {
+        /**
+         * Get the value from the given mutation path.
+         */
+        static getValue<T = unknown>(_root: Record<string, General>, _path: string[]): T;
+        /**
+         * Set the value at the given mutation path.
+         */
+        static setValue(_root: Record<string, General>, _path: string[], _value: unknown): void;
+        /**
+         * Collect applicable properties of the given object and copies of their values in a {@link Mutator}-object.
+         */
+        static getMutator(_object: object): Mutator;
+        /**
+         * Updates the property values of the given object according to the state of the given mutator.
+         */
+        static mutate(_object: object, _mutator: Mutator): void | Promise<void>;
+        /**
+         * Copy the properties of the given instance into a {@link Mutator} object. See {@link getMutableKeys} for information on which properties are copied.
+         *
+         * @param _mutable The instance to copy the decorated properties from.
+         * @param _mutator - (optional) the receiving mutator.
+         * @returns `_mutator` or a new mutator if none is provided.
+         */
+        static getMutatorBase(_mutable: object, _mutator?: Mutator): Mutator;
+        /**
+         * Update the properties of the given instance according to the state of the given {@link Mutator}. See {@link getMutableKeys} for information on which properties are updated.
+         * @param _mutable The instance to update.
+         * @param _mutator The mutator to update from.
+         * @returns `_instance`.
+         */
+        static mutateBase<T extends object>(_mutable: T, _mutator: Mutator): Promise<T>;
+        /**
+         * Collect applicable attributes of the given instance and copies of their values in a mutator.
+         */
+        static getMutatorOfArbitrary(_object: object): Mutator;
+        /**
+         * Updates the values of the given {@link Mutator} according to the current state of the given instance.
+         * @param _mutable The instance to update from.
+         * @param _mutator The mutator to update.
+         * @returns `_mutator`.
+         */
+        static updateMutator(_mutable: object, _mutator: Mutator): Mutator;
+        /**
+         * Returns an associative array with the same properties as the given mutator, but with the corresponding types as constructor functions.
+         * Does not recurse into objects!
+         */
+        static getMutatorTypes(_object: object, _mutator: Mutator): MutatorAttributeTypes;
+        /**
+         * Returns an iterable of keys for the given source:
+         *
+         * - Returns {@link Mutable.prototype.getMutableKeys getMutableKeys} on the given instance.
+         * - Returns {@link Array.keys()} for arrays.
+         * - Returns {@link Object.getOwnPropertyNames} for plain objects.
+         * - Returns an empty iterable otherwise.
+         */
+        static getMutableKeys<T extends Object, K extends Extract<keyof T, string>>(_from: T): Iterable<K>;
+        /**
+         * Clones the given mutator at the given path. See {@link Mutator.clone} for restrictions.
+         */
+        static cloneMutatorFromPath(_mutator: Mutator, _path: string[], _index?: number): Mutator;
+        /**
+         * Clones the given mutator. Only works for plain objects and arrays, i.e. created through the {@link Object} or {@link Array} constructors.
+         * @param _mutator The mutator to clone. Must be a plain object or array.
+         * @returns A clone of `_mutator` or null if it is not a plain object or array.
+         */
+        static cloneMutator(_mutator: Mutator): Mutator | null;
+        /**
+         * Gets the assignment options for a property from the target object, if available.
+         *
+         * @see {@link Mutable.prototype.getAssignOptions}
+         */
+        static getAssignOptions(_target: object, _key: string): Record<string, General>;
+        /**
+         * Gets the creation options for a property from the target object, if available.
+         *
+         * @see {@link Mutable.prototype.getCreateOptions}
+         */
+        static getCreateOptions(_target: object, _key: string): Record<string, (new () => General) | (() => General)>;
+        /**
+         * Used by the editor to create a temporary instance of this class in order to capture its default property values.
+         * Can be overridden to avoid constructor side effects, such as automatic resource registration, that would prevent the temporary instance from being garbage collected after use.
+         */
+        static createDefaultInstance(): Mutable;
+        /**
+         * Creates and returns an empty mutator for the given value.
+         * @returns An empty plain object or array if the given value is a plain object or array, respectively. Null for everything else.
+         */
+        private static createMutator;
+        /**
+         * Retrieves the type of this mutable subclass as the name of the runtime class
+         * @returns The type of the mutable
+         */
+        get type(): string;
+        /**
+         * Collect applicable attributes of the instance and copies of their values in a Mutator-object.
+         * By default, a mutator cannot be extended, since extensions are not available in the object the mutator belongs to.
+         * A mutator may be reduced by the descendants of {@link Mutable} to contain only the properties needed.
+         */
+        getMutator(_extendable?: boolean): Mutator;
+        /**
+         * Updates the attribute values of the instance according to the state of the mutator.
+         * The the event dispatching may be suppressed.
+         */
+        mutate(_mutator: Mutator, _dispatchMutate?: boolean): void | Promise<void>;
+        /**
+         * Updates the property values of the instance according to the state of the animation mutator. Override to implement custom animation behavior.
+         */
+        animate(_mutator: AnimationMutator): void;
+        /**
+         * Returns the {@link Metadata.mutableKeys decorated mutable keys} of this, if available.
+         * Subclasses may override this method to provide or customize keys.
+         */
+        getMutableKeys(): Iterable<string>;
+        /**
+         * Returns an object describing the meta configuration of a specific property.
+         */
+        getPropertyDescriptor(_key: string): MetaPropertyDescriptor;
+        /**
+         * Returns all meta property descriptors.
+         * Subclasses may override this method to provide additional or different descriptors.
+         */
+        getPropertyDescriptors(): MetaPropertyDescriptors;
+        /**
+         * Gets the values that can be assigned to the given property.
+         * Options may be provided by {@link assign} or classes marked {@link selectable}.
+         * Subclasses may override this method to provide or customize options.
+         */
+        getAssignOptions(_key: string): Record<string, General>;
+        /**
+         * Gets the constructors or factory functions that can create a value for the given property.
+         * Options may be provided by {@link create} or classes marked {@link creatable}.
+         * Subclasses may override this method to provide or customize options.
+         */
+        getCreateOptions(_key: string): Record<string, (new () => General) | (() => General)>;
+    }
+}
+declare namespace FudgeCore {
+    /**
      * A map-like collection to store and access configuration variables.
      *
      * Keys use slash-delimited paths (e.g. `"key/x/y"`) to represent hierarchical relationships.
@@ -796,9 +934,9 @@ declare namespace FudgeCore {
      * - Use {@link get}/{@link set}/{@link has} to access existing settings.
      * - Use {@link define} to register new settings.
      */
-    class Settings extends EventTarget implements Serializable {
+    class Settings extends Mutable implements Serializable {
         #private;
-        constructor();
+        [key: string]: General;
         /**
          * Define a new setting.
          * @param _defaultValue the (initial) value to which the property can be reset to.
@@ -826,15 +964,12 @@ declare namespace FudgeCore {
          */
         reset(): void;
         /**
-         * Returns the internal map-like object. Used by the editor.
-         * Use {@link define}, {@link set}, {@link get}, and {@link has}
-         * to access and modify settings safely.
-         */
-        getMutable(): Record<string, General>;
-        /**
          * Loads the settings from the given url.
          */
         load(_url: RequestInfo): Promise<Settings>;
+        getPropertyDescriptors(): MetaPropertyDescriptors;
+        getMutableKeys(): Iterable<string>;
+        getSerializableKeys(): Iterable<string>;
         serialize(): Serialization;
         deserialize(_serialization: Serialization): Promise<Serializable>;
     }
@@ -1033,7 +1168,7 @@ declare namespace FudgeCore {
      * - Display the appropriate input element, even if the property has not been set (is `undefined`).
      * - Enable appropriate property actions (e.g. assign existing/create new instances) based on the type.
      *
-     * To mutate a global reference to a function/constructor (e.g. typeof `_type`), use the {@link serializeFunction} decorator.
+     * To mutate a global reference to a function/constructor (e.g. typeof `_type`), use the {@link mutateFunction} decorator.
      *
      * To establish a property order (in the editor), use the {@link order} decorator.
      *
@@ -1052,9 +1187,6 @@ declare namespace FudgeCore {
      * See {@link mutate} for additional information.
      *
      * Selectable subclasses registered through {@link selectable} are offered as assign options in the editor.
-     *
-     * **Side effects:**
-     * - Invokes the {@link assign} decorator with default options.
      *
      * @author Jonas Plotzky, HFU, 2025
      */
@@ -1099,6 +1231,7 @@ declare namespace FudgeCore {
      *   };
      * }
      *
+     * @f.mutable()
      * export class MyScript extends f.ComponentScript {
      *   public static readonly iSubclass: number = f.Component.registerSubclass(MyScript);
      *
@@ -1159,7 +1292,7 @@ declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
     /**
-     * Decorator to mark properties of a class for decorations based serialization:
+     * Decorator to mark properties of a class for decorator-based serialization:
      *
      * - Primitives and enums will be serialized as is.
      * - {@link Serializable}s will be serialized nested (via {@link Serializable.serialize}/{@link Serializable.deserialize}).
@@ -1176,6 +1309,8 @@ declare namespace FudgeCore {
      * import f = FudgeCore;
      *
      * export class MyScript extends f.ComponentScript {
+     *   public static readonly iSubclass: number = f.Component.registerSubclass(MyScript);
+     *
      *   @f.serialize(String) // serialize a string
      *   public info: string;
      *
@@ -1191,29 +1326,6 @@ declare namespace FudgeCore {
      *
      *   public set size(_size: number) {
      *     this.#size = _size;
-     *   }
-     * }
-     * ```
-     *
-     * **Example Nested Resource:**
-     * ```typescript
-     * import f = FudgeCore;
-     *
-     * export class MyScript extends f.ComponentScript {
-     *
-     *   @f.serialize(f.Material) // serialize nested
-     *   public nestedMaterial: f.Material;
-     *
-     *   public constructor() {
-     *     super();
-     *     this.nestedMaterial = new f.Material("NestedMaterial", f.ShaderPhong);
-     *
-     *     // ⚠️ important: deregister the resource, to serialize it nested.
-     *     f.Project.deregister(this.nestedMaterial);
-     *
-     *     // remove properties that are not needed
-     *     delete this.nestedMaterial.idResource;
-     *     delete this.nestedMaterial.name;
      *   }
      * }
      * ```
@@ -1266,13 +1378,14 @@ declare namespace FudgeCore {
         order?: number;
     }
     /**
-     * Decorator to mark properties of a class for decoration based mutation and serialization.
+     * Decorator to mark properties of a class for decorator-based mutation and serialization.
      * See {@link mutate} and {@link serialize} decorators for more information.
      *
      * **Example:**
      * ```typescript
      * import f = FudgeCore;
      *
+     * @f.editable()
      * export class MyScript extends f.ComponentScript {
      *   public static readonly iSubclass: number = f.Component.registerSubclass(MyScript);
      *
@@ -1300,7 +1413,7 @@ declare namespace FudgeCore {
     function edit<T extends String | Number | Boolean, P>(_type: abstract new (...args: General[]) => T): WrapperToPrimitve<T> extends P ? ((_value: unknown, _context: ClassPropertyDecoratorContext<object, P>) => void) : never;
     function edit<T extends String | Number | Boolean, P>(_collectionType: typeof Array, _valueType: abstract new (...args: General[]) => T): WrapperToPrimitve<T> extends P ? ((_value: unknown, _context: ClassPropertyDecoratorContext<object, Array<P> | ArrayLike<P> | Iterable<P>>) => void) : never;
     function edit<T extends P, P>(_type: abstract new (...args: General[]) => T): (_value: unknown, _context: ClassPropertyDecoratorContext<object, P>) => void;
-    function edit<T extends P, P>(_collectionType: typeof Array, _valueType: abstract new (...args: General[]) => T): (_value: unknown, _contex: ClassPropertyDecoratorContext<object, Array<P> | ArrayLike<P> | Iterable<P>>) => void;
+    function edit<T extends P, P>(_collectionType: typeof Array, _valueType: abstract new (...args: General[]) => T): (_value: unknown, _context: ClassPropertyDecoratorContext<object, Array<P> | ArrayLike<P> | Iterable<P>>) => void;
     function edit<E extends Record<keyof E, P>, P extends Number | String>(_type: E): (_value: unknown, _context: ClassPropertyDecoratorContext<object, P>) => void;
     function edit<E extends Record<keyof E, P>, P extends Number | String>(_collectionType: typeof Array, _valueType: E): (_value: unknown, _context: ClassPropertyDecoratorContext<object, Array<P> | ArrayLike<P> | Iterable<P>>) => void;
     /**
@@ -1320,6 +1433,7 @@ declare namespace FudgeCore {
      * @f.selectable()
      * export class MySubClassB extends MyClass { }
      *
+     * @f.editable()
      * export class MyScript extends f.ComponentScript {
      *   public static readonly iSubclass: number = f.Component.registerSubclass(MyScript);
      *
@@ -1340,158 +1454,6 @@ declare namespace FudgeCore {
         order?: boolean;
         defaults?: boolean;
     }): (_class: abstract new (...args: General) => General, _context: ClassDecoratorContext) => void;
-}
-declare namespace FudgeCore {
-    /**
-     * Interface describing a mutator, which is an associative array with names of attributes and their corresponding values.
-     */
-    interface Mutator {
-        [attribute: string]: General;
-    }
-    /**
-     * Interface describing an animation target mutator, which is an associative array with names of attributes and their corresponding values.
-     * Numeric values are stored as Float32Arrays, which allows for efficient interpolation and blending in the animation system.
-     */
-    interface AnimationMutator {
-        [attribute: string]: Float32Array;
-    }
-    /**
-     * Map from each property of a mutator to its specified type, either a constructor or a map of possible options (for enums).
-     */
-    type MutatorAttributeTypes = {
-        [key: string]: Function | Record<string, unknown>;
-    };
-    /**
-     * Base class for all types that are mutable using {@link Mutator}-objects, thus providing and using graphical interfaces created at runtime.
-     *
-     * Mutables provide a {@link Mutator} built by collecting all their {@link mutate decorated properties}.
-     *
-     * Subclasses can either reduce the standard {@link Mutator} built by this base class by deleting properties or implement an individual {@link Mutable.getMutator} method.
-     * The provided properties of the {@link Mutator} must match public properties or getters/setters of the object.
-     * Otherwise, they will be ignored unless handled by an override of the {@link Mutable.mutate} method in the subclass, and will throw errors in an automatically generated user interface for the object.
-     */
-    abstract class Mutable extends EventTargetUnified {
-        /**
-         * Get the value from the given mutation path.
-         */
-        static getValue<T = unknown>(_root: Record<string, General>, _path: string[]): T;
-        /**
-         * Set the value at the given mutation path.
-         */
-        static setValue(_root: Record<string, General>, _path: string[], _value: unknown): void;
-        /**
-         * Collect applicable properties of the given object and copies of their values in a {@link Mutator}-object.
-         */
-        static getMutator(_object: object): Mutator;
-        /**
-         * Updates the property values of the given object according to the state of the given mutator.
-         */
-        static mutate(_object: object, _mutator: Mutator): void | Promise<void>;
-        /**
-         * Copy the properties of the given instance into a {@link Mutator} object. See {@link getKeys} for information on which properties are copied.
-         *
-         * @param _mutable The instance to copy the decorated properties from.
-         * @param _mutator - (optional) the receiving mutator.
-         * @returns `_mutator` or a new mutator if none is provided.
-         */
-        static getMutatorBase(_mutable: object, _mutator?: Mutator): Mutator;
-        /**
-         * Update the properties of the given instance according to the state of the given {@link Mutator}. See {@link getKeys} for information on which properties are updated.
-         * @param _mutable The instance to update.
-         * @param _mutator The mutator to update from.
-         * @returns `_instance`.
-         */
-        static mutateBase<T extends object>(_mutable: T, _mutator: Mutator): Promise<T>;
-        /**
-         * Collect applicable attributes of the given instance and copies of their values in a mutator.
-         */
-        static getMutatorOfArbitrary(_object: object): Mutator;
-        /**
-         * Updates the values of the given {@link Mutator} according to the current state of the given instance.
-         * @param _mutable The instance to update from.
-         * @param _mutator The mutator to update.
-         * @returns `_mutator`.
-         */
-        static updateMutator(_mutable: object, _mutator: Mutator): Mutator;
-        /**
-         * Returns an associative array with the same properties as the given mutator, but with the corresponding types as constructor functions.
-         * Does not recurse into objects!
-         */
-        static getMutatorTypes(_object: object, _mutator: Mutator): MutatorAttributeTypes;
-        /**
-         * Returns an iterable of keys for the given source:
-         *
-         * - Returns the decorated keys ({@link mutate @mutate}) of the given instance, if available.
-         * - Returns {@link Array.keys()} for arrays.
-         * - Returns {@link Object.getOwnPropertyNames} for plain objects.
-         * - Returns an empty iterable otherwise.
-         */
-        static getKeys<T extends Object, K extends Extract<keyof T, string>>(_from: T): Iterable<K>;
-        /**
-         * Clones the given mutator at the given path. See {@link Mutator.clone} for restrictions.
-         */
-        static cloneMutatorFromPath(_mutator: Mutator, _path: string[], _index?: number): Mutator;
-        /**
-         * Clones the given mutator. Only works for plain objects and arrays, i.e. created through the {@link Object} or {@link Array} constructors.
-         * @param _mutator The mutator to clone. Must be a plain object or array.
-         * @returns A clone of `_mutator` or null if it is not a plain object or array.
-         */
-        static cloneMutator(_mutator: Mutator): Mutator | null;
-        /**
-         * Gets the assignment options for a property from the target object, if available.
-         *
-         * @see {@link Mutable.getAssignOptions}
-         */
-        static getAssignOptions(_target: object, _key: string): Record<string, General>;
-        /**
-         * Gets the creation options for a property from the target object, if available.
-         *
-         * @see {@link Mutable.getCreateOptions}
-         */
-        static getCreateOptions(_target: object, _key: string): Record<string, (new () => General) | (() => General)>;
-        /**
-         * Used by the editor to create a temporary instance of this class in order to capture its default property values.
-         * Can be overridden to avoid constructor side effects, such as automatic resource registration, that would prevent the temporary instance from being garbage collected after use.
-         */
-        static createDefaultInstance(): Mutable;
-        /**
-         * Creates and returns an empty mutator for the given value.
-         * @returns An empty plain object or array if the given value is a plain object or array, respectively. Null for everything else.
-         */
-        private static createMutator;
-        /**
-         * Retrieves the type of this mutable subclass as the name of the runtime class
-         * @returns The type of the mutable
-         */
-        get type(): string;
-        /**
-         * Gets the values that can be assigned to the given property.
-         * Options may be provided by {@link assign} or classes marked {@link selectable}.
-         * Subclasses may override this method to provide or customize options.
-         */
-        getAssignOptions(_key: string): Record<string, General>;
-        /**
-         * Gets the constructors or factory functions that can create a value for the given property.
-         * Options may be provided by {@link create} or classes marked {@link creatable}.
-         * Subclasses may override this method to provide or customize options.
-         */
-        getCreateOptions(_key: string): Record<string, (new () => General) | (() => General)>;
-        /**
-         * Collect applicable attributes of the instance and copies of their values in a Mutator-object.
-         * By default, a mutator cannot be extended, since extensions are not available in the object the mutator belongs to.
-         * A mutator may be reduced by the descendants of {@link Mutable} to contain only the properties needed.
-         */
-        getMutator(_extendable?: boolean): Mutator;
-        /**
-         * Updates the attribute values of the instance according to the state of the mutator.
-         * The the event dispatching may be suppressed.
-         */
-        mutate(_mutator: Mutator, _dispatchMutate?: boolean): void | Promise<void>;
-        /**
-         * Updates the property values of the instance according to the state of the animation mutator. Override to implement custom animation behavior.
-         */
-        animate(_mutator: AnimationMutator): void;
-    }
 }
 declare namespace FudgeCore {
     /**
@@ -3120,382 +3082,6 @@ declare namespace FudgeCore {
     }
 }
 declare namespace FudgeCore {
-}
-declare namespace FudgeCore {
-}
-declare namespace FudgeCore {
-}
-declare namespace FudgeCore {
-}
-declare namespace FudgeCore {
-}
-declare namespace FudgeCore {
-}
-declare namespace FudgeCore {
-    namespace ParticleData {
-        enum FUNCTION {
-            ADDITION = "addition",
-            SUBTRACTION = "subtraction",
-            MULTIPLICATION = "multiplication",
-            DIVISION = "division",
-            MODULO = "modulo",
-            POWER = "power",
-            POLYNOMIAL3 = "polynomial3",
-            SQUARE_ROOT = "squareRoot",
-            RANDOM = "random",
-            RANDOM_RANGE = "randomRange"
-        }
-        const FUNCTION_MINIMUM_PARAMETERS: {
-            [key in ParticleData.FUNCTION]: number;
-        };
-        const PREDEFINED_VARIABLES: {
-            [key: string]: string;
-        };
-    }
-}
-declare namespace FudgeCore {
-}
-declare namespace FudgeCore {
-    /**
-     * Defines the origin of a rectangle
-     */
-    enum ORIGIN2D {
-        TOPLEFT = 0,
-        TOPCENTER = 1,
-        TOPRIGHT = 2,
-        CENTERLEFT = 16,
-        CENTER = 17,
-        CENTERRIGHT = 18,
-        BOTTOMLEFT = 32,
-        BOTTOMCENTER = 33,
-        BOTTOMRIGHT = 34
-    }
-    /**
-     * Defines a rectangle with position and size and add comfortable methods to it
-     * @author Jirka Dell'Oro-Friedl, HFU, 2019
-     */
-    class Rectangle extends Mutable implements Recycable, Serializable {
-        position: Vector2;
-        size: Vector2;
-        constructor(_x?: number, _y?: number, _width?: number, _height?: number, _origin?: ORIGIN2D);
-        /**
-         * Returns a new rectangle created with the given parameters.
-         * @param _out Optional rectangle to store the result in.
-         */
-        static GET(_x?: number, _y?: number, _width?: number, _height?: number, _origin?: ORIGIN2D, _out?: Rectangle): Rectangle;
-        get x(): number;
-        set x(_x: number);
-        get y(): number;
-        set y(_y: number);
-        get width(): number;
-        set width(_width: number);
-        get height(): number;
-        set height(_height: number);
-        /**
-         * Get/set the leftmost expansion, respecting also negative values of width
-         */
-        get left(): number;
-        set left(_value: number);
-        /**
-         * Get/set the topmost expansion, respecting also negative values of height
-         */
-        get top(): number;
-        set top(_value: number);
-        /**
-         * Get/set the rightmost expansion, respecting also negative values of width
-         */
-        get right(): number;
-        set right(_value: number);
-        /**
-         * Get/set the lowest expansion, respecting also negative values of height
-         */
-        get bottom(): number;
-        set bottom(_value: number);
-        get clone(): Rectangle;
-        recycle(): void;
-        /**
-         * Returns true if this rectangle is equal to the given rectagnle within the given tolerance.
-         */
-        equals(_compare: Rectangle, _tolerance?: number): boolean;
-        /**
-         * Set this rectangle to the values given by the rectangle provided.
-         * @returns A reference to this rectangle.
-         */
-        copy(_rect: Rectangle): Rectangle;
-        /**
-         * Sets the position and size of the rectangle according to the given parameters.
-         * @param _origin The origin of the rectangle. The default is {@link ORIGIN2D.TOPLEFT}.
-         * @returns A reference to this rectangle.
-         * @deprecated Use {@link set} instead.
-         */
-        setPositionAndSize(_x?: number, _y?: number, _width?: number, _height?: number, _origin?: ORIGIN2D): Rectangle;
-        /**
-         * Sets the position and size of the rectangle according to the given parameters.
-         * @param _origin The origin of the rectangle. The default is {@link ORIGIN2D.TOPLEFT}.
-         * @returns A reference to this rectangle.
-         */
-        set(_x?: number, _y?: number, _width?: number, _height?: number, _origin?: ORIGIN2D): Rectangle;
-        /**
-         * Transforms the given point from this rectangles space to the target rectangles space.
-         * @param _out Optional vector to store the result in.
-         */
-        pointToRect(_point: Vector2, _target: Rectangle, _out?: Vector2): Vector2;
-        /**
-         * Returns true if the given point is inside of this rectangle or on the border.
-         */
-        isInside(_point: Vector2): boolean;
-        /**
-         * Returns true if this rectangle collides with the given rectangle.
-         */
-        collides(_rect: Rectangle): boolean;
-        /**
-         * Returns true if this rectangle completely encloses the given rectangle.
-         */
-        covers(_rect: Rectangle): boolean;
-        /**
-         * Returns the rectangle created by the intersection of this and the given rectangle or null, if they don't collide.
-         * @param _out Optional rectangle to store the result in.
-         */
-        getIntersection(_rect: Rectangle, _out?: Rectangle): Rectangle;
-        /**
-         * Truncates the position and size of this rectangle to integer values.
-         */
-        trunc(): Rectangle;
-        /**
-         * Creates a string representation of this rectangle.
-         */
-        toString(): string;
-        serialize(): Serialization;
-        deserialize(_serialization: Serialization): Promise<Serializable>;
-    }
-}
-declare namespace FudgeCore {
-    type RenderTexture = WebGLTexture;
-    enum BLEND {
-        OPAQUE = 0,
-        TRANSPARENT = 1,
-        ADDITIVE = 2,
-        SUBTRACTIVE = 3,
-        MODULATE = 4
-    }
-    enum DEPTH_FUNCTION {
-        NEVER = 0,
-        LESS = 1,
-        EQUAL = 2,
-        LESS_EQUAL = 3,
-        GREATER = 4,
-        NOT_EQUAL = 5,
-        GREATER_EQUAL = 6,
-        ALWAYS = 7
-    }
-    enum SHADER_ATTRIBUTE {
-        POSITION = 0,
-        NORMAL = 1,
-        TEXCOORDS = 2,
-        COLOR = 3,
-        TANGENT = 4,
-        BONES = 5,
-        WEIGHTS = 6
-    }
-    const UNIFORM_BLOCK: {
-        readonly LIGHTS: {
-            readonly NAME: "Lights";
-            readonly BINDING: 0;
-        };
-        readonly VIEW: {
-            readonly NAME: "View";
-            readonly BINDING: 1;
-        };
-        readonly MATERIAL: {
-            readonly NAME: "Material";
-            readonly BINDING: 2;
-        };
-        readonly OBJECT: {
-            readonly NAME: "Object";
-            readonly BINDING: 3;
-        };
-        readonly SKELETON: {
-            readonly NAME: "Skeleton";
-            readonly BINDING: 4;
-        };
-        readonly FOG: {
-            readonly NAME: "Fog";
-            readonly BINDING: 5;
-        };
-        readonly SHADOWS: {
-            readonly NAME: "Shadows";
-            readonly BINDING: 6;
-        };
-    };
-    const TEXTURE_LOCATION: {
-        readonly COLOR: {
-            readonly UNIFORM: "u_texColor";
-            readonly UNIT: 33984;
-            readonly INDEX: 0;
-        };
-        readonly NORMAL: {
-            readonly UNIFORM: "u_texNormal";
-            readonly UNIT: 33985;
-            readonly INDEX: 1;
-        };
-        readonly PARTICLE: {
-            readonly UNIFORM: "u_particleSystemRandomNumbers";
-            readonly UNIT: 33986;
-            readonly INDEX: 2;
-        };
-        readonly TEXT: {
-            readonly UNIFORM: "u_texText";
-            readonly UNIT: 33987;
-            readonly INDEX: 3;
-        };
-        readonly TOON: {
-            readonly UNIFORM: "u_texToon";
-            readonly UNIT: 33988;
-            readonly INDEX: 4;
-        };
-        readonly SHADOW_MAP: {
-            readonly UNIFORM: "u_texShadowMap";
-            readonly UNIT: 33989;
-            readonly INDEX: 5;
-        };
-    };
-    /**
-     * Base class for RenderManager, handling the connection to the rendering system, in this case WebGL.
-     * Methods and attributes of this class should not be called directly, only through {@link Render}
-     */
-    abstract class RenderWebGL extends EventTargetStatic {
-        static texColor: WebGLTexture;
-        static texPosition: WebGLTexture;
-        static texNormal: WebGLTexture;
-        static texDepthStencil: WebGLTexture;
-        private static canvas;
-        private static crc3;
-        /** The area on the offscreen-canvas to render to. */
-        private static rectViewport;
-        private static fboScene;
-        private static fboOut;
-        private static readonly attachmentsColorPositionNormal;
-        private static readonly attachmentsColor;
-        /**
-         * Initializes offscreen-canvas, renderingcontext and hardware viewport. Call once before creating any resources like meshes or shaders
-         */
-        static initialize(_antialias?: boolean, _alpha?: boolean): WebGL2RenderingContext;
-        /**
-        * Checks the first parameter and throws an exception with the WebGL-errorcode if the value is null
-        * @param _value  value to check against null
-        * @param _message  optional, additional message for the exception
-        */
-        static assert<T>(_value: T | null, _message?: string): T;
-        /**
-         * Return a reference to the offscreen-canvas.
-         *
-         * - Do not read or modify the canvas dimensions directly.
-         * - Use {@link setCanvasSize} to set the size of the offscreen-canvas.
-         */
-        static getCanvas(): HTMLCanvasElement;
-        /**
-         * Return a reference to the rendering context
-         */
-        static getRenderingContext(): WebGL2RenderingContext;
-        /**
-         * Set the size of the offscreen-canvas.
-         *
-         * ⚠️ CAUTION: If size changes invokes {@link adjustAttachments} which is an expensive operation.
-         */
-        static setCanvasSize(_width: number, _height: number): void;
-        /**
-         * Retrieve the area on the offscreen-canvas the camera image gets rendered to.
-         *
-         * Do not modify the rectangle directly, use {@link setViewportRectangle} instead.
-         */
-        static getViewportRectangle(): Rectangle;
-        /**
-         * Set the area on the offscreen-canvas to render the camera image to.
-         *
-         * ⚠️ NOTE: In WebGL the y-axis in viewport coordinates points upwards and the origin is at the bottom left.
-         * However, in many 2D contexts (like HTML canvas), the y-axis points downwards with the origin at the top left.
-         */
-        static setViewportRectangle(_rect: Rectangle): void;
-        /**
-         * Clear the bound framebuffer with the given {@link Color}.
-         */
-        static clear(_color?: Color, _colors?: boolean, _depth?: boolean, _stencil?: boolean): void;
-        /**
-         * Set the final framebuffer to render to. If null, the canvas default framebuffer is used.
-         * Used by XR to render to the XRWebGLLayer framebuffer.
-         */
-        static setFramebufferTarget(_buffer: WebGLFramebuffer): void;
-        /**
-         * Reset the framebuffer to the main color buffer.
-         */
-        static resetFramebuffer(): void;
-        /**
-         * Enable / Disable WebGLs depth test.
-         */
-        static setDepthTest(_test: boolean): void;
-        /**
-         * Set the comparison operation used to test fragment depths against current depth buffer values.
-         */
-        static setDepthFunction(_function?: DEPTH_FUNCTION): void;
-        /**
-         * Enable / Disable WebGLs scissor test.
-         */
-        static setScissorTest(_test: boolean, _x?: number, _y?: number, _width?: number, _height?: number): void;
-        /**
-         * Set which color components to enable or to disable when rendering to a color buffer.
-         */
-        static setColorWriteMask(_r: boolean, _g: boolean, _b: boolean, _a: boolean): void;
-        /**
-         * Set WebGLs viewport.
-         */
-        static setViewport(_x: number, _y: number, _width: number, _height: number): void;
-        /**
-         * Set the blend mode to render with
-         */
-        static setBlendMode(_mode: BLEND): void;
-        /**
-         * Read the (world) position from the pixel at the given point on the render-rectangle (origin top left).
-         * ⚠️ CAUTION: Currently only works when ambient occlusion is active due to writing to the position texture being disabled otherwise.
-         */
-        static pointRenderToWorld(_render: Vector2): Vector3;
-        /**
-         * Initializes different framebuffers aswell as texture attachments to use as render targets
-         */
-        static initializeAttachments(): void;
-        /**
-         * Adjusts the size of the different texture attachments (render targets) to the canvas size.
-         *
-         * ⚠️ CAUTION: Expensive operation, use only when canvas size changed.
-         */
-        static adjustAttachments(): void;
-        static createTexture(_filter: number, _wrap: number): WebGLTexture;
-        static bindTexture(_shader: ShaderInterface, _texture: WebGLTexture, _unit: number, _uniform: string): void;
-        static useNodeUniforms(_shader: ShaderInterface, _mtxWorld: Matrix4x4, _mtxPivot: Matrix3x3, _color: Color, _id?: number): void;
-        /**
-         * Draw a mesh buffer using the given infos and the complete projection matrix
-        */
-        static drawNode(_node: Node, _cmpCamera: ComponentCamera, _materialOverride?: Material): void;
-        /**
-         * Used with a {@link Picker}-camera, this method renders one pixel with picking information
-         * for each node in the line of sight and return that as an unsorted {@link Pick}-array
-         */
-        static pick(_nodes: readonly Node[], _cmpCamera: ComponentCamera): Pick[];
-        /**
-         * The render function for picking nodes.
-         * A cameraprojection with extremely narrow focus is used, so each pixel of the buffer would hold the same information from the node,
-         * but the fragment shader renders only 1 pixel for each node into the render buffer, 1st node to 1st pixel, 2nd node to second pixel etc.
-         */
-        protected static pickNodes(_nodes: readonly Node[], _cmpCamera: ComponentCamera): Pick[];
-        /**
-         * Draws the given nodes using the given camera and the post process components attached to the same node as the camera
-         * The opaque nodes are drawn first, then ssao is applied, then bloom is applied, then nodes alpha (sortForAlpha) are drawn.
-         */
-        protected static drawNodes(_nodesOpaque: Iterable<Node>, _nodesAlpha: Iterable<Node>, _cmpCamera: ComponentCamera): void;
-        private static drawParticles;
-        private static faceCamera;
-    }
-}
-declare namespace FudgeCore {
     class WebGLUniformBuffer {
         readonly blockBinding: number;
         readonly blockSize: number;
@@ -3534,10 +3120,8 @@ declare namespace FudgeCore {
 declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
-    class WebGLMaterialUniformBuffer extends WebGLUniformBuffer {
-        constructor(_capacity: number);
-        write(_slot: number, _properties: Experimental.MaterialProperty[], _alphaClip: number): void;
-    }
+}
+declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
 }
@@ -3757,6 +3341,22 @@ declare namespace FudgeCore {
          * Calls the listeners with the given event. The listeners are called in the order they were added. Handles listeners removing themselves or other listeners from the list during execution.
          */
         private callListeners;
+    }
+}
+declare namespace FudgeCore {
+    /**
+     * A node managed by {@link Project} that functions as a template for {@link GraphInstance}s
+     * @author Jirka Dell'Oro-Friedl, HFU, 2019
+     * @link https://github.com/hs-furtwangen/FUDGE/wiki/Resource
+     */
+    class Graph extends Node implements SerializableResource {
+        idResource: string;
+        constructor(_name?: string);
+        get type(): string;
+        get isResource(): true;
+        serialize(): Serialization;
+        deserialize(_serialization: Serialization): Promise<Serializable>;
+        private hndMutate;
     }
 }
 declare namespace FudgeCore {
@@ -4284,6 +3884,22 @@ declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
     /**
+     * Determines how a {@link Material} is composited with the previously rendered pixels.
+     * Alpha clipping is controlled separately through {@link Coat.alphaClip}.
+     */
+    enum BLEND_MODE {
+        /** Replaces the destination color without blending. */
+        OPAQUE = 0,
+        /** Blends the source color over the destination color based on source alpha. */
+        ALPHA = 1,
+        /** Adds the source color to the destination color. */
+        ADD = 2,
+        /** Subtracts the source color from the destination color. */
+        SUBTRACT = 3,
+        /** Multiplies the source color by the destination color. */
+        MULTIPLY = 4
+    }
+    /**
      * Baseclass for materials. Combines a {@link Shader} with a compatible {@link Coat}
      * @author Jirka Dell'Oro-Friedl, HFU, 2019 | Jonas Plotzky, HFU, 2025
      */
@@ -4292,7 +3908,8 @@ declare namespace FudgeCore {
         timestampUpdate: number;
         name: string;
         idResource: string;
-        constructor(_name?: string, _shader?: typeof Shader, _coat?: Coat);
+        blendMode: BLEND_MODE;
+        constructor(_name?: string, _shader?: typeof Shader, _coat?: Coat, _blendMode?: BLEND_MODE);
         /**
          * - get: Returns the {@link Shader} referenced by this material.
          */
@@ -4415,6 +4032,7 @@ declare namespace FudgeCore {
      * @authors Matthias Roming, HFU, 2022-2023 | Jonas Plotzky, HFU, 2023-2025
      */
     class ComponentSkeleton extends Component {
+        static readonly iSubclass: number;
         /** The bones used for skinning */
         bones: Node[];
         /** When applied to vertices, it moves them from object/model space to bone-local space as if the bone were at its initial pose */
@@ -4442,8 +4060,382 @@ declare namespace FudgeCore {
          * Resets the pose of this skeleton to the default pose
          */
         resetPose(): void;
+    }
+}
+declare namespace FudgeCore {
+    enum SHADOW_FILTER_QUALITY {
+        OFF = "off",
+        MIN = "min",
+        LOW = "low",
+        MEDIUM = "medium",
+        HIGH = "high",
+        MAX = "max"
+    }
+}
+declare namespace FudgeCore {
+}
+declare namespace FudgeCore {
+}
+declare namespace FudgeCore {
+}
+declare namespace FudgeCore {
+}
+declare namespace FudgeCore {
+    namespace ParticleData {
+        enum FUNCTION {
+            ADDITION = "addition",
+            SUBTRACTION = "subtraction",
+            MULTIPLICATION = "multiplication",
+            DIVISION = "division",
+            MODULO = "modulo",
+            POWER = "power",
+            POLYNOMIAL3 = "polynomial3",
+            SQUARE_ROOT = "squareRoot",
+            RANDOM = "random",
+            RANDOM_RANGE = "randomRange"
+        }
+        const FUNCTION_MINIMUM_PARAMETERS: {
+            [key in ParticleData.FUNCTION]: number;
+        };
+        const PREDEFINED_VARIABLES: {
+            [key: string]: string;
+        };
+    }
+}
+declare namespace FudgeCore {
+}
+declare namespace FudgeCore {
+    /**
+     * Defines the origin of a rectangle
+     */
+    enum ORIGIN2D {
+        TOPLEFT = 0,
+        TOPCENTER = 1,
+        TOPRIGHT = 2,
+        CENTERLEFT = 16,
+        CENTER = 17,
+        CENTERRIGHT = 18,
+        BOTTOMLEFT = 32,
+        BOTTOMCENTER = 33,
+        BOTTOMRIGHT = 34
+    }
+    /**
+     * Defines a rectangle with position and size and add comfortable methods to it
+     * @author Jirka Dell'Oro-Friedl, HFU, 2019
+     */
+    class Rectangle extends Mutable implements Recycable, Serializable {
+        position: Vector2;
+        size: Vector2;
+        constructor(_x?: number, _y?: number, _width?: number, _height?: number, _origin?: ORIGIN2D);
+        /**
+         * Returns a new rectangle created with the given parameters.
+         * @param _out Optional rectangle to store the result in.
+         */
+        static GET(_x?: number, _y?: number, _width?: number, _height?: number, _origin?: ORIGIN2D, _out?: Rectangle): Rectangle;
+        get x(): number;
+        set x(_x: number);
+        get y(): number;
+        set y(_y: number);
+        get width(): number;
+        set width(_width: number);
+        get height(): number;
+        set height(_height: number);
+        /**
+         * Get/set the leftmost expansion, respecting also negative values of width
+         */
+        get left(): number;
+        set left(_value: number);
+        /**
+         * Get/set the topmost expansion, respecting also negative values of height
+         */
+        get top(): number;
+        set top(_value: number);
+        /**
+         * Get/set the rightmost expansion, respecting also negative values of width
+         */
+        get right(): number;
+        set right(_value: number);
+        /**
+         * Get/set the lowest expansion, respecting also negative values of height
+         */
+        get bottom(): number;
+        set bottom(_value: number);
+        get clone(): Rectangle;
+        recycle(): void;
+        /**
+         * Returns true if this rectangle is equal to the given rectagnle within the given tolerance.
+         */
+        equals(_compare: Rectangle, _tolerance?: number): boolean;
+        /**
+         * Set this rectangle to the values given by the rectangle provided.
+         * @returns A reference to this rectangle.
+         */
+        copy(_rect: Rectangle): Rectangle;
+        /**
+         * Sets the position and size of the rectangle according to the given parameters.
+         * @param _origin The origin of the rectangle. The default is {@link ORIGIN2D.TOPLEFT}.
+         * @returns A reference to this rectangle.
+         * @deprecated Use {@link set} instead.
+         */
+        setPositionAndSize(_x?: number, _y?: number, _width?: number, _height?: number, _origin?: ORIGIN2D): Rectangle;
+        /**
+         * Sets the position and size of the rectangle according to the given parameters.
+         * @param _origin The origin of the rectangle. The default is {@link ORIGIN2D.TOPLEFT}.
+         * @returns A reference to this rectangle.
+         */
+        set(_x?: number, _y?: number, _width?: number, _height?: number, _origin?: ORIGIN2D): Rectangle;
+        /**
+         * Transforms the given point from this rectangles space to the target rectangles space.
+         * @param _out Optional vector to store the result in.
+         */
+        pointToRect(_point: Vector2, _target: Rectangle, _out?: Vector2): Vector2;
+        /**
+         * Returns true if the given point is inside of this rectangle or on the border.
+         */
+        isInside(_point: Vector2): boolean;
+        /**
+         * Returns true if this rectangle collides with the given rectangle.
+         */
+        collides(_rect: Rectangle): boolean;
+        /**
+         * Returns true if this rectangle completely encloses the given rectangle.
+         */
+        covers(_rect: Rectangle): boolean;
+        /**
+         * Returns the rectangle created by the intersection of this and the given rectangle or null, if they don't collide.
+         * @param _out Optional rectangle to store the result in.
+         */
+        getIntersection(_rect: Rectangle, _out?: Rectangle): Rectangle;
+        /**
+         * Truncates the position and size of this rectangle to integer values.
+         */
+        trunc(): Rectangle;
+        /**
+         * Creates a string representation of this rectangle.
+         */
+        toString(): string;
         serialize(): Serialization;
-        deserialize(_serialization: Serialization): Promise<ComponentSkeleton>;
+        deserialize(_serialization: Serialization): Promise<Serializable>;
+    }
+}
+declare namespace FudgeCore {
+    type RenderTexture = WebGLTexture;
+    enum DEPTH_FUNCTION {
+        NEVER = 0,
+        LESS = 1,
+        EQUAL = 2,
+        LESS_EQUAL = 3,
+        GREATER = 4,
+        NOT_EQUAL = 5,
+        GREATER_EQUAL = 6,
+        ALWAYS = 7
+    }
+    enum SHADER_ATTRIBUTE {
+        POSITION = 0,
+        NORMAL = 1,
+        TEXCOORDS = 2,
+        COLOR = 3,
+        TANGENT = 4,
+        BONES = 5,
+        WEIGHTS = 6
+    }
+    const UNIFORM_BLOCK: {
+        readonly LIGHTS: {
+            readonly NAME: "Lights";
+            readonly BINDING: 0;
+        };
+        readonly VIEW: {
+            readonly NAME: "View";
+            readonly BINDING: 1;
+        };
+        readonly MATERIAL: {
+            readonly NAME: "Material";
+            readonly BINDING: 2;
+        };
+        readonly OBJECT: {
+            readonly NAME: "Object";
+            readonly BINDING: 3;
+        };
+        readonly SKELETON: {
+            readonly NAME: "Skeleton";
+            readonly BINDING: 4;
+        };
+        readonly FOG: {
+            readonly NAME: "Fog";
+            readonly BINDING: 5;
+        };
+        readonly SHADOWS: {
+            readonly NAME: "Shadows";
+            readonly BINDING: 6;
+        };
+    };
+    const TEXTURE_LOCATION: {
+        readonly COLOR: {
+            readonly UNIFORM: "u_texColor";
+            readonly UNIT: 33984;
+            readonly INDEX: 0;
+        };
+        readonly NORMAL: {
+            readonly UNIFORM: "u_texNormal";
+            readonly UNIT: 33985;
+            readonly INDEX: 1;
+        };
+        readonly PARTICLE: {
+            readonly UNIFORM: "u_particleSystemRandomNumbers";
+            readonly UNIT: 33986;
+            readonly INDEX: 2;
+        };
+        readonly TEXT: {
+            readonly UNIFORM: "u_texText";
+            readonly UNIT: 33987;
+            readonly INDEX: 3;
+        };
+        readonly TOON: {
+            readonly UNIFORM: "u_texToon";
+            readonly UNIT: 33988;
+            readonly INDEX: 4;
+        };
+        readonly SHADOW_MAP: {
+            readonly UNIFORM: "u_texShadowMap";
+            readonly UNIT: 33989;
+            readonly INDEX: 5;
+        };
+    };
+    /**
+     * Base class for RenderManager, handling the connection to the rendering system, in this case WebGL.
+     * Methods and attributes of this class should not be called directly, only through {@link Render}
+     */
+    abstract class RenderWebGL extends EventTargetStatic {
+        static texColor: WebGLTexture;
+        static texPosition: WebGLTexture;
+        static texNormal: WebGLTexture;
+        static texDepthStencil: WebGLTexture;
+        private static canvas;
+        private static crc3;
+        /** The area on the offscreen-canvas to render to. */
+        private static rectViewport;
+        private static fboScene;
+        private static fboOut;
+        private static readonly attachmentsColorPositionNormal;
+        private static readonly attachmentsColor;
+        private static blendMode;
+        /**
+         * Initializes offscreen-canvas, renderingcontext and hardware viewport. Call once before creating any resources like meshes or shaders
+         */
+        static initialize(_antialias?: boolean, _alpha?: boolean): void;
+        /**
+        * Checks the first parameter and throws an exception with the WebGL-errorcode if the value is null
+        * @param _value  value to check against null
+        * @param _message  optional, additional message for the exception
+        */
+        static assert<T>(_value: T | null, _message?: string): T;
+        /**
+         * Return a reference to the offscreen-canvas.
+         *
+         * - Do not read or modify the canvas dimensions directly.
+         * - Use {@link setCanvasSize} to set the size of the offscreen-canvas.
+         */
+        static getCanvas(): HTMLCanvasElement;
+        /**
+         * Return a reference to the rendering context
+         */
+        static getRenderingContext(): WebGL2RenderingContext;
+        /**
+         * Set the size of the offscreen-canvas.
+         *
+         * ⚠️ CAUTION: If size changes invokes {@link adjustAttachments} which is an expensive operation.
+         */
+        static setCanvasSize(_width: number, _height: number): void;
+        /**
+         * Retrieve the area on the offscreen-canvas the camera image gets rendered to.
+         *
+         * Do not modify the rectangle directly, use {@link setViewportRectangle} instead.
+         */
+        static getViewportRectangle(): Rectangle;
+        /**
+         * Set the area on the offscreen-canvas to render the camera image to.
+         *
+         * ⚠️ NOTE: In WebGL the y-axis in viewport coordinates points upwards and the origin is at the bottom left.
+         * However, in many 2D contexts (like HTML canvas), the y-axis points downwards with the origin at the top left.
+         */
+        static setViewportRectangle(_rect: Rectangle): void;
+        /**
+         * Clear the bound framebuffer with the given {@link Color}.
+         */
+        static clear(_color?: Color, _colors?: boolean, _depth?: boolean, _stencil?: boolean): void;
+        /**
+         * Set the final framebuffer to render to. If null, the canvas default framebuffer is used.
+         * Used by XR to render to the XRWebGLLayer framebuffer.
+         */
+        static setFramebufferTarget(_buffer: WebGLFramebuffer): void;
+        /**
+         * Reset the framebuffer to the main color buffer.
+         */
+        static resetFramebuffer(): void;
+        /**
+         * Enable / Disable WebGLs depth test.
+         */
+        static setDepthTest(_test: boolean): void;
+        /**
+         * Set the comparison operation used to test fragment depths against current depth buffer values.
+         */
+        static setDepthFunction(_function?: DEPTH_FUNCTION): void;
+        /**
+         * Enable / Disable WebGLs scissor test.
+         */
+        static setScissorTest(_test: boolean, _x?: number, _y?: number, _width?: number, _height?: number): void;
+        /**
+         * Set which color components to enable or to disable when rendering to a color buffer.
+         */
+        static setColorWriteMask(_r: boolean, _g: boolean, _b: boolean, _a: boolean): void;
+        /**
+         * Set WebGLs viewport.
+         */
+        static setViewport(_x: number, _y: number, _width: number, _height: number): void;
+        /**
+         * Set the blend mode to render with
+         */
+        static setBlendMode(_mode: BLEND_MODE): void;
+        /**
+         * Read the (world) position from the pixel at the given point on the render-rectangle (origin top left).
+         * ⚠️ CAUTION: Currently only works when ambient occlusion is active due to writing to the position texture being disabled otherwise.
+         */
+        static pointRenderToWorld(_render: Vector2): Vector3;
+        /**
+         * Initializes different framebuffers aswell as texture attachments to use as render targets
+         */
+        static initializeAttachments(): void;
+        /**
+         * Adjusts the size of the different texture attachments (render targets) to the canvas size.
+         *
+         * ⚠️ CAUTION: Expensive operation, use only when canvas size changed.
+         */
+        static adjustAttachments(): void;
+        static createTexture(_filter: number, _wrap: number): WebGLTexture;
+        static bindTexture(_shader: ShaderInterface, _texture: WebGLTexture, _unit: number, _uniform: string): void;
+        static useNodeUniforms(_shader: ShaderInterface, _mtxWorld: Matrix4x4, _mtxPivot: Matrix3x3, _color: Color, _id?: number): void;
+        /**
+         * Draw a mesh buffer using the given infos and the complete projection matrix
+        */
+        static drawNode(_node: Node, _cmpCamera: ComponentCamera, _materialOverride?: Material): void;
+        /**
+         * Used with a {@link Picker}-camera, this method renders one pixel with picking information
+         * for each node in the line of sight and return that as an unsorted {@link Pick}-array
+         */
+        static pick(_nodes: readonly Node[], _cmpCamera: ComponentCamera): Pick[];
+        /**
+         * The render function for picking nodes.
+         * A cameraprojection with extremely narrow focus is used, so each pixel of the buffer would hold the same information from the node,
+         * but the fragment shader renders only 1 pixel for each node into the render buffer, 1st node to 1st pixel, 2nd node to second pixel etc.
+         */
+        protected static pickNodes(_nodes: readonly Node[], _cmpCamera: ComponentCamera): Pick[];
+        /**
+         * Draws the given nodes using the given camera and the post process components attached to the same node as the camera
+         * The opaque nodes are drawn first, then ssao is applied, then bloom is applied, then nodes alpha (sortForAlpha) are drawn.
+         */
+        protected static drawNodes(_nodesOpaque: Iterable<Node>, _nodesAlpha: Iterable<Node>, _cmpCamera: ComponentCamera): void;
+        private static drawParticles;
+        private static faceCamera;
     }
 }
 declare namespace FudgeCore {
@@ -5643,9 +5635,7 @@ declare namespace FudgeCore {
         material: Material;
         color: Color;
         mtxPivot: Matrix3x3;
-        /** Support sorting of objects with transparency when rendering, render objects in the back first. When this component is used as a part of a {@link ParticleSystem}, try enabling this when disabling {@link ComponentParticleSystem.depthMask} */
-        sortForAlpha: boolean;
-        constructor(_material?: Material, _color?: Color, _sortForAlpha?: boolean);
+        constructor(_material?: Material, _color?: Color);
     }
 }
 declare namespace FudgeCore {
@@ -5699,9 +5689,7 @@ declare namespace FudgeCore {
         #private;
         static readonly iSubclass: number;
         particleSystem: ParticleSystem;
-        /** When disabled try enabling {@link ComponentMaterial.sortForAlpha} */
         depthMask: boolean;
-        blendMode: BLEND;
         playMode: PARTICLE_SYSTEM_PLAYMODE;
         duration: number;
         constructor(_particleSystem?: ParticleSystem);
@@ -6314,32 +6302,6 @@ declare namespace FudgeCore {
 declare namespace FudgeCore {
     namespace Experimental {
         /**
-         * A track of events trigerred at specific times during an animation.
-         */
-        class AnimationEventTrack {
-            times: number[];
-            events: string[][];
-            constructor(_times?: number[], _events?: string[][]);
-        }
-        /**
-         * Represents an animation consisting of multiple channels. Each channel targets a specific property within a node hierarchy and contains keyframes that define the animation's behavior over time.
-         */
-        class Animation extends Mutable implements SerializableResource {
-            idResource: string;
-            name: string;
-            duration: number;
-            channels: AnimationChannel[];
-            eventTrack: AnimationEventTrack;
-            constructor(_name?: string, _duration?: number, _channels?: AnimationChannel[], _eventTrack?: AnimationEventTrack);
-            get isResource(): true;
-            serialize(): SerializationOf<Animation>;
-            deserialize(_serialization: Serialization): Promise<Animation>;
-        }
-    }
-}
-declare namespace FudgeCore {
-    namespace Experimental {
-        /**
          * Stores the path and keyframe data to animate a single property within a node hierarchy.
          * The keyframes are stored in an input/output buffer pair: a set of scalar values representing the timestamps; and a set of elements (scalar, vector, quaternion etc.) representing the animated property.
          * Interpolation between keyframes is defined by the set {@link ANIMATION_INTERPOLATION}. When used with {@link ANIMATION_INTERPOLATION.CUBIC cubic} interpolation, for each timestamp there must be three associated keyframe elements: in-tangent, property value, and out-tangent.
@@ -6386,6 +6348,34 @@ declare namespace FudgeCore {
         class AnimationChannelQuaternion extends AnimationChannel {
             protected createInterpolantLinear(_result?: Float32Array): AnimationInterpolant;
             protected createInterpolantCubic(_result?: Float32Array): AnimationInterpolant;
+        }
+    }
+}
+declare namespace FudgeCore {
+    namespace Experimental {
+        /**
+         * A track of events trigerred at specific times during an animation.
+         */
+        class AnimationEventTrack implements Serializable {
+            times: number[];
+            events: string[][];
+            constructor(_times?: number[], _events?: string[][]);
+            serialize(): Serialization;
+            deserialize(_serialization: Serialization): AnimationEventTrack;
+        }
+        /**
+         * Represents an animation consisting of multiple channels. Each channel targets a specific property within a node hierarchy and contains keyframes that define the animation's behavior over time.
+         */
+        class Animation extends Mutable implements SerializableResource {
+            idResource: string;
+            name: string;
+            duration: number;
+            channels: AnimationChannel[];
+            eventTrack: AnimationEventTrack;
+            constructor(_name?: string, _duration?: number, _channels?: AnimationChannel[], _eventTrack?: AnimationEventTrack);
+            get isResource(): true;
+            serialize(): Serialization;
+            deserialize(_serialization: Serialization): Promise<Animation>;
         }
     }
 }
@@ -6827,6 +6817,12 @@ declare namespace FudgeCore {
     }
 }
 declare namespace FudgeCore {
+    class WebGLMaterialUniformBuffer extends WebGLUniformBuffer {
+        constructor(_capacity: number);
+        write(_slot: number, _properties: Experimental.MaterialProperty[], _alphaClip: number): void;
+    }
+}
+declare namespace FudgeCore {
     namespace Experimental {
         /**
          * A material is a collection of {@link ShaderFeature}s and {@link MaterialProperty}s.
@@ -6912,22 +6908,6 @@ declare namespace FudgeCore {
             deleteProgram(): void;
             protected insertDefines(_shader: string): string;
         }
-    }
-}
-declare namespace FudgeCore {
-    /**
-     * A node managed by {@link Project} that functions as a template for {@link GraphInstance}s
-     * @author Jirka Dell'Oro-Friedl, HFU, 2019
-     * @link https://github.com/hs-furtwangen/FUDGE/wiki/Resource
-     */
-    class Graph extends Node implements SerializableResource {
-        idResource: string;
-        constructor(_name?: string);
-        get type(): string;
-        get isResource(): true;
-        serialize(): Serialization;
-        deserialize(_serialization: Serialization): Promise<Serializable>;
-        private hndMutate;
     }
 }
 declare namespace FudgeCore {
@@ -7215,11 +7195,14 @@ declare namespace FudgeCore {
             getPointInverse(_point: Vector2, _rect: Rectangle): Vector2;
             getRect(_rectFrame: Rectangle, _rectOut?: Rectangle): Rectangle;
             get type(): string;
-            getAssignOptions(_key: string): Record<string, General>;
-            getCreateOptions(_key: string): Record<string, (new () => General) | (() => General)>;
             getMutator(_extendable?: boolean): Mutator;
             mutate(_mutator: Mutator, _dispatchMutate?: boolean): void | Promise<void>;
             animate(_mutator: AnimationMutator): void;
+            getMutableKeys(): Iterable<string>;
+            getPropertyDescriptor(_key: string): MetaPropertyDescriptor;
+            getPropertyDescriptors(): MetaPropertyDescriptors;
+            getAssignOptions(_key: string): Record<string, General>;
+            getCreateOptions(_key: string): Record<string, (new () => General) | (() => General)>;
             addEventListener(_type: string, _handler: EventListenerUnified, _options?: boolean | AddEventListenerOptions): void;
             removeEventListener(_type: string, _handler: EventListenerUnified, _options?: boolean | AddEventListenerOptions): void;
             dispatchEvent(_event: EventUnified): boolean;
@@ -7236,11 +7219,14 @@ declare namespace FudgeCore {
             getPointInverse(_point: Vector2, _rect: Rectangle): Vector2;
             getRect(_rectFrame: Rectangle, _rectOut?: Rectangle): Rectangle;
             get type(): string;
-            getAssignOptions(_key: string): Record<string, General>;
-            getCreateOptions(_key: string): Record<string, (new () => General) | (() => General)>;
             getMutator(_extendable?: boolean): Mutator;
             mutate(_mutator: Mutator, _dispatchMutate?: boolean): void | Promise<void>;
             animate(_mutator: AnimationMutator): void;
+            getMutableKeys(): Iterable<string>;
+            getPropertyDescriptor(_key: string): MetaPropertyDescriptor;
+            getPropertyDescriptors(): MetaPropertyDescriptors;
+            getAssignOptions(_key: string): Record<string, General>;
+            getCreateOptions(_key: string): Record<string, (new () => General) | (() => General)>;
             addEventListener(_type: string, _handler: EventListenerUnified, _options?: boolean | AddEventListenerOptions): void;
             removeEventListener(_type: string, _handler: EventListenerUnified, _options?: boolean | AddEventListenerOptions): void;
             dispatchEvent(_event: EventUnified): boolean;
@@ -9354,30 +9340,6 @@ declare namespace FudgeCore {
 }
 declare namespace FudgeCore {
     /**
-     * Values that can participate in a {@link clone} operation. Objects types must implement {@link Cloneable}.
-     */
-    type CloneableValue = String | Number | Boolean | Cloneable | Array<CloneableValue> | Set<CloneableValue> | Map<CloneableValue, CloneableValue> | null | undefined;
-    /**
-     * An object that can create clones of itself.
-     */
-    interface Cloneable {
-        /**
-         * Returns a clone of this object.
-         */
-        get clone(): Cloneable;
-    }
-    function isCloneable(_object: Object): _object is Cloneable;
-    /**
-     * Creates a clone of the given value. This performs different operations depending on the type of the value:
-     *
-     * - Primitive: returned as-is.
-     * - {@link Cloneable}: cloned via its {@link Cloneable.clone | clone} getter.
-     * - {@link Array}, {@link Set}, {@link Map}: a deep clone is created recursively, invoking clone on each element.
-     */
-    function clone<T extends CloneableValue>(_value: T): T;
-}
-declare namespace FudgeCore {
-    /**
      * An object that can be compared to objects of the same type.
      */
     interface Comparable {
@@ -9420,16 +9382,6 @@ declare namespace FudgeCore {
          */
         static loadFiles(_fileList: FileList, _loaded: MapFilenameToContent): Promise<void>;
         private static handleFileSelect;
-    }
-}
-declare namespace FudgeCore {
-    enum SHADOW_FILTER_QUALITY {
-        OFF = "off",
-        MIN = "min",
-        LOW = "low",
-        MEDIUM = "medium",
-        HIGH = "high",
-        MAX = "max"
     }
 }
 declare namespace FBX {

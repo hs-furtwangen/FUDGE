@@ -26,4 +26,4 @@
 }
 
 .hl-0 { color: var(--hl-0); }
-pre, code { background: var(--code-background); }
+pre, code, math[display='block'] { background: var(--code-background); }
