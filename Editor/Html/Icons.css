@@ -150,6 +150,10 @@ div.lm_tab[title^="External"]::before {
   mask-image: url(../Html/Icon/External.svg);
 }
 
+div.lm_tab[title*="Settings"]::before {
+  mask-image: url(../Html/Icon/Cogwheel.svg);
+}
+
 div.lm_tab[title^="Preview"]::before,
 div.lm_tab[title^="Render"]::before {
   mask-image: url(../Html/Icon/CameraVintage.svg);

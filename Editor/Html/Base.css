@@ -262,11 +262,13 @@ details>summary {
   /* user-select: text; */
 }
 
+details>summary:not(:has(.fudge-label)):before,
 details>summary .fudge-label::before {
   content: "►";
   width: 1em;
 }
 
+details[open]>summary:not(:has(.fudge-label))::before,
 details[open]>summary .fudge-label::before {
   content: "▼";
   width: 1em;

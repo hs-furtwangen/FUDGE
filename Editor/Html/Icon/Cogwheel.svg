@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   viewBox="0 0 16 16"
+   version="1.1"
+   id="svg1"
+   sodipodi:docname="Cogwheel.svg"
+   inkscape:version="1.4.2 (f4327f4, 2025-05-13)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <defs
+     id="defs1" />
+  <sodipodi:namedview
+     id="namedview1"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:zoom="42.271727"
+     inkscape:cx="5.5119584"
+     inkscape:cy="8.6937541"
+     inkscape:window-width="1918"
+     inkscape:window-height="2113"
+     inkscape:window-x="1912"
+     inkscape:window-y="0"
+     inkscape:window-maximized="0"
+     inkscape:current-layer="svg1" />
+  <g
+     fill="none"
+     stroke="#000"
+     stroke-width="1"
+     stroke-linejoin="miter"
+     stroke-linecap="butt"
+     id="g1"
+     style="stroke-linejoin:round;stroke-width:1;stroke-dasharray:none">
+    <path
+       d="M 6.5894362,2.7357042 L 6.7935020,0.7902523 L 9.2064980,0.7902523 L 9.4105638,2.7357042 L 10.7250000,3.2801615 L 12.2449386,2.0488156 L 13.9511844,3.7550614 L 12.7198385,5.2750000 L 13.2642958,6.5894362 L 15.2097477,6.7935020 L 15.2097477,9.2064980 L 13.2642958,9.4105638 L 12.7198385,10.7250000 L 13.9511844,12.2449386 L 12.2449386,13.9511844 L 10.7250000,12.7198385 L 9.4105638,13.2642958 L 9.2064980,15.2097477 L 6.7935020,15.2097477 L 6.5894362,13.2642958 L 5.2750000,12.7198385 L 3.7550614,13.9511844 L 2.0488156,12.2449386 L 3.2801615,10.7250000 L 2.7357042,9.4105638 L 0.7902523,9.2064980 L 0.7902523,6.7935020 L 2.7357042,6.5894362 L 3.2801615,5.2750000 L 2.0488156,3.7550614 L 3.7550614,2.0488156 L 5.2750000,3.2801615 Z"
+       id="path1"
+       style="stroke-width:1;stroke-linejoin:round;stroke-dasharray:none" />
+    <circle
+       cx="8"
+       cy="8"
+       r="2.81514"
+       id="circle1"
+       style="stroke-linejoin:round;stroke-width:1;stroke-dasharray:none" />
+  </g>
+</svg>
