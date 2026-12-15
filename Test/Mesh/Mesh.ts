@@ -21,6 +21,8 @@ namespace Mesh {
     const nodes: ƒAid.Node = new ƒAid.Node("nodes", ƒ.Matrix4x4.IDENTITY());
     let material: ƒ.Material = new ƒ.Material("texture", ƒ.ShaderLitTextured, new ƒ.CoatTextured());
 
+    material.blendMode = ƒ.BLEND_MODE.ALPHA;
+
     let subclass: typeof ƒ.Mesh[] = ƒ.Mesh.subclasses;
     for (let i: number = 0; i < subclass.length; i++) {
       console.log(subclass[i].name);
@@ -39,7 +41,6 @@ namespace Mesh {
 
       let cmpMesh: ƒ.ComponentMesh = new ƒ.ComponentMesh(mesh);
       let math: ƒ.ComponentMaterial = new ƒ.ComponentMaterial(material);
-      math.sortForAlpha = true;
       node.addComponent(new ƒ.ComponentTransform());
       node.mtxLocal.translateX(i * 2.5 - 10);
       node.addComponent(cmpMesh);

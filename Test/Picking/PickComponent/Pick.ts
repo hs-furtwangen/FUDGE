@@ -14,7 +14,7 @@ namespace PickRadius {
     root.addEventListener("mousemove", hit);
 
     let meshShpere: ƒ.MeshSphere = new ƒ.MeshSphere("BoundingSphere", 40, 40);
-    let material: ƒ.Material = new ƒ.Material("Transparent", ƒ.ShaderLit, new ƒ.CoatColored(ƒ.Color.CSS("white", 0.5)));
+    let material: ƒ.Material = new ƒ.Material("Transparent", ƒ.ShaderLit, new ƒ.CoatColored(ƒ.Color.CSS("white", 0.5)), ƒ.BLEND_MODE.ALPHA);
 
     for (let child of zoo.getChildren()) {
       let sphere: ƒ.Node = new ƒAid.Node(
@@ -24,7 +24,6 @@ namespace PickRadius {
 
       let cmpMesh: ƒ.ComponentMesh = child.getComponent(ƒ.ComponentMesh);
       sphere.mtxLocal.translation = cmpMesh.mtxWorld.translation;
-      sphere.getComponent(ƒ.ComponentMaterial).sortForAlpha = true;
       radii.appendChild(sphere);
 
     }
@@ -33,7 +32,6 @@ namespace PickRadius {
       "BoundingSphere", ƒ.Matrix4x4.SCALING(ƒ.Vector3.ONE(2)), material, meshShpere
     );
     sphere.mtxLocal.scale(ƒ.Vector3.ONE(zoo.radius));
-    sphere.getComponent(ƒ.ComponentMaterial).sortForAlpha = true;
     // radii.appendChild(sphere);
 
     ƒ.Debug.branch(root);

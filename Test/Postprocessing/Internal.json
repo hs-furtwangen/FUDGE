@@ -7,6 +7,7 @@
   },
   "Material|2023-11-13T11:43:02.840Z|00150": {
     "ƒ.Material": {
+      "shader": "ƒ.ShaderPhong",
       "coat": {
         "@type": "ƒ.CoatRemissive",
         "alphaClip": 0.01,
@@ -18,7 +19,7 @@
       },
       "name": "ShaderPhong",
       "idResource": "Material|2023-11-13T11:43:02.840Z|00150",
-      "shader": "ƒ.ShaderPhong"
+      "blendMode": 0
     }
   },
   "MeshCube|2023-11-13T11:55:20.977Z|84193": {
@@ -43,18 +44,20 @@
   },
   "Material|2023-11-17T10:24:13.450Z|61481": {
     "ƒ.Material": {
+      "shader": "ƒ.ShaderLit",
       "coat": {
         "@type": "ƒ.CoatColored",
         "alphaClip": 0.01,
         "color": "[1, 1, 1, 1]"
       },
-      "name": "ShaderLit",
+      "name": "ShaderLitAdd",
       "idResource": "Material|2023-11-17T10:24:13.450Z|61481",
-      "shader": "ƒ.ShaderLit"
+      "blendMode": 2
     }
   },
   "Material|2023-11-30T14:32:25.187Z|98497": {
     "ƒ.Material": {
+      "shader": "ƒ.ShaderGouraud",
       "coat": {
         "@type": "ƒ.CoatRemissive",
         "alphaClip": 0.01,
@@ -66,11 +69,12 @@
       },
       "name": "ShaderGouraud",
       "idResource": "Material|2023-11-30T14:32:25.187Z|98497",
-      "shader": "ƒ.ShaderGouraud"
+      "blendMode": 0
     }
   },
   "Material|2023-11-30T15:12:06.992Z|39015": {
     "ƒ.Material": {
+      "shader": "ƒ.ShaderMatCap",
       "coat": {
         "@type": "ƒ.CoatTextured",
         "alphaClip": 0.01,
@@ -82,7 +86,7 @@
       },
       "name": "ShaderMatCap",
       "idResource": "Material|2023-11-30T15:12:06.992Z|39015",
-      "shader": "ƒ.ShaderMatCap"
+      "blendMode": 0
     }
   },
   "ParticleSystem|2023-12-04T14:21:17.204Z|57904": {
@@ -255,8 +259,7 @@
                             "translation": "[0, 0]",
                             "rotation": 0,
                             "scaling": "[1, 1]"
-                          },
-                          "sortForAlpha": false
+                          }
                         }
                       }
                     ],
@@ -305,8 +308,7 @@
                             "translation": "[0, 0]",
                             "rotation": 0,
                             "scaling": "[1, 1]"
-                          },
-                          "sortForAlpha": false
+                          }
                         }
                       }
                     ],
@@ -355,8 +357,7 @@
                             "translation": "[0, 0]",
                             "rotation": 0,
                             "scaling": "[1, 1]"
-                          },
-                          "sortForAlpha": false
+                          }
                         }
                       }
                     ],
@@ -454,8 +455,7 @@
                       "translation": "[0, 0]",
                       "rotation": 0,
                       "scaling": "[1, 1]"
-                    },
-                    "sortForAlpha": false
+                    }
                   }
                 }
               ],
@@ -504,8 +504,7 @@
                       "translation": "[0, 0]",
                       "rotation": 0,
                       "scaling": "[1, 1]"
-                    },
-                    "sortForAlpha": false
+                    }
                   }
                 }
               ],
@@ -568,8 +567,7 @@
                       "translation": "[0, 0]",
                       "rotation": 0,
                       "scaling": "[1, 1]"
-                    },
-                    "sortForAlpha": false
+                    }
                   }
                 }
               ],
@@ -624,14 +622,13 @@
                 {
                   "ƒ.ComponentMaterial": {
                     "active": true,
-                    "material": "Material|2023-11-17T10:24:13.450Z|61481",
+                    "material": "Material|2026-12-15T16:16:26.648Z|75561",
                     "color": "[0.4392156862745098, 0.7843137254901961, 1, 0.47]",
                     "mtxPivot": {
                       "translation": "[0, 0]",
                       "rotation": 0,
                       "scaling": "[1, 1]"
-                    },
-                    "sortForAlpha": true
+                    }
                   }
                 }
               ]
@@ -654,8 +651,7 @@
                       "translation": "[0, 0.11600001156330109]",
                       "rotation": 0,
                       "scaling": "[1, 1]"
-                    },
-                    "sortForAlpha": true
+                    }
                   }
                 }
               ],
@@ -718,8 +714,7 @@
                       "translation": "[0, 0]",
                       "rotation": 0,
                       "scaling": "[1, 1]"
-                    },
-                    "sortForAlpha": false
+                    }
                   }
                 }
               ],
@@ -768,8 +763,7 @@
                       "translation": "[0, 0]",
                       "rotation": 0,
                       "scaling": "[1, 1]"
-                    },
-                    "sortForAlpha": false
+                    }
                   }
                 }
               ],
@@ -818,8 +812,7 @@
                       "translation": "[0, 0]",
                       "rotation": 0,
                       "scaling": "[1, 1]"
-                    },
-                    "sortForAlpha": false
+                    }
                   }
                 }
               ],
@@ -868,8 +861,7 @@
                       "translation": "[0, 0]",
                       "rotation": 0,
                       "scaling": "[1, 1]"
-                    },
-                    "sortForAlpha": false
+                    }
                   }
                 }
               ],
@@ -901,7 +893,6 @@
                     "size": 30,
                     "particleSystem": "ParticleSystem|2023-04-13T07:59:42.001Z|13329",
                     "depthMask": false,
-                    "blendMode": 2,
                     "playMode": 0,
                     "duration": 2000
                   }
@@ -937,14 +928,13 @@
                 {
                   "ƒ.ComponentMaterial": {
                     "active": true,
-                    "material": "Material|2023-11-17T10:24:13.450Z|61481",
+                    "material": "Material|2026-12-15T16:15:02.206Z|34330",
                     "color": "[1, 0.6274509803921569, 0.19607843137254902, 0.47]",
                     "mtxPivot": {
                       "translation": "[0, 0]",
                       "rotation": 0,
                       "scaling": "[1, 1]"
-                    },
-                    "sortForAlpha": true
+                    }
                   }
                 }
               ],
@@ -974,7 +964,6 @@
                     "size": 30,
                     "particleSystem": "ParticleSystem|2023-04-13T07:59:42.001Z|13329",
                     "depthMask": false,
-                    "blendMode": 3,
                     "playMode": 0,
                     "duration": 2000
                   }
@@ -1010,14 +999,13 @@
                 {
                   "ƒ.ComponentMaterial": {
                     "active": true,
-                    "material": "Material|2023-11-17T10:24:13.450Z|61481",
+                    "material": "Material|2026-12-15T16:15:00.228Z|32612",
                     "color": "[1, 0.6274509803921569, 0.19607843137254902, 0.47]",
                     "mtxPivot": {
                       "translation": "[0, 0]",
                       "rotation": 0,
                       "scaling": "[1, 1]"
-                    },
-                    "sortForAlpha": true
+                    }
                   }
                 }
               ],
@@ -1047,7 +1035,6 @@
                     "size": 30,
                     "particleSystem": "ParticleSystem|2023-04-13T07:59:42.001Z|13329",
                     "depthMask": false,
-                    "blendMode": 4,
                     "playMode": 0,
                     "duration": 2000
                   }
@@ -1089,8 +1076,7 @@
                       "translation": "[0, 0]",
                       "rotation": 0,
                       "scaling": "[1, 1]"
-                    },
-                    "sortForAlpha": true
+                    }
                   }
                 }
               ],
@@ -1120,7 +1106,6 @@
                     "size": 5,
                     "particleSystem": "ParticleSystem|2023-12-04T14:21:17.204Z|57904",
                     "depthMask": true,
-                    "blendMode": 0,
                     "playMode": 0,
                     "duration": 25000
                   }
@@ -1162,8 +1147,7 @@
                       "translation": "[0, 0]",
                       "rotation": 0,
                       "scaling": "[1, 1]"
-                    },
-                    "sortForAlpha": false
+                    }
                   }
                 }
               ],
@@ -1190,6 +1174,45 @@
     "ƒ.MeshCube": {
       "name": "MeshCube",
       "idResource": "MeshCube|2023-11-13T11:43:19.646Z|36082"
+    }
+  },
+  "Material|2026-12-15T16:15:00.228Z|32612": {
+    "ƒ.Material": {
+      "shader": "ƒ.ShaderLit",
+      "coat": {
+        "@type": "ƒ.CoatColored",
+        "alphaClip": 0.01,
+        "color": "[1, 1, 1, 1]"
+      },
+      "name": "ShaderLitSubtract",
+      "idResource": "Material|2026-12-15T16:15:00.228Z|32612",
+      "blendMode": 3
+    }
+  },
+  "Material|2026-12-15T16:15:02.206Z|34330": {
+    "ƒ.Material": {
+      "shader": "ƒ.ShaderLit",
+      "coat": {
+        "@type": "ƒ.CoatColored",
+        "alphaClip": 0.01,
+        "color": "[1, 1, 1, 1]"
+      },
+      "name": "ShaderLitMultiply",
+      "idResource": "Material|2026-12-15T16:15:02.206Z|34330",
+      "blendMode": 4
+    }
+  },
+  "Material|2026-12-15T16:16:26.648Z|75561": {
+    "ƒ.Material": {
+      "shader": "ƒ.ShaderLit",
+      "coat": {
+        "@type": "ƒ.CoatColored",
+        "alphaClip": 0.01,
+        "color": "[1, 1, 1, 1]"
+      },
+      "name": "ShaderLitAlpha",
+      "idResource": "Material|2026-12-15T16:16:26.648Z|75561",
+      "blendMode": 1
     }
   }
 }

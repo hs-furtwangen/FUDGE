@@ -64,9 +64,9 @@ namespace FudgeCore {
       crc3.uniform1i(ShaderPickTextured.uniforms["u_size"], size);
 
       // render picks into pick buffer
-      RenderWebGL.setBlendMode(BLEND.OPAQUE);
+      crc3.disable(WebGL2RenderingContext.BLEND);
       const picks: Pick[] = _pick(_from, _cmpCamera);
-      RenderWebGL.setBlendMode(BLEND.TRANSPARENT);
+      crc3.enable(WebGL2RenderingContext.BLEND);
 
       // get/filter picks
       // evaluate texture by reading pixels and extract, convert and store the information about each mesh hit

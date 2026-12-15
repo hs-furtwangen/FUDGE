@@ -171,23 +171,21 @@ namespace FudgeCore {
         _branch.updateRenderData(cmpMesh, cmpMaterial, cmpFaceCamera, cmpParticleSystem);
 
         const material: Material = cmpMaterial.material;
-        const isParticleSystem: boolean = cmpParticleSystem?.active && cmpParticleSystem.particleSystem != null;
-        const shader: ShaderInterface = isParticleSystem
-          ? cmpParticleSystem.particleSystem.getShaderFrom(material.getShader())
-          : material.getShader();
+        const shader: ShaderInterface = cmpParticleSystem?.active && cmpParticleSystem.particleSystem != null
+          ? cmpParticleSystem.particleSystem.getShaderFrom(material.shader)
+          : material.shader;
 
         (<NodeSortable>_branch)[SORT_KEY] = Render.getSortKey(shader, material); // cache sort key directly on the node for faster access during sorting
 
         _branch.radius = cmpMesh.radius;
 
-        if (!cmpParticleSystem || isParticleSystem)
-          if (cmpMaterial.sortForAlpha) {
-            Render.nodesAlpha.push(_branch); // add this node to render list
-          } else {
-            Render.nodesOpaque.push(_branch); // add this node to render list
-            if (cmpMesh.castShadows)
-              Render.nodesShadow.push(_branch);
-          }
+        if (material.blendMode == BLEND_MODE.OPAQUE) {
+          Render.nodesOpaque.push(_branch);
+          if (cmpMesh.castShadows)
+            Render.nodesShadow.push(_branch);
+        } else {
+          Render.nodesAlpha.push(_branch); // add this node to render list
+        }
 
         if (material?.timestampUpdate < Render.timestampUpdate) {
           material.timestampUpdate = Render.timestampUpdate;

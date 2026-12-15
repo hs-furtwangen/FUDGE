@@ -158,7 +158,7 @@ namespace Fudge {
           break;
         case CONTEXTMENU.CREATE_MATERIAL:
           let typeShader: typeof ƒ.Shader = ƒ.Shader.subclasses[iSubclass];
-          resource = new ƒ.Material(typeShader.name, typeShader);
+          resource = new ƒ.Material(typeShader.name.replace("Shader", "Material"), typeShader);
           break;
         case CONTEXTMENU.CREATE_GRAPH:
           resource = await ƒ.Project.registerAsGraph(new ƒ.Node("NewGraph"));

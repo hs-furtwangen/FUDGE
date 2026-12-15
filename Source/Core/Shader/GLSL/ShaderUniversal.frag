@@ -13,9 +13,9 @@ layout(std140) uniform Object {
   // surface instance data
   uniform mat3 u_mtxPivot; // texture pivot matrix
   uniform vec4 u_vctObjectColor; // component material color
+  uniform uint u_iBlendMode;
 
   // particle system data
-  uniform uint u_iBlendMode;
   uniform float u_fParticleSystemDuration;
   uniform float u_fParticleSystemSize;
   uniform float u_fParticleSystemTime;
@@ -415,11 +415,8 @@ void main() {
     float fFog = getFog(v_vctPosition);
     vctFrag.rgb = mix(vctFrag.rgb, u_vctFogColor.rgb, fFog);
 
-    #if defined(PARTICLE)
+    if (u_iBlendMode == 2u || u_iBlendMode == 3u || u_iBlendMode == 4u)  // for blend additive, subtractive, multiplicative
+      vctFrag.a = mix(vctFrag.a, 0.0, fFog);                          // fade out when in fog to make it disappear completely
 
-      if (u_iBlendMode == 2u || u_iBlendMode == 3u || u_iBlendMode == 4u)  // for blend additive, subtractive, modulate
-        vctFrag.a = mix(vctFrag.a, 0.0, fFog);                          // fade out particle when in fog to make it disappear completely
-
-    #endif
   }
 }

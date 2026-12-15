@@ -22,14 +22,9 @@ namespace FudgeCore {
     @edit(ParticleSystem)
     public particleSystem: ParticleSystem;
 
-    /** When disabled try enabling {@link ComponentMaterial.sortForAlpha} */
     @order(6)
     @edit(Boolean)
     public depthMask: boolean;
-
-    @order(2)
-    @edit(BLEND)
-    public blendMode: BLEND;
 
     @order(3)
     @edit(PARTICLE_SYSTEM_PLAYMODE)
@@ -51,7 +46,7 @@ namespace FudgeCore {
       super();
       this.particleSystem = _particleSystem;
       this.depthMask = true;
-      this.blendMode = BLEND.ADDITIVE;
+      // this.blendMode = BLEND_MODE.ADDITIVE;
       this.playMode = PARTICLE_SYSTEM_PLAYMODE.LOOP;
       this.duration = 1000;
       this.size = 10;

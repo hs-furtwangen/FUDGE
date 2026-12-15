@@ -13,9 +13,7 @@ namespace FudgeCore {
 
   export type RenderTexture = WebGLTexture;
 
-  export enum BLEND {
-    OPAQUE, TRANSPARENT, ADDITIVE, SUBTRACTIVE, MODULATE
-  }
+
 
   export enum DEPTH_FUNCTION {
     NEVER, LESS, EQUAL, LESS_EQUAL, GREATER, NOT_EQUAL, GREATER_EQUAL, ALWAYS
@@ -119,6 +117,8 @@ namespace FudgeCore {
     private static readonly attachmentsColorPositionNormal = [WebGL2RenderingContext.COLOR_ATTACHMENT0, WebGL2RenderingContext.COLOR_ATTACHMENT1, WebGL2RenderingContext.COLOR_ATTACHMENT2] as const; // eslint-disable-line
     private static readonly attachmentsColor = [WebGL2RenderingContext.COLOR_ATTACHMENT0] as const; // eslint-disable-line
 
+    private static blendMode: BLEND_MODE;
+
     /**
      * Initializes offscreen-canvas, renderingcontext and hardware viewport. Call once before creating any resources like meshes or shaders
      */
@@ -148,7 +148,7 @@ namespace FudgeCore {
       crc3.enable(WebGL2RenderingContext.CULL_FACE);
       crc3.enable(WebGL2RenderingContext.DEPTH_TEST);
       crc3.enable(WebGL2RenderingContext.BLEND);
-      RenderWebGL.setBlendMode(BLEND.TRANSPARENT);
+      RenderWebGL.setBlendMode(BLEND_MODE.ALPHA);
 
       RenderWebGL.initializeAttachments();
       RenderInjectorNode.initialize();
@@ -306,28 +306,33 @@ namespace FudgeCore {
     /**
      * Set the blend mode to render with
      */
-    public static setBlendMode(_mode: BLEND): void {
+    public static setBlendMode(_mode: BLEND_MODE): void {
+      if (RenderWebGL.blendMode === _mode)
+        return;
+
+      RenderWebGL.blendMode = _mode;
+
       switch (_mode) {
-        case BLEND.OPAQUE:
+        case BLEND_MODE.OPAQUE:
           RenderWebGL.crc3.blendEquation(WebGL2RenderingContext.FUNC_ADD);
           RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.ONE, WebGL2RenderingContext.ZERO);
           break;
-        case BLEND.TRANSPARENT:
+        case BLEND_MODE.ALPHA:
           RenderWebGL.crc3.blendEquation(WebGL2RenderingContext.FUNC_ADD);
           // RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.ONE, WebGL2RenderingContext.ONE_MINUS_SRC_ALPHA);
           RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.SRC_ALPHA, WebGL2RenderingContext.ONE_MINUS_SRC_ALPHA);
           break;
-        case BLEND.ADDITIVE:
+        case BLEND_MODE.ADDITIVE:
           RenderWebGL.crc3.blendEquation(WebGL2RenderingContext.FUNC_ADD);
           // RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.ONE, WebGL2RenderingContext.ONE);
           RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.SRC_ALPHA, WebGL2RenderingContext.ONE);
           break;
-        case BLEND.SUBTRACTIVE:
+        case BLEND_MODE.SUBTRACTIVE:
           RenderWebGL.crc3.blendEquation(WebGL2RenderingContext.FUNC_REVERSE_SUBTRACT);
           // RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.ONE, WebGL2RenderingContext.ONE);
           RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.SRC_ALPHA, WebGL2RenderingContext.ONE);
           break;
-        case BLEND.MODULATE: // color gets multiplied, tried to copy unitys "Particle Shader: Blending Option: Rendering Mode: Modulate"
+        case BLEND_MODE.MULTIPLY: // color gets multiplied, tried to copy unitys "Particle Shader: Blending Option: Rendering Mode: Modulate"
           RenderWebGL.crc3.blendEquation(WebGL2RenderingContext.FUNC_ADD);
           RenderWebGL.crc3.blendFunc(WebGL2RenderingContext.DST_COLOR, WebGL2RenderingContext.ONE_MINUS_SRC_ALPHA);
         default:
@@ -461,6 +466,8 @@ namespace FudgeCore {
       const cmpParticleSystem: ComponentParticleSystem = _node.getComponent(ComponentParticleSystem);
       const mesh: Mesh = cmpMesh.mesh;
       const material: Material = _materialOverride ?? _node.getComponent(ComponentMaterial).material;
+
+      RenderWebGL.setBlendMode(material.blendMode);
       if (cmpParticleSystem?.active) {
         RenderWebGL.drawParticles(_node, cmpParticleSystem, mesh, material);
         return;
@@ -600,11 +607,9 @@ namespace FudgeCore {
       _cmpParticleSystem.useRenderData();
       _node.useRenderData();
 
-      crc3.depthMask(_cmpParticleSystem.depthMask);
-      RenderWebGL.setBlendMode(_cmpParticleSystem.blendMode);
+      crc3.depthMask(_cmpParticleSystem.depthMask);      
       crc3.drawElementsInstanced(WebGL2RenderingContext.TRIANGLES, renderBuffers.nIndices, WebGL2RenderingContext.UNSIGNED_SHORT, 0, _cmpParticleSystem.size);
       crc3.depthMask(true);
-      RenderWebGL.setBlendMode(BLEND.TRANSPARENT);
     }
 
     private static faceCamera(_node: Node, _mtxMeshToWorld: Matrix4x4, _mtxCamera: Matrix4x4): Matrix4x4 {

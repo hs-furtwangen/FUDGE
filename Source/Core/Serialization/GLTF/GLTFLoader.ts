@@ -694,6 +694,8 @@ namespace FudgeCore {
       material.coat = coat;
       material.shader = shader;
 
+      material.blendMode = toInternAlphaMode[gltfMaterial.alphaMode];
+
       if (material instanceof MaterialGLTF)
         material.url = this.#url;
 
@@ -845,12 +847,6 @@ namespace FudgeCore {
                 GLTFLoader.defaultMaterial);
             } else {
               cmpMaterial = new ComponentMaterial(await this.getMaterial(iMaterial, null, isSkin));
-
-              // TODO: maybe this should be a fudge material property
-              const gltfMaterial: GLTF.Material = this.#gltf.materials[iMaterial];
-              if (gltfMaterial)
-                cmpMaterial.sortForAlpha = gltfMaterial.alphaMode == "BLEND";
-
             }
 
             subComponents.push([cmpMesh, cmpMaterial]);
@@ -1187,6 +1183,12 @@ namespace FudgeCore {
     "translation": "translation",
     "rotation": "quaternion",
     "scale": "scaling"
+  };
+
+  const toInternAlphaMode: Record<GLTF.Material["alphaMode"], BLEND_MODE> = {
+    "OPAQUE": BLEND_MODE.OPAQUE,
+    "MASK": BLEND_MODE.OPAQUE,
+    "BLEND": BLEND_MODE.ALPHA
   };
 
   // number of components defined by 'type'

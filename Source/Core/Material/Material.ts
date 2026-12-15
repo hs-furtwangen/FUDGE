@@ -1,5 +1,13 @@
 namespace FudgeCore {
 
+  export enum BLEND_MODE {
+    OPAQUE,
+    ALPHA,
+    ADDITIVE,
+    SUBTRACTIVE,
+    MULTIPLY
+  }
+
   function getCoatCreateOptions(this: Material): Record<string, new () => Coat> {
     const coatType: new () => Coat = this.shader.getCoat();
     return { [coatType.name]: coatType };
@@ -22,13 +30,18 @@ namespace FudgeCore {
     @edit(String)
     public idResource: string;
 
+    @order(3)
+    @edit(BLEND_MODE)
+    public blendMode: BLEND_MODE;
+
     #coat: Coat;
     #shader: typeof Shader;
 
-    public constructor(_name: string = Material.name, _shader?: typeof Shader, _coat?: Coat) {
+    public constructor(_name: string = Material.name, _shader?: typeof Shader, _coat?: Coat, _blendMode: BLEND_MODE = BLEND_MODE.ALPHA) {
       super();
       this.name = _name;
       this.#shader = _shader;
+      this.blendMode = _blendMode;
       if (_shader) {
         if (_coat)
           this.coat = _coat;
@@ -43,7 +56,7 @@ namespace FudgeCore {
     /**
      * - get: Returns the {@link Shader} referenced by this material.
      */
-    @order(2)
+    @order(4)
     @editFunction(Shader)
     public get shader(): typeof Shader {
       return this.#shader;
@@ -69,7 +82,7 @@ namespace FudgeCore {
     /**
      * - get: Returns the currently referenced {@link Coat} instance.
      */
-    @order(3)
+    @order(5)
     @create(getCoatCreateOptions)
     @edit(Coat)
     public get coat(): Coat {

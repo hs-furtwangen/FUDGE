@@ -30,7 +30,7 @@ namespace FudgeCore {
     }
 
     protected static updateRenderData(this: Node, _cmpMesh: ComponentMesh, _cmpMaterial: ComponentMaterial, _cmpFaceCamera?: ComponentFaceCamera, _cmpParticleSystem?: ComponentParticleSystem): void {
-      buffer.write(buffer.assign(this), _cmpMesh.mtxWorld, _cmpMaterial.mtxPivot, _cmpMaterial.color, _cmpParticleSystem?.blendMode, _cmpParticleSystem?.duration, _cmpParticleSystem?.size, _cmpParticleSystem?.time, _cmpFaceCamera?.isActive, _cmpFaceCamera?.restrict);
+      buffer.write(buffer.assign(this), _cmpMesh.mtxWorld, _cmpMaterial.mtxPivot, _cmpMaterial.color, _cmpMaterial.material.blendMode, _cmpParticleSystem?.duration, _cmpParticleSystem?.size, _cmpParticleSystem?.time, _cmpFaceCamera?.isActive, _cmpFaceCamera?.restrict);
     }
 
     protected static useRenderData(this: Node, _mtxWorldOverride?: Matrix4x4): void {

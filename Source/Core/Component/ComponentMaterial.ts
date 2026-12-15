@@ -16,15 +16,10 @@ namespace FudgeCore {
     @edit(Matrix3x3)
     public mtxPivot: Matrix3x3 = Matrix3x3.IDENTITY();
 
-    /** Support sorting of objects with transparency when rendering, render objects in the back first. When this component is used as a part of a {@link ParticleSystem}, try enabling this when disabling {@link ComponentParticleSystem.depthMask} */
-    @edit(Boolean)
-    public sortForAlpha: boolean; // TODO: maybe make this a property of the material?
-
-    public constructor(_material: Material = null, _color: Color = Color.CSS("white"), _sortForAlpha: boolean = false) {
+    public constructor(_material: Material = null, _color: Color = Color.CSS("white")) {
       super();
       this.material = _material;
       this.color = _color;
-      this.sortForAlpha = _sortForAlpha;
     }
   }
 }

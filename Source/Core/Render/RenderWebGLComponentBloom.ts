@@ -92,7 +92,7 @@ namespace FudgeCore {
         crc3.drawArrays(WebGL2RenderingContext.TRIANGLES, 0, 3);
       }
 
-      RenderWebGL.setBlendMode(BLEND.ADDITIVE);
+      RenderWebGL.setBlendMode(BLEND_MODE.ADDITIVE);
 
       // upsample
       for (let i: number = iterations - 1, divisor: number = 2 ** (iterations - 2); i > 0; i--, divisor /= 2) {
@@ -124,7 +124,7 @@ namespace FudgeCore {
       crc3.uniform1f(ShaderBloom.uniforms["u_fHighlightDesaturation"], _cmpBloom.highlightDesaturation);
       crc3.drawArrays(WebGL2RenderingContext.TRIANGLES, 0, 3);
 
-      RenderWebGL.setBlendMode(BLEND.TRANSPARENT);
+      RenderWebGL.setBlendMode(BLEND_MODE.ALPHA);
     }
 
     /** 
