@@ -2,6 +2,7 @@ namespace FudgeCore {
   /**
    * Defines a color as values in the range of 0 to 1 for the four channels red, green, blue and alpha (for opacity)
    */
+  @creatable()
   @editable()
   export class Color extends Mutable implements Serializable, Recycable, ArrayConvertible {
     // crc2 only used for converting colors from strings predefined by CSS
