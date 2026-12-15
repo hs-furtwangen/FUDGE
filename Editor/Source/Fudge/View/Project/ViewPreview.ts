@@ -310,8 +310,10 @@ namespace Fudge {
     }
 
     private redraw = (): void => {
-      if (this.viewport.canvas.clientHeight == 0 || this.viewport.canvas.clientHeight == 0)
+      
+      if (this.viewport.canvas.isConnected == false)
         return;
+
       try {
         if (this.resource instanceof ƒ.Graph)
           ƒ.Physics.activeInstance = Page.getPhysics(this.resource);

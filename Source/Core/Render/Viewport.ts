@@ -38,10 +38,10 @@ namespace FudgeCore {
 
     #gizmosFilter: { [_gizmo: string]: boolean };
 
+    #rectClientDirty: boolean = true;
     readonly #rectClient: Rectangle = Rectangle.GET(0, 0, 0, 0);
     readonly #canvasResizeObserver: ResizeObserver = new ResizeObserver(() => {
-      this.#rectClient.width = this.#canvas.clientWidth;
-      this.#rectClient.height = this.#canvas.clientHeight;
+      this.#rectClientDirty = true;
     });
 
     //#endregion
@@ -75,6 +75,11 @@ namespace FudgeCore {
      * Adjusted automatically on canvas resize, do not modify.
      */
     public get rectClient(): Rectangle {
+      if (this.#rectClientDirty) {
+        this.#rectClient.width = this.#canvas.clientWidth;
+        this.#rectClient.height = this.#canvas.clientHeight;
+        this.#rectClientDirty = false;
+      }
       return this.#rectClient;
     }
 
@@ -103,6 +108,7 @@ namespace FudgeCore {
 
       this.#rectClient.width = _canvas.clientWidth;
       this.#rectClient.height = _canvas.clientHeight;
+      this.#rectClientDirty = false;
       this.rectSource = Render.getViewportRectangle().clone;
       this.rectDestination = Rectangle.GET(0, 0, this.#canvas.clientWidth, this.#canvas.clientHeight);
 
