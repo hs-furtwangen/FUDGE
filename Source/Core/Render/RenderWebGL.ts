@@ -476,7 +476,7 @@ namespace FudgeCore {
       const cmpText: ComponentText = _node.getComponent(ComponentText);
       const cmpFaceCamera: ComponentFaceCamera = _node.getComponent(ComponentFaceCamera);
 
-      material.getShader().useProgram();
+      material.shader.useProgram();
       material.coat.useRenderData();
 
       const cmpSkeleton: ComponentSkeleton = cmpMesh.skeleton;
@@ -603,7 +603,7 @@ namespace FudgeCore {
 
       const renderBuffers: RenderBuffers = _mesh.useRenderBuffers();
       _material.coat.useRenderData();
-      _cmpParticleSystem.particleSystem.getShaderFrom(_material.getShader()).useProgram();
+      _cmpParticleSystem.particleSystem.getShaderFrom(_material.shader).useProgram();
       _cmpParticleSystem.useRenderData();
       _node.useRenderData();
 
