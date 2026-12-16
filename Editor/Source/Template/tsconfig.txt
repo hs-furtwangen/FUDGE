@@ -59,6 +59,7 @@
     /* Advanced Options */
     "skipLibCheck": true,                        /* Skip type checking of declaration files. */
     // "forceConsistentCasingInFileNames": true  /* Disallow inconsistently-cased references to the same file. */
+    "ignoreDeprecations": "6.0"
   },
   "exclude": ["../Build"],
   "compileOnSave": true, 
