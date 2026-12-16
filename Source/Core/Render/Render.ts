@@ -3,11 +3,7 @@ namespace FudgeCore {
 
   const SORT_KEY: unique symbol = Symbol("sortKey");
   const Z_CAMERA: unique symbol = Symbol("zCamera");
-
-  type NodeSortable = Node & {
-    [SORT_KEY]: number;
-    [Z_CAMERA]: number;
-  };
+  const CAST_SHADOWS: unique symbol = Symbol("castShadows");
 
   export interface RenderPrepareOptions {
     ignorePhysics?: boolean;
@@ -71,8 +67,8 @@ namespace FudgeCore {
       Node.updateRenderbuffer();
       Coat.updateRenderbuffer();
 
-      (<RecycableArray<NodeSortable>>Render.nodesOpaque).sort(Render.compareOpaqueNodes);
-      (<RecycableArray<NodeSortable>>Render.nodesShadow).sort(Render.compareOpaqueNodes);
+      Render.nodesOpaque.sort(Render.compareOpaqueNodes);
+      Render.nodesOpaque.forEach(Render.collectShadowNode);
 
       ComponentLight.processLights(Render.lights);
       ComponentLight.processShadowsSpot(Render.nodesShadow);
@@ -94,9 +90,9 @@ namespace FudgeCore {
      */
     public static draw(_cmpCamera: ComponentCamera): void {
       for (let node of Render.nodesAlpha)
-        (<NodeSortable>node)[Z_CAMERA] = _cmpCamera.pointWorldToClip(node.getComponent(ComponentMesh).mtxWorld.translation).z;
+        node[Z_CAMERA] = _cmpCamera.pointWorldToClip(node.getComponent(ComponentMesh).mtxWorld.translation).z;
 
-      (<RecycableArray<NodeSortable>>Render.nodesAlpha).sort(Render.compareAlphaNodes);
+      Render.nodesAlpha.sort(Render.compareAlphaNodes);
 
       ComponentLight.processShadowsDirectional(Render.nodesShadow, _cmpCamera);
       Render.drawNodes(Render.nodesOpaque, Render.nodesAlpha, _cmpCamera);
@@ -175,7 +171,7 @@ namespace FudgeCore {
           ? cmpParticleSystem.particleSystem.getShaderFrom(material.shader)
           : material.shader;
 
-        (<NodeSortable>_branch)[SORT_KEY] = Render.getSortKey(shader, material); // cache sort key directly on the node for faster access during sorting
+        _branch[SORT_KEY] = Render.getSortKey(shader, material); // cache sort key directly on the node for faster access during sorting
 
         _branch.radius = cmpMesh.radius;
 
@@ -183,6 +179,8 @@ namespace FudgeCore {
           Render.nodesOpaque.push(_branch);
           if (cmpMesh.castShadows)
             Render.nodesShadow.push(_branch);
+
+          _branch[CAST_SHADOWS] = cmpMesh.castShadows; // cache on node for fast lookup during filtering
         } else {
           Render.nodesAlpha.push(_branch); // add this node to render list
         }
@@ -250,16 +248,21 @@ namespace FudgeCore {
     }
 
     // use direct symbol access, much faster than Reflect.set/get or weakmap lookups during sorting
-    private static compareOpaqueNodes(_a: NodeSortable, _b: NodeSortable): number {
+    private static compareOpaqueNodes(_a: Node, _b: Node): number {
       return _a[SORT_KEY] - _b[SORT_KEY];
     }
 
-    private static compareAlphaNodes(_a: NodeSortable, _b: NodeSortable): number {
+    private static compareAlphaNodes(_a: Node, _b: Node): number {
       const zDifference: number = _b[Z_CAMERA] - _a[Z_CAMERA];
       if (zDifference != 0)
         return zDifference;
 
       return _a[SORT_KEY] - _b[SORT_KEY];
+    }
+
+    private static collectShadowNode(_node: Node): void {
+      if (_node[CAST_SHADOWS])
+        Render.nodesShadow.push(_node);
     }
 
     private static getSortKey(_shader: ShaderInterface, _material: Material): number {
