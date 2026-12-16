@@ -4852,7 +4852,6 @@ var FudgeCore;
             const MAX_LIGHTS_DIRECTIONAL = 15;
             const MAX_LIGHTS_POINT = 100;
             const MAX_LIGHTS_SPOT = 100;
-            RenderWebGLComponentLight.#shadowTextureSize = -1;
             let lightsBlockSize = (RenderWebGLComponentLight.#LIGHT_HEADER_SIZE + RenderWebGLComponentLight.#VECTOR4_SIZE + (MAX_LIGHTS_DIRECTIONAL + MAX_LIGHTS_POINT + MAX_LIGHTS_SPOT) * RenderWebGLComponentLight.#LIGHT_STRUCT_SIZE) * 4;
             lightsBlockSize = Math.ceil(lightsBlockSize / 16) * 16;
             RenderWebGLComponentLight.#dataLights = new Float32Array(new ArrayBuffer(lightsBlockSize));
@@ -4867,7 +4866,6 @@ var FudgeCore;
             crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#dataLights.byteLength, WebGL2RenderingContext.DYNAMIC_DRAW);
             crc3.bindBufferBase(WebGL2RenderingContext.UNIFORM_BUFFER, FudgeCore.UNIFORM_BLOCK.LIGHTS.BINDING, RenderWebGLComponentLight.#bufferLights);
             RenderWebGLComponentLight.createShadowBuffer();
-            RenderWebGLComponentLight.createShadowTexture();
             RenderWebGLComponentLight.setShadowTextureSize(FudgeCore.ProjectSettings.get(FudgeCore.PROJECT_SETTING.SHADOW_TEXTURE_SIZE));
             RenderWebGLComponentLight.setShadowFilterQuality(FudgeCore.ProjectSettings.get(FudgeCore.PROJECT_SETTING.SHADOW_FILTER_QUALITY));
         }

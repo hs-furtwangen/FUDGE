@@ -364,6 +364,11 @@ declare namespace FudgeCore {
          */
         [Symbol.iterator](): IterableIterator<T>;
         /**
+         * Performs the specified action for each element in an array.
+         * @see {@link Array.prototype.forEach}
+         */
+        forEach(_callbackfn: (_value: T, _index: number) => void): void;
+        /**
          * Sorts the array in place according to the provided compare function. The sorting algorithm is not guaranteed to be stable.
          * See {@link Array.prototype.sort} for details.
          */
@@ -1019,7 +1024,8 @@ declare namespace FudgeCore {
     /**
      * The project settings store globally accessible configuration values in a {@link Settings} object.
      *
-     * Settings are identified by full path strings (e.g. "application/name" for the project name).
+     * Settings are identified by full path strings (e.g. "project/name" for the project name) or via the {@link PROJECT_SETTING} enum.
+     *
      */
     const ProjectSettings: Settings;
     /**
@@ -1034,7 +1040,7 @@ declare namespace FudgeCore {
         static baseURL: URL;
         static mode: MODE;
         /**
-         * The main graph (`"application/mainGraph"`) specified in the {@link ProjectSettings}.
+         * The {@link PROJECT_SETTING.PROJECT_MAIN_GRAPH main graph} specified in the {@link ProjectSettings}.
          */
         static get mainGraph(): Graph;
         static set mainGraph(_value: Graph);
@@ -3144,6 +3150,8 @@ declare namespace FudgeCore {
         private children;
         private components;
         private active;
+        /** Allows systems to attach symbol-keyed data on the node. */
+        [key: symbol]: General;
         /**
          * Creates a new node with a name and initializes all attributes
          */
@@ -4056,6 +4064,17 @@ declare namespace FudgeCore {
     }
 }
 declare namespace FudgeCore {
+    /** Keys for settings registered by FUDGE. */
+    enum PROJECT_SETTING {
+        /** The project name. */
+        PROJECT_NAME = "project/name",
+        /** The graph loaded when the project starts. */
+        PROJECT_MAIN_GRAPH = "project/mainGraph",
+        /** Resolution of shadow textures. */
+        SHADOW_TEXTURE_SIZE = "rendering/shadows/shadowTextureSize",
+        /** Filtering quality used for shadows. */
+        SHADOW_FILTER_QUALITY = "rendering/shadows/shadowFilterQuality"
+    }
     enum SHADOW_FILTER_QUALITY {
         OFF = "off",
         MIN = "min",
@@ -9079,6 +9098,7 @@ declare namespace FudgeCore {
         private static transformByPhysics;
         private static compareOpaqueNodes;
         private static compareAlphaNodes;
+        private static collectShadowNode;
         private static getSortKey;
     }
 }
