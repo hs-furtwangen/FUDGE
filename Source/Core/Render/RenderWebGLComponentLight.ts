@@ -35,7 +35,7 @@ namespace FudgeCore {
     static readonly #MAX_SHADOW_FILTER_SAMPLE_COUNT: number = 32;
 
     static #shadowTextureSize: number;
-    static readonly #shadowTextureLayers: number = 20; // dir/spot = 1 slot, point = 6 layers, needs to stay in sync with the in shader definition of SHADOW_TEXTURE_LAYERS, // TODO: add a settings for this? though shaders would need to be recompiled if changed
+    static #shadowTextureLayers: number = 20; // dir/spot = 1 slot, point = 6 layers, needs to stay in sync with the in shader definition of SHADOW_TEXTURE_LAYERS
 
     static #shadowFilterQuality: SHADOW_FILTER_QUALITY;
     static #shadowFilterSampleCount: number;
@@ -67,6 +67,7 @@ namespace FudgeCore {
     static readonly #VECTOR4_SIZE: number = 4;
     static readonly #MATRIX4_SIZE: number = 16;
     static readonly #SHADOW_STRUCT_SIZE: number = 8;
+    static readonly #SHADOW_HEADER_SIZE: number = 4;
     static readonly #LIGHT_STRUCT_SIZE: number = RenderWebGLComponentLight.#VECTOR4_SIZE + 16 + 16 + RenderWebGLComponentLight.#VECTOR4_SIZE; // vec4 color, mat4 mtxShape, mat4 mtxShapeInverse, float fShadowLayer + 3 float padding
     static readonly #LIGHT_HEADER_SIZE: number = 4;
 
@@ -80,6 +81,11 @@ namespace FudgeCore {
 
     public static get shadowTextureLayers(): number {
       return RenderWebGLComponentLight.#shadowTextureLayers;
+    }
+
+    /** Replaces the decorated method with the injector's implementation of the same name. */
+    public static decorate<M extends (this: typeof ComponentLight, ...args: General) => General>(_method: M, _context: ClassMethodDecoratorContext): M {
+      return Reflect.get(this, _context.name);
     }
 
     /**
@@ -110,42 +116,15 @@ namespace FudgeCore {
       crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#dataLights.byteLength, WebGL2RenderingContext.DYNAMIC_DRAW);
       crc3.bindBufferBase(WebGL2RenderingContext.UNIFORM_BUFFER, UNIFORM_BLOCK.LIGHTS.BINDING, RenderWebGLComponentLight.#bufferLights);
 
-      const SHADOW_HEADER_SPACE: number = 4; // float shadowTexelSize, float shadowFilterSampleCount, z+w padding,
-
-      let shadowsBlockSize: number = (SHADOW_HEADER_SPACE + RenderWebGLComponentLight.#MAX_SHADOW_FILTER_SAMPLE_COUNT * RenderWebGLComponentLight.#VECTOR4_SIZE + RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#MATRIX4_SIZE + RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE) * 4;
-      shadowsBlockSize = Math.ceil(shadowsBlockSize / 16) * 16; // std140 alignment
-
-      RenderWebGLComponentLight.#dataShadows = new Float32Array(new ArrayBuffer(shadowsBlockSize));
-      RenderWebGLComponentLight.#dataShadowHeader = new DataView(RenderWebGLComponentLight.#dataShadows.buffer, 0, SHADOW_HEADER_SPACE * 4);
-      RenderWebGLComponentLight.#dataShadowKernel = new Float32Array(RenderWebGLComponentLight.#dataShadows.buffer, RenderWebGLComponentLight.#dataShadowHeader.byteOffset + RenderWebGLComponentLight.#dataShadowHeader.byteLength, RenderWebGLComponentLight.#MAX_SHADOW_FILTER_SAMPLE_COUNT * RenderWebGLComponentLight.#VECTOR4_SIZE);
-      RenderWebGLComponentLight.#dataShadowMatrices = new Float32Array(RenderWebGLComponentLight.#dataShadows.buffer, RenderWebGLComponentLight.#dataShadowKernel.byteOffset + RenderWebGLComponentLight.#dataShadowKernel.byteLength, RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#MATRIX4_SIZE);
-      RenderWebGLComponentLight.#dataShadowParameters = new Float32Array(RenderWebGLComponentLight.#dataShadows.buffer, RenderWebGLComponentLight.#dataShadowMatrices.byteOffset + RenderWebGLComponentLight.#dataShadowMatrices.byteLength, RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE);
-
-      RenderWebGLComponentLight.#bufferShadows = RenderWebGL.assert(crc3.createBuffer());
-      crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#bufferShadows);
-      crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, shadowsBlockSize, WebGL2RenderingContext.DYNAMIC_DRAW);
-      crc3.bindBufferBase(WebGL2RenderingContext.UNIFORM_BUFFER, UNIFORM_BLOCK.SHADOWS.BINDING, RenderWebGLComponentLight.#bufferShadows);
+      RenderWebGLComponentLight.createShadowBuffer();
+      RenderWebGLComponentLight.createShadowTexture();
 
       RenderWebGLComponentLight.setShadowTextureSize(ProjectSettings.get("rendering/shadows/shadowTextureSize"));
-
-      // create framebuffer for shadow mapping
-      RenderWebGLComponentLight.fboShadowMap = RenderWebGL.assert(crc3.createFramebuffer());
-      crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentLight.fboShadowMap);
-      crc3.framebufferTextureLayer(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.DEPTH_ATTACHMENT, RenderWebGLComponentLight.texShadowMap, 0, 0);
-      crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, null);
-
-      const shadowFilterQuality: SHADOW_FILTER_QUALITY = ProjectSettings.get("rendering/shadows/shadowFilterQuality");
-      RenderWebGLComponentLight.setShadowFilterQuality(shadowFilterQuality);
-    }
-
-    /** Replaces the decorated method with the injector's implementation of the same name. */
-    public static decorate<M extends (this: typeof ComponentLight, ...args: General) => General>(_method: M, _context: ClassMethodDecoratorContext): M {
-      return Reflect.get(this, _context.name);
+      RenderWebGLComponentLight.setShadowFilterQuality(ProjectSettings.get("rendering/shadows/shadowFilterQuality"));
     }
 
     /**
-     * @param _size The width and height of each shadow texture in texels.
-     * @param _layers The number of layers in the 2D shadow texture array. 
+     * Configure the width and height the shadow texture array.
      */
     public static setShadowTextureSize(_size: number): void {
       if (_size == RenderWebGLComponentLight.#shadowTextureSize)
@@ -155,21 +134,7 @@ namespace FudgeCore {
         throw new Error("Invalid shadow texture size");
 
       RenderWebGLComponentLight.#shadowTextureSize = _size;
-
-      const crc3: WebGL2RenderingContext = RenderWebGL.getRenderingContext();
-
-      if (RenderWebGLComponentLight.texShadowMap)
-        crc3.deleteTexture(RenderWebGLComponentLight.texShadowMap);
-
-      RenderWebGLComponentLight.texShadowMap = RenderWebGL.assert(crc3.createTexture());
-      crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D_ARRAY, RenderWebGLComponentLight.texShadowMap);
-      crc3.texStorage3D(WebGL2RenderingContext.TEXTURE_2D_ARRAY, 1, WebGL2RenderingContext.DEPTH_COMPONENT24, _size, _size, RenderWebGLComponentLight.#shadowTextureLayers);
-      crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_COMPARE_MODE, WebGL2RenderingContext.COMPARE_REF_TO_TEXTURE);
-      crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_MIN_FILTER, WebGL2RenderingContext.LINEAR);
-      crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_MAG_FILTER, WebGL2RenderingContext.LINEAR);
-      crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_WRAP_S, WebGL2RenderingContext.CLAMP_TO_EDGE);
-      crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_WRAP_T, WebGL2RenderingContext.CLAMP_TO_EDGE);
-
+      RenderWebGLComponentLight.createShadowTexture();
       RenderWebGLComponentLight.#dataShadowHeader.setFloat32(0, RenderWebGLComponentLight.shadowTexelSize, true);
     }
 
@@ -557,6 +522,51 @@ namespace FudgeCore {
     private static uploadShadowParameters(_offset: number, _length: number): void {
       const crc3: WebGL2RenderingContext = RenderWebGL.getRenderingContext();
       crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#dataShadowParameters.byteOffset + _offset * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE * RenderWebGLComponentLight.#dataShadowParameters.BYTES_PER_ELEMENT, RenderWebGLComponentLight.#dataShadowParameters, _offset * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE, _length * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE);
+    }
+
+    private static createShadowBuffer(): void {
+      let shadowsBlockSize: number = (RenderWebGLComponentLight.#SHADOW_HEADER_SIZE + RenderWebGLComponentLight.#MAX_SHADOW_FILTER_SAMPLE_COUNT * RenderWebGLComponentLight.#VECTOR4_SIZE + RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#MATRIX4_SIZE + RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE) * 4;
+      shadowsBlockSize = Math.ceil(shadowsBlockSize / 16) * 16; // std140 alignment
+
+      RenderWebGLComponentLight.#dataShadows = new Float32Array(new ArrayBuffer(shadowsBlockSize));
+      RenderWebGLComponentLight.#dataShadowHeader = new DataView(RenderWebGLComponentLight.#dataShadows.buffer, 0, RenderWebGLComponentLight.#SHADOW_HEADER_SIZE * 4);
+      RenderWebGLComponentLight.#dataShadowKernel = new Float32Array(RenderWebGLComponentLight.#dataShadows.buffer, RenderWebGLComponentLight.#dataShadowHeader.byteOffset + RenderWebGLComponentLight.#dataShadowHeader.byteLength, RenderWebGLComponentLight.#MAX_SHADOW_FILTER_SAMPLE_COUNT * RenderWebGLComponentLight.#VECTOR4_SIZE);
+      RenderWebGLComponentLight.#dataShadowMatrices = new Float32Array(RenderWebGLComponentLight.#dataShadows.buffer, RenderWebGLComponentLight.#dataShadowKernel.byteOffset + RenderWebGLComponentLight.#dataShadowKernel.byteLength, RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#MATRIX4_SIZE);
+      RenderWebGLComponentLight.#dataShadowParameters = new Float32Array(RenderWebGLComponentLight.#dataShadows.buffer, RenderWebGLComponentLight.#dataShadowMatrices.byteOffset + RenderWebGLComponentLight.#dataShadowMatrices.byteLength, RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE);
+
+      const crc3: WebGL2RenderingContext = RenderWebGL.getRenderingContext();
+
+      if (RenderWebGLComponentLight.#bufferShadows)
+        crc3.deleteBuffer(RenderWebGLComponentLight.#bufferShadows);
+
+      RenderWebGLComponentLight.#bufferShadows = RenderWebGL.assert(crc3.createBuffer());
+      crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#bufferShadows);
+      crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, shadowsBlockSize, WebGL2RenderingContext.DYNAMIC_DRAW);
+      crc3.bindBufferBase(WebGL2RenderingContext.UNIFORM_BUFFER, UNIFORM_BLOCK.SHADOWS.BINDING, RenderWebGLComponentLight.#bufferShadows);
+    }
+
+    private static createShadowTexture(): void {
+      const crc3: WebGL2RenderingContext = RenderWebGL.getRenderingContext();
+
+      if (RenderWebGLComponentLight.texShadowMap)
+        crc3.deleteTexture(RenderWebGLComponentLight.texShadowMap);
+
+      RenderWebGLComponentLight.texShadowMap = RenderWebGL.assert(crc3.createTexture());
+      crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D_ARRAY, RenderWebGLComponentLight.texShadowMap);
+      crc3.texStorage3D(WebGL2RenderingContext.TEXTURE_2D_ARRAY, 1, WebGL2RenderingContext.DEPTH_COMPONENT24, RenderWebGLComponentLight.#shadowTextureSize, RenderWebGLComponentLight.#shadowTextureSize, RenderWebGLComponentLight.#shadowTextureLayers);
+      crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_COMPARE_MODE, WebGL2RenderingContext.COMPARE_REF_TO_TEXTURE);
+      crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_MIN_FILTER, WebGL2RenderingContext.LINEAR);
+      crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_MAG_FILTER, WebGL2RenderingContext.LINEAR);
+      crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_WRAP_S, WebGL2RenderingContext.CLAMP_TO_EDGE);
+      crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_WRAP_T, WebGL2RenderingContext.CLAMP_TO_EDGE);
+
+      if (RenderWebGLComponentLight.fboShadowMap)
+        crc3.deleteFramebuffer(RenderWebGLComponentLight.fboShadowMap);
+
+      RenderWebGLComponentLight.fboShadowMap = RenderWebGL.assert(crc3.createFramebuffer());
+      crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentLight.fboShadowMap);
+      crc3.framebufferTextureLayer(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.DEPTH_ATTACHMENT, RenderWebGLComponentLight.texShadowMap, 0, 0);
+      crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, null);
     }
 
     private static getVogelDisk(_kernel: { [index: number]: number }, _sampleCount: number): void {
