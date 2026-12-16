@@ -53,7 +53,8 @@ namespace FudgeCore {
   /** 
    * The project settings store globally accessible configuration values in a {@link Settings} object.
    * 
-   * Settings are identified by full path strings (e.g. "application/name" for the project name).
+   * Settings are identified by full path strings (e.g. "project/name" for the project name) or via the {@link PROJECT_SETTING} enum.
+   * 
    */
   // eslint-disable-next-line
   export const ProjectSettings: Settings = new Settings();
@@ -71,14 +72,14 @@ namespace FudgeCore {
     public static mode: MODE = Reflect.get(globalThis, "@isFudge") ? MODE.EDITOR : MODE.RUNTIME; // "@isFudge" is defined in editor html file. Allows environment to be known before the editor script is loaded.
 
     /**
-     * The main graph (`"application/mainGraph"`) specified in the {@link ProjectSettings}.
+     * The {@link PROJECT_SETTING.PROJECT_MAIN_GRAPH main graph} specified in the {@link ProjectSettings}.
      */
     public static get mainGraph(): Graph {
-      return ProjectSettings.get("application/mainGraph");
+      return ProjectSettings.get(PROJECT_SETTING.PROJECT_MAIN_GRAPH);
     }
 
     public static set mainGraph(_value: Graph) {
-      ProjectSettings.set("application/mainGraph", _value);
+      ProjectSettings.set(PROJECT_SETTING.PROJECT_MAIN_GRAPH, _value);
     }
 
     /**

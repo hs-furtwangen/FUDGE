@@ -32,11 +32,11 @@ namespace Fudge {
     }
 
     public get name(): string {
-      return ƒ.ProjectSettings.get("application/name");
+      return ƒ.ProjectSettings.get(ƒ.PROJECT_SETTING.PROJECT_NAME);
     }
 
     public set name(_value: string) {
-      ƒ.ProjectSettings.set("application/name", _value);
+      ƒ.ProjectSettings.set(ƒ.PROJECT_SETTING.PROJECT_NAME, _value);
     }
 
     public get resourceFolder(): ResourceFolder {
@@ -105,9 +105,9 @@ namespace Fudge {
         if (projectName != null)
           this.name = projectName;
 
-        const graphAutoView: ƒ.Graph = await ƒ.Project.getResource(projectSettings.graphAutoView);
-        if (graphAutoView != null)
-          ƒ.Project.mainGraph = graphAutoView;
+        const mainGraph: ƒ.Graph = await ƒ.Project.getResource(projectSettings.graphAutoView);
+        if (mainGraph != null)
+          ƒ.Project.mainGraph = mainGraph;
 
       } catch (_error) {
         ƒ.Debug.log(`Failed to load legacy "graphAutoView".`, _error);

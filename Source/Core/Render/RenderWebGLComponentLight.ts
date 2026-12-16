@@ -119,8 +119,8 @@ namespace FudgeCore {
       RenderWebGLComponentLight.createShadowBuffer();
       RenderWebGLComponentLight.createShadowTexture();
 
-      RenderWebGLComponentLight.setShadowTextureSize(ProjectSettings.get("rendering/shadows/shadowTextureSize"));
-      RenderWebGLComponentLight.setShadowFilterQuality(ProjectSettings.get("rendering/shadows/shadowFilterQuality"));
+      RenderWebGLComponentLight.setShadowTextureSize(ProjectSettings.get(PROJECT_SETTING.SHADOW_TEXTURE_SIZE));
+      RenderWebGLComponentLight.setShadowFilterQuality(ProjectSettings.get(PROJECT_SETTING.SHADOW_FILTER_QUALITY));
     }
 
     /**
@@ -609,10 +609,10 @@ namespace FudgeCore {
   ProjectSettings.addEventListener(EVENT.SETTINGS_CHANGED, hndSettingsChanged);
 
   function hndSettingsChanged(_event: Event): void {
-    const shadowTextureSize: number = ProjectSettings.get("rendering/shadows/shadowTextureSize");
+    const shadowTextureSize: number = ProjectSettings.get(PROJECT_SETTING.SHADOW_TEXTURE_SIZE);
     RenderWebGLComponentLight.setShadowTextureSize(shadowTextureSize);
 
-    const shadowFilterQuality: SHADOW_FILTER_QUALITY = ProjectSettings.get("rendering/shadows/shadowFilterQuality");
+    const shadowFilterQuality: SHADOW_FILTER_QUALITY = ProjectSettings.get(PROJECT_SETTING.SHADOW_FILTER_QUALITY);
     RenderWebGLComponentLight.setShadowFilterQuality(shadowFilterQuality);
   };
 }
