@@ -65,6 +65,17 @@ namespace FudgeCore {
     }
 
     /**
+     * Performs the specified action for each element in an array.
+     * @see {@link Array.prototype.forEach}
+     */
+    public forEach(_callbackfn: (_value: T, _index: number) => void): void {
+      const array: Array<T> = this.#array;
+      const length: number = this.#length;
+      for (let i: number = 0; i < length; i++)
+        _callbackfn(array[i], i);
+    }
+
+    /**
      * Sorts the array in place according to the provided compare function. The sorting algorithm is not guaranteed to be stable.
      * See {@link Array.prototype.sort} for details.
      */
