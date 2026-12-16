@@ -32,6 +32,9 @@ namespace FudgeCore {
     #mtxWorldInverseUpdated: number;
     #mtxWorldInverse: Matrix4x4;
 
+    /** Allows systems to attach symbol-keyed data on the node. */
+    [key: symbol]: General;
+
     /**
      * Creates a new node with a name and initializes all attributes
      */
@@ -85,7 +88,7 @@ namespace FudgeCore {
     public static FIND<T = Node | Component>(_from: Node | Component, _path: string): T {
       if (_path == null)
         return null;
-      
+
       if (_path == "")
         return <T>_from;
 
@@ -247,7 +250,7 @@ namespace FudgeCore {
         let child: Node = this.children[i];
         if (child.name == _name)
           return child;
-        
+
         let descendant: Node = child.getDescendantByName(_name);
         if (descendant)
           return descendant;
