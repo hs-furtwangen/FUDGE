@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="714" viewBox="0 0 480 238">
+<title>Shadow mapping</title><desc>Blue arrows end at the first surface seen by the light. The camera sees a point on the ground behind the block, farther along the dashed line.</desc>
+<defs><radialGradient id="light"><stop stop-color="#ffff00"/><stop offset="1" stop-color="#ffff00" stop-opacity="0"/></radialGradient></defs>
+<rect width="480" height="238" fill="white"/>
+<ellipse cx="60" cy="42" rx="60" ry="40" fill="url(#light)"/>
+<path d="M178 110H246L432 178H178Z" fill="#eee"/>
+<path d="M12 178H468" stroke="black"/>
+<rect x="178" y="110" width="68" height="68" stroke="black" fill="#ccc"/>
+<path d="M196 110L332 178" stroke="black" stroke-dasharray="3 3"/>
+<g fill="blue"><path d="M60 42L188 106" stroke="blue" fill="none"/>
+<path d="M196 110l-11 -1 3 -3 1 -4Z"/></g>
+<path d="M420 42L337 170" stroke="#00b400"/><path d="M332 178l2 -11 3 3 4 1Z" fill="#00b400"/>
+<circle cx="60" cy="42" r="2"/><circle cx="420" cy="42" r="2"/>
+<g fill="#e00"><circle cx="196" cy="110" r="2.6"/><circle cx="332" cy="178" r="2.6"/></g>
+<g font-family="Liberation Sans,Arial,sans-serif" font-size="14" text-anchor="middle">
+<text x="60" y="33">Light</text><text x="420" y="33">Camera</text>
+<text fill="blue" transform="translate(134 72) rotate(26.565)">Stored depth</text>
+<text x="332" y="198">In shadow</text>
+
+<g font-size="12">
+<text x="332" y="216">Depth exceeds the stored value.</text></g>
+</g></svg>
