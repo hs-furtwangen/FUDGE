@@ -358,6 +358,12 @@ var FudgeCore;
             for (let i = 0; i < this.#length; i++)
                 yield this.#array[i];
         }
+        forEach(_callbackfn) {
+            const array = this.#array;
+            const length = this.#length;
+            for (let i = 0; i < length; i++)
+                _callbackfn(array[i], i);
+        }
         sort(_compareFn) {
             if (this.#length < 2)
                 return;
@@ -1123,10 +1129,10 @@ var FudgeCore;
         static { this.baseURL = new URL(location.toString()); }
         static { this.mode = Reflect.get(globalThis, "@isFudge") ? MODE.EDITOR : MODE.RUNTIME; }
         static get mainGraph() {
-            return FudgeCore.ProjectSettings.get("application/mainGraph");
+            return FudgeCore.ProjectSettings.get(FudgeCore.PROJECT_SETTING.PROJECT_MAIN_GRAPH);
         }
         static set mainGraph(_value) {
-            FudgeCore.ProjectSettings.set("application/mainGraph", _value);
+            FudgeCore.ProjectSettings.set(FudgeCore.PROJECT_SETTING.PROJECT_MAIN_GRAPH, _value);
         }
         static register(_resource, _idResource) {
             if (_resource.idResource && _resource.idResource == _idResource)
@@ -4827,6 +4833,7 @@ var FudgeCore;
         static #VECTOR4_SIZE = 4;
         static #MATRIX4_SIZE = 16;
         static #SHADOW_STRUCT_SIZE = 8;
+        static #SHADOW_HEADER_SIZE = 4;
         static #LIGHT_STRUCT_SIZE = RenderWebGLComponentLight.#VECTOR4_SIZE + 16 + 16 + RenderWebGLComponentLight.#VECTOR4_SIZE;
         static #LIGHT_HEADER_SIZE = 4;
         static get shadowTexelSize() {
@@ -4837,6 +4844,9 @@ var FudgeCore;
         }
         static get shadowTextureLayers() {
             return RenderWebGLComponentLight.#shadowTextureLayers;
+        }
+        static decorate(_method, _context) {
+            return Reflect.get(this, _context.name);
         }
         static initialize() {
             const MAX_LIGHTS_DIRECTIONAL = 15;
@@ -4856,28 +4866,10 @@ var FudgeCore;
             crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#bufferLights);
             crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#dataLights.byteLength, WebGL2RenderingContext.DYNAMIC_DRAW);
             crc3.bindBufferBase(WebGL2RenderingContext.UNIFORM_BUFFER, FudgeCore.UNIFORM_BLOCK.LIGHTS.BINDING, RenderWebGLComponentLight.#bufferLights);
-            const SHADOW_HEADER_SPACE = 4;
-            let shadowsBlockSize = (SHADOW_HEADER_SPACE + RenderWebGLComponentLight.#MAX_SHADOW_FILTER_SAMPLE_COUNT * RenderWebGLComponentLight.#VECTOR4_SIZE + RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#MATRIX4_SIZE + RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE) * 4;
-            shadowsBlockSize = Math.ceil(shadowsBlockSize / 16) * 16;
-            RenderWebGLComponentLight.#dataShadows = new Float32Array(new ArrayBuffer(shadowsBlockSize));
-            RenderWebGLComponentLight.#dataShadowHeader = new DataView(RenderWebGLComponentLight.#dataShadows.buffer, 0, SHADOW_HEADER_SPACE * 4);
-            RenderWebGLComponentLight.#dataShadowKernel = new Float32Array(RenderWebGLComponentLight.#dataShadows.buffer, RenderWebGLComponentLight.#dataShadowHeader.byteOffset + RenderWebGLComponentLight.#dataShadowHeader.byteLength, RenderWebGLComponentLight.#MAX_SHADOW_FILTER_SAMPLE_COUNT * RenderWebGLComponentLight.#VECTOR4_SIZE);
-            RenderWebGLComponentLight.#dataShadowMatrices = new Float32Array(RenderWebGLComponentLight.#dataShadows.buffer, RenderWebGLComponentLight.#dataShadowKernel.byteOffset + RenderWebGLComponentLight.#dataShadowKernel.byteLength, RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#MATRIX4_SIZE);
-            RenderWebGLComponentLight.#dataShadowParameters = new Float32Array(RenderWebGLComponentLight.#dataShadows.buffer, RenderWebGLComponentLight.#dataShadowMatrices.byteOffset + RenderWebGLComponentLight.#dataShadowMatrices.byteLength, RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE);
-            RenderWebGLComponentLight.#bufferShadows = FudgeCore.RenderWebGL.assert(crc3.createBuffer());
-            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#bufferShadows);
-            crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, shadowsBlockSize, WebGL2RenderingContext.DYNAMIC_DRAW);
-            crc3.bindBufferBase(WebGL2RenderingContext.UNIFORM_BUFFER, FudgeCore.UNIFORM_BLOCK.SHADOWS.BINDING, RenderWebGLComponentLight.#bufferShadows);
-            RenderWebGLComponentLight.setShadowTextureSize(FudgeCore.ProjectSettings.get("rendering/shadows/shadowTextureSize"));
-            RenderWebGLComponentLight.fboShadowMap = FudgeCore.RenderWebGL.assert(crc3.createFramebuffer());
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentLight.fboShadowMap);
-            crc3.framebufferTextureLayer(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.DEPTH_ATTACHMENT, RenderWebGLComponentLight.texShadowMap, 0, 0);
-            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, null);
-            const shadowFilterQuality = FudgeCore.ProjectSettings.get("rendering/shadows/shadowFilterQuality");
-            RenderWebGLComponentLight.setShadowFilterQuality(shadowFilterQuality);
-        }
-        static decorate(_method, _context) {
-            return Reflect.get(this, _context.name);
+            RenderWebGLComponentLight.createShadowBuffer();
+            RenderWebGLComponentLight.createShadowTexture();
+            RenderWebGLComponentLight.setShadowTextureSize(FudgeCore.ProjectSettings.get(FudgeCore.PROJECT_SETTING.SHADOW_TEXTURE_SIZE));
+            RenderWebGLComponentLight.setShadowFilterQuality(FudgeCore.ProjectSettings.get(FudgeCore.PROJECT_SETTING.SHADOW_FILTER_QUALITY));
         }
         static setShadowTextureSize(_size) {
             if (_size == RenderWebGLComponentLight.#shadowTextureSize)
@@ -4885,17 +4877,7 @@ var FudgeCore;
             if (_size == null || _size <= 0)
                 throw new Error("Invalid shadow texture size");
             RenderWebGLComponentLight.#shadowTextureSize = _size;
-            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
-            if (RenderWebGLComponentLight.texShadowMap)
-                crc3.deleteTexture(RenderWebGLComponentLight.texShadowMap);
-            RenderWebGLComponentLight.texShadowMap = FudgeCore.RenderWebGL.assert(crc3.createTexture());
-            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D_ARRAY, RenderWebGLComponentLight.texShadowMap);
-            crc3.texStorage3D(WebGL2RenderingContext.TEXTURE_2D_ARRAY, 1, WebGL2RenderingContext.DEPTH_COMPONENT24, _size, _size, RenderWebGLComponentLight.#shadowTextureLayers);
-            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_COMPARE_MODE, WebGL2RenderingContext.COMPARE_REF_TO_TEXTURE);
-            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_MIN_FILTER, WebGL2RenderingContext.LINEAR);
-            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_MAG_FILTER, WebGL2RenderingContext.LINEAR);
-            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_WRAP_S, WebGL2RenderingContext.CLAMP_TO_EDGE);
-            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_WRAP_T, WebGL2RenderingContext.CLAMP_TO_EDGE);
+            RenderWebGLComponentLight.createShadowTexture();
             RenderWebGLComponentLight.#dataShadowHeader.setFloat32(0, RenderWebGLComponentLight.shadowTexelSize, true);
         }
         static setShadowFilterQuality(_quality) {
@@ -5196,6 +5178,41 @@ var FudgeCore;
             const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
             crc3.bufferSubData(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#dataShadowParameters.byteOffset + _offset * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE * RenderWebGLComponentLight.#dataShadowParameters.BYTES_PER_ELEMENT, RenderWebGLComponentLight.#dataShadowParameters, _offset * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE, _length * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE);
         }
+        static createShadowBuffer() {
+            let shadowsBlockSize = (RenderWebGLComponentLight.#SHADOW_HEADER_SIZE + RenderWebGLComponentLight.#MAX_SHADOW_FILTER_SAMPLE_COUNT * RenderWebGLComponentLight.#VECTOR4_SIZE + RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#MATRIX4_SIZE + RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE) * 4;
+            shadowsBlockSize = Math.ceil(shadowsBlockSize / 16) * 16;
+            RenderWebGLComponentLight.#dataShadows = new Float32Array(new ArrayBuffer(shadowsBlockSize));
+            RenderWebGLComponentLight.#dataShadowHeader = new DataView(RenderWebGLComponentLight.#dataShadows.buffer, 0, RenderWebGLComponentLight.#SHADOW_HEADER_SIZE * 4);
+            RenderWebGLComponentLight.#dataShadowKernel = new Float32Array(RenderWebGLComponentLight.#dataShadows.buffer, RenderWebGLComponentLight.#dataShadowHeader.byteOffset + RenderWebGLComponentLight.#dataShadowHeader.byteLength, RenderWebGLComponentLight.#MAX_SHADOW_FILTER_SAMPLE_COUNT * RenderWebGLComponentLight.#VECTOR4_SIZE);
+            RenderWebGLComponentLight.#dataShadowMatrices = new Float32Array(RenderWebGLComponentLight.#dataShadows.buffer, RenderWebGLComponentLight.#dataShadowKernel.byteOffset + RenderWebGLComponentLight.#dataShadowKernel.byteLength, RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#MATRIX4_SIZE);
+            RenderWebGLComponentLight.#dataShadowParameters = new Float32Array(RenderWebGLComponentLight.#dataShadows.buffer, RenderWebGLComponentLight.#dataShadowMatrices.byteOffset + RenderWebGLComponentLight.#dataShadowMatrices.byteLength, RenderWebGLComponentLight.#shadowTextureLayers * RenderWebGLComponentLight.#SHADOW_STRUCT_SIZE);
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            if (RenderWebGLComponentLight.#bufferShadows)
+                crc3.deleteBuffer(RenderWebGLComponentLight.#bufferShadows);
+            RenderWebGLComponentLight.#bufferShadows = FudgeCore.RenderWebGL.assert(crc3.createBuffer());
+            crc3.bindBuffer(WebGL2RenderingContext.UNIFORM_BUFFER, RenderWebGLComponentLight.#bufferShadows);
+            crc3.bufferData(WebGL2RenderingContext.UNIFORM_BUFFER, shadowsBlockSize, WebGL2RenderingContext.DYNAMIC_DRAW);
+            crc3.bindBufferBase(WebGL2RenderingContext.UNIFORM_BUFFER, FudgeCore.UNIFORM_BLOCK.SHADOWS.BINDING, RenderWebGLComponentLight.#bufferShadows);
+        }
+        static createShadowTexture() {
+            const crc3 = FudgeCore.RenderWebGL.getRenderingContext();
+            if (RenderWebGLComponentLight.texShadowMap)
+                crc3.deleteTexture(RenderWebGLComponentLight.texShadowMap);
+            RenderWebGLComponentLight.texShadowMap = FudgeCore.RenderWebGL.assert(crc3.createTexture());
+            crc3.bindTexture(WebGL2RenderingContext.TEXTURE_2D_ARRAY, RenderWebGLComponentLight.texShadowMap);
+            crc3.texStorage3D(WebGL2RenderingContext.TEXTURE_2D_ARRAY, 1, WebGL2RenderingContext.DEPTH_COMPONENT24, RenderWebGLComponentLight.#shadowTextureSize, RenderWebGLComponentLight.#shadowTextureSize, RenderWebGLComponentLight.#shadowTextureLayers);
+            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_COMPARE_MODE, WebGL2RenderingContext.COMPARE_REF_TO_TEXTURE);
+            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_MIN_FILTER, WebGL2RenderingContext.LINEAR);
+            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_MAG_FILTER, WebGL2RenderingContext.LINEAR);
+            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_WRAP_S, WebGL2RenderingContext.CLAMP_TO_EDGE);
+            crc3.texParameteri(WebGL2RenderingContext.TEXTURE_2D_ARRAY, WebGL2RenderingContext.TEXTURE_WRAP_T, WebGL2RenderingContext.CLAMP_TO_EDGE);
+            if (RenderWebGLComponentLight.fboShadowMap)
+                crc3.deleteFramebuffer(RenderWebGLComponentLight.fboShadowMap);
+            RenderWebGLComponentLight.fboShadowMap = FudgeCore.RenderWebGL.assert(crc3.createFramebuffer());
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, RenderWebGLComponentLight.fboShadowMap);
+            crc3.framebufferTextureLayer(WebGL2RenderingContext.FRAMEBUFFER, WebGL2RenderingContext.DEPTH_ATTACHMENT, RenderWebGLComponentLight.texShadowMap, 0, 0);
+            crc3.bindFramebuffer(WebGL2RenderingContext.FRAMEBUFFER, null);
+        }
         static getVogelDisk(_kernel, _sampleCount) {
             const goldenAngle = 2.4;
             for (let i = 0; i < _sampleCount; i++) {
@@ -5230,9 +5247,9 @@ var FudgeCore;
     FudgeCore.RenderWebGLComponentLight = RenderWebGLComponentLight;
     FudgeCore.ProjectSettings.addEventListener("settingsChanged", hndSettingsChanged);
     function hndSettingsChanged(_event) {
-        const shadowTextureSize = FudgeCore.ProjectSettings.get("rendering/shadows/shadowTextureSize");
+        const shadowTextureSize = FudgeCore.ProjectSettings.get(FudgeCore.PROJECT_SETTING.SHADOW_TEXTURE_SIZE);
         RenderWebGLComponentLight.setShadowTextureSize(shadowTextureSize);
-        const shadowFilterQuality = FudgeCore.ProjectSettings.get("rendering/shadows/shadowFilterQuality");
+        const shadowFilterQuality = FudgeCore.ProjectSettings.get(FudgeCore.PROJECT_SETTING.SHADOW_FILTER_QUALITY);
         RenderWebGLComponentLight.setShadowFilterQuality(shadowFilterQuality);
     }
     ;
@@ -7306,6 +7323,13 @@ var FudgeCore;
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
+    let PROJECT_SETTING;
+    (function (PROJECT_SETTING) {
+        PROJECT_SETTING["PROJECT_NAME"] = "project/name";
+        PROJECT_SETTING["PROJECT_MAIN_GRAPH"] = "project/mainGraph";
+        PROJECT_SETTING["SHADOW_TEXTURE_SIZE"] = "rendering/shadows/shadowTextureSize";
+        PROJECT_SETTING["SHADOW_FILTER_QUALITY"] = "rendering/shadows/shadowFilterQuality";
+    })(PROJECT_SETTING = FudgeCore.PROJECT_SETTING || (FudgeCore.PROJECT_SETTING = {}));
     let SHADOW_FILTER_QUALITY;
     (function (SHADOW_FILTER_QUALITY) {
         SHADOW_FILTER_QUALITY["OFF"] = "off";
@@ -7315,10 +7339,10 @@ var FudgeCore;
         SHADOW_FILTER_QUALITY["HIGH"] = "high";
         SHADOW_FILTER_QUALITY["MAX"] = "max";
     })(SHADOW_FILTER_QUALITY = FudgeCore.SHADOW_FILTER_QUALITY || (FudgeCore.SHADOW_FILTER_QUALITY = {}));
-    FudgeCore.ProjectSettings.define("application/name", "", String);
-    FudgeCore.ProjectSettings.define("application/mainGraph", null, FudgeCore.Graph);
-    FudgeCore.ProjectSettings.define("rendering/shadows/shadowTextureSize", 2048, Number);
-    FudgeCore.ProjectSettings.define("rendering/shadows/shadowFilterQuality", SHADOW_FILTER_QUALITY.LOW, SHADOW_FILTER_QUALITY);
+    FudgeCore.ProjectSettings.define(PROJECT_SETTING.PROJECT_NAME, "", String);
+    FudgeCore.ProjectSettings.define(PROJECT_SETTING.PROJECT_MAIN_GRAPH, null, FudgeCore.Graph);
+    FudgeCore.ProjectSettings.define(PROJECT_SETTING.SHADOW_TEXTURE_SIZE, 2048, Number);
+    FudgeCore.ProjectSettings.define(PROJECT_SETTING.SHADOW_FILTER_QUALITY, SHADOW_FILTER_QUALITY.LOW, SHADOW_FILTER_QUALITY);
 })(FudgeCore || (FudgeCore = {}));
 var FudgeCore;
 (function (FudgeCore) {
@@ -8422,7 +8446,7 @@ var FudgeCore;
             }
             const cmpText = _node.getComponent(FudgeCore.ComponentText);
             const cmpFaceCamera = _node.getComponent(FudgeCore.ComponentFaceCamera);
-            material.getShader().useProgram();
+            material.shader.useProgram();
             material.coat.useRenderData();
             const cmpSkeleton = cmpMesh.skeleton;
             if (cmpSkeleton?.active)
@@ -8499,7 +8523,7 @@ var FudgeCore;
             const crc3 = RenderWebGL.getRenderingContext();
             const renderBuffers = _mesh.useRenderBuffers();
             _material.coat.useRenderData();
-            _cmpParticleSystem.particleSystem.getShaderFrom(_material.getShader()).useProgram();
+            _cmpParticleSystem.particleSystem.getShaderFrom(_material.shader).useProgram();
             _cmpParticleSystem.useRenderData();
             _node.useRenderData();
             crc3.depthMask(_cmpParticleSystem.depthMask);
@@ -19829,6 +19853,7 @@ var FudgeCore;
 (function (FudgeCore) {
     const SORT_KEY = Symbol("sortKey");
     const Z_CAMERA = Symbol("zCamera");
+    const CAST_SHADOWS = Symbol("castShadows");
     class Render extends FudgeCore.RenderWebGL {
         static { this.rectClip = new FudgeCore.Rectangle(-1, 1, 2, -2); }
         static { this.nodesPhysics = new FudgeCore.RecycableArray(); }
@@ -19863,7 +19888,7 @@ var FudgeCore;
             FudgeCore.Node.updateRenderbuffer();
             FudgeCore.Coat.updateRenderbuffer();
             Render.nodesOpaque.sort(Render.compareOpaqueNodes);
-            Render.nodesShadow.sort(Render.compareOpaqueNodes);
+            Render.nodesOpaque.forEach(Render.collectShadowNode);
             FudgeCore.ComponentLight.processLights(Render.lights);
             FudgeCore.ComponentLight.processShadowsSpot(Render.nodesShadow);
             FudgeCore.ComponentLight.processShadowsPoint(Render.nodesShadow);
@@ -19949,6 +19974,7 @@ var FudgeCore;
                     Render.nodesOpaque.push(_branch);
                     if (cmpMesh.castShadows)
                         Render.nodesShadow.push(_branch);
+                    _branch[CAST_SHADOWS] = cmpMesh.castShadows;
                 }
                 else {
                     Render.nodesAlpha.push(_branch);
@@ -20008,6 +20034,10 @@ var FudgeCore;
             if (zDifference != 0)
                 return zDifference;
             return _a[SORT_KEY] - _b[SORT_KEY];
+        }
+        static collectShadowNode(_node) {
+            if (_node[CAST_SHADOWS])
+                Render.nodesShadow.push(_node);
         }
         static getSortKey(_shader, _material) {
             const shaderID = _shader[ENTITY_ID] ??= nextShaderId++;

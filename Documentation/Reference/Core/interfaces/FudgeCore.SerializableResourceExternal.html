@@ -15,14 +15,14 @@
 <div class="tsd-comment tsd-typography"><p>A serializable resource that is loaded from an external source (e.g. from a glTF-file)</p>
 </div></section>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">SerializableResourceExternal</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#idresource">idResource</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#name">name</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#status">status</a><span class="tsd-signature-symbol">:</span> <a href="../enums/FudgeCore.RESOURCE_STATUS.html" class="tsd-signature-type tsd-kind-enum">RESOURCE_STATUS</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#type">type</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#url">url</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">RequestInfo</span><span class="tsd-signature-symbol">;</span><br/>    <span class="tsd-signature-keyword">get</span> <a class="tsd-kind-get-signature" href="#isresourceisresource">isResource</a><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">true</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#deserialize-1">deserialize</a><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">_serialization</span><span class="tsd-signature-symbol">:</span> <a href="FudgeCore.Serialization.html" class="tsd-signature-type tsd-kind-interface">Serialization</a><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <a href="FudgeCore.Serializable.html" class="tsd-signature-type tsd-kind-interface">Serializable</a> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="FudgeCore.Serializable.html" class="tsd-signature-type tsd-kind-interface">Serializable</a><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#getserializablekeys-1">getSerializableKeys</a><span class="tsd-signature-symbol">?</span><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Iterable</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#load-1">load</a><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="" class="tsd-signature-type tsd-kind-interface">SerializableResourceExternal</a><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#serialize-1">serialize</a><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <a href="FudgeCore.Serialization.html" class="tsd-signature-type tsd-kind-interface">Serialization</a><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div>
-<section class="tsd-panel tsd-hierarchy" data-refl="1100">
+<section class="tsd-panel tsd-hierarchy" data-refl="1107">
 <h4>Hierarchy (<a href="../hierarchy.html#FudgeCore.SerializableResourceExternal">View Summary</a>)</h4>
 <ul class="tsd-hierarchy">
 <li class="tsd-hierarchy-item"><a href="FudgeCore.SerializableResource.html" class="tsd-signature-type tsd-kind-interface">SerializableResource</a>
 <ul class="tsd-hierarchy">
 <li class="tsd-hierarchy-item"><span class="tsd-hierarchy-target">SerializableResourceExternal</span></li></ul></li></ul></section><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Project.ts#L31">Source/Core/Serialization/Project.ts:31</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Project.ts#L31">Source/Core/Serialization/Project.ts:31</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -55,29 +55,29 @@
 <div class="tsd-signature"><span class="tsd-kind-property">idResource</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span></div><aside class="tsd-sources">
 <p>Inherited from <a href="FudgeCore.SerializableResource.html">SerializableResource</a>.<a href="FudgeCore.SerializableResource.html#idresource">idResource</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Project.ts#L16">Source/Core/Serialization/Project.ts:16</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Project.ts#L16">Source/Core/Serialization/Project.ts:16</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="name"><span>name</span><a href="#name" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">name</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span></div><aside class="tsd-sources">
 <p>Inherited from <a href="FudgeCore.SerializableResource.html">SerializableResource</a>.<a href="FudgeCore.SerializableResource.html#name">name</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Project.ts#L15">Source/Core/Serialization/Project.ts:15</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Project.ts#L15">Source/Core/Serialization/Project.ts:15</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="status"><span>status</span><a href="#status" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">status</span><span class="tsd-signature-symbol">:</span> <a href="../enums/FudgeCore.RESOURCE_STATUS.html" class="tsd-signature-type tsd-kind-enum">RESOURCE_STATUS</a></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Project.ts#L33">Source/Core/Serialization/Project.ts:33</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Project.ts#L33">Source/Core/Serialization/Project.ts:33</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="type"><code class="tsd-tag">Readonly</code><span>type</span><a href="#type" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">type</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span></div><aside class="tsd-sources">
 <p>Inherited from <a href="FudgeCore.SerializableResource.html">SerializableResource</a>.<a href="FudgeCore.SerializableResource.html#type">type</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Project.ts#L17">Source/Core/Serialization/Project.ts:17</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Project.ts#L17">Source/Core/Serialization/Project.ts:17</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="url"><span>url</span><a href="#url" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">url</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">RequestInfo</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Project.ts#L32">Source/Core/Serialization/Project.ts:32</a></li></ul></aside></section></section></details>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Project.ts#L32">Source/Core/Serialization/Project.ts:32</a></li></ul></aside></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Accessors"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="accessors-1">Accessors<a href="#accessors-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -93,7 +93,7 @@ Implemented as a getter so the type can be discerned from a class prototype.</p>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">true</span></h4><aside class="tsd-sources">
 <p>Inherited from SerializableResource.isResource</p>
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Project.ts#L23">Source/Core/Serialization/Project.ts:23</a></li></ul></aside></div></li></ul></section></section></details>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Project.ts#L23">Source/Core/Serialization/Project.ts:23</a></li></ul></aside></div></li></ul></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="methods-1">Methods<a href="#methods-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -112,7 +112,7 @@ Implemented as a getter so the type can be discerned from a class prototype.</p>
 <h4 class="tsd-returns-title">Returns <a href="FudgeCore.Serializable.html" class="tsd-signature-type tsd-kind-interface">Serializable</a> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="FudgeCore.Serializable.html" class="tsd-signature-type tsd-kind-interface">Serializable</a><span class="tsd-signature-symbol">&gt;</span></h4><aside class="tsd-sources">
 <p>Inherited from <a href="FudgeCore.SerializableResource.html">SerializableResource</a>.<a href="FudgeCore.SerializableResource.html#deserialize">deserialize</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Serializer.ts#L33">Source/Core/Serialization/Serializer.ts:33</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Serializer.ts#L33">Source/Core/Serialization/Serializer.ts:33</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="getserializablekeys"><code class="tsd-tag">Optional</code><span>get<wbr/>Serializable<wbr/>Keys</span><a href="#getserializablekeys" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -125,7 +125,7 @@ Subclasses may implement or override this method to provide or customize keys.</
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Iterable</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">&gt;</span></h4><aside class="tsd-sources">
 <p>Inherited from <a href="FudgeCore.SerializableResource.html">SerializableResource</a>.<a href="FudgeCore.SerializableResource.html#getserializablekeys">getSerializableKeys</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Serializer.ts#L39">Source/Core/Serialization/Serializer.ts:39</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Serializer.ts#L39">Source/Core/Serialization/Serializer.ts:39</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="load"><span>load</span><a href="#load" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -134,7 +134,7 @@ Subclasses may implement or override this method to provide or customize keys.</
 <div class="tsd-description">
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="" class="tsd-signature-type tsd-kind-interface">SerializableResourceExternal</a><span class="tsd-signature-symbol">&gt;</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Project.ts#L34">Source/Core/Serialization/Project.ts:34</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Project.ts#L34">Source/Core/Serialization/Project.ts:34</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="serialize"><span>serialize</span><a href="#serialize" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -146,7 +146,7 @@ Subclasses may implement or override this method to provide or customize keys.</
 <h4 class="tsd-returns-title">Returns <a href="FudgeCore.Serialization.html" class="tsd-signature-type tsd-kind-interface">Serialization</a></h4><aside class="tsd-sources">
 <p>Inherited from <a href="FudgeCore.SerializableResource.html">SerializableResource</a>.<a href="FudgeCore.SerializableResource.html#serialize">serialize</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Serializer.ts#L28">Source/Core/Serialization/Serializer.ts:28</a></li></ul></aside></div></li></ul></section></section></details></div>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Serializer.ts#L28">Source/Core/Serialization/Serializer.ts:28</a></li></ul></aside></div></li></ul></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

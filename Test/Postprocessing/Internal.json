@@ -645,7 +645,7 @@
                 {
                   "ƒ.ComponentMaterial": {
                     "active": true,
-                    "material": "Material|2023-11-13T11:43:02.840Z|00150",
+                    "material": "Material|2026-12-16T15:12:34.015Z|03943",
                     "color": "[1, 0.5411764705882353, 0.5411764705882353, 0.17]",
                     "mtxPivot": {
                       "translation": "[0, 0.11600001156330109]",
@@ -1170,13 +1170,7 @@
       "type": "Graph"
     }
   },
-  "MeshCube|2023-11-13T11:43:19.646Z|36082": {
-    "ƒ.MeshCube": {
-      "name": "MeshCube",
-      "idResource": "MeshCube|2023-11-13T11:43:19.646Z|36082"
-    }
-  },
-  "Material|2026-12-15T16:15:00.228Z|32612": {
+  "Material|2026-12-15T16:16:26.648Z|75561": {
     "ƒ.Material": {
       "shader": "ƒ.ShaderLit",
       "coat": {
@@ -1184,9 +1178,9 @@
         "alphaClip": 0.01,
         "color": "[1, 1, 1, 1]"
       },
-      "name": "ShaderLitSubtract",
-      "idResource": "Material|2026-12-15T16:15:00.228Z|32612",
-      "blendMode": 3
+      "name": "ShaderLitAlpha",
+      "idResource": "Material|2026-12-15T16:16:26.648Z|75561",
+      "blendMode": 1
     }
   },
   "Material|2026-12-15T16:15:02.206Z|34330": {
@@ -1202,7 +1196,7 @@
       "blendMode": 4
     }
   },
-  "Material|2026-12-15T16:16:26.648Z|75561": {
+  "Material|2026-12-15T16:15:00.228Z|32612": {
     "ƒ.Material": {
       "shader": "ƒ.ShaderLit",
       "coat": {
@@ -1210,8 +1204,31 @@
         "alphaClip": 0.01,
         "color": "[1, 1, 1, 1]"
       },
-      "name": "ShaderLitAlpha",
-      "idResource": "Material|2026-12-15T16:16:26.648Z|75561",
+      "name": "ShaderLitSubtract",
+      "idResource": "Material|2026-12-15T16:15:00.228Z|32612",
+      "blendMode": 3
+    }
+  },
+  "MeshCube|2023-11-13T11:43:19.646Z|36082": {
+    "ƒ.MeshCube": {
+      "name": "MeshCube",
+      "idResource": "MeshCube|2023-11-13T11:43:19.646Z|36082"
+    }
+  },
+  "Material|2026-12-16T15:12:34.015Z|03943": {
+    "ƒ.Material": {
+      "shader": "ƒ.ShaderPhong",
+      "coat": {
+        "@type": "ƒ.CoatRemissive",
+        "alphaClip": 0.01,
+        "color": "[1, 1, 1, 1]",
+        "metallic": 0,
+        "diffuse": 1,
+        "specular": 0,
+        "intensity": 0
+      },
+      "name": "ShaderPhongAlpha",
+      "idResource": "Material|2026-12-16T15:12:34.015Z|03943",
       "blendMode": 1
     }
   }

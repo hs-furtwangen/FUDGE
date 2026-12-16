@@ -16,7 +16,7 @@
 </div></section>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">MetaPropertyDescriptor</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#clearable">clearable</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#defaultvalue">defaultValue</a><span class="tsd-signature-symbol">?:</span> <a href="../types/FudgeCore.CloneableValue.html" class="tsd-signature-type tsd-kind-type-alias">CloneableValue</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#getassignoptions">getAssignOptions</a><span class="tsd-signature-symbol">?:</span> <a href="../types/FudgeCore.PropertyAssignOptionsGetter.html" class="tsd-signature-type tsd-kind-type-alias">PropertyAssignOptionsGetter</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#getcreateoptions">getCreateOptions</a><span class="tsd-signature-symbol">?:</span> <a href="../types/FudgeCore.PropertyCreateOptionsGetter.html" class="tsd-signature-type tsd-kind-type-alias">PropertyCreateOptionsGetter</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#keydescriptor">keyDescriptor</a><span class="tsd-signature-symbol">?:</span> <a href="" class="tsd-signature-type tsd-kind-interface">MetaPropertyDescriptor</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#kind">kind</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;object&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;function&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;primitive&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;collection&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;enum&quot;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#order">order</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#serializationstrategy">serializationStrategy</a><span class="tsd-signature-symbol">?:</span> <a href="../types/FudgeCore.PropertySerializationStrategy.html" class="tsd-signature-type tsd-kind-type-alias">PropertySerializationStrategy</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#type">type</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Function</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">Record</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#valuedescriptor">valueDescriptor</a><span class="tsd-signature-symbol">?:</span> <a href="" class="tsd-signature-type tsd-kind-interface">MetaPropertyDescriptor</a><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Metadata.ts#L9">Source/Core/Serialization/Metadata.ts:9</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Metadata.ts#L9">Source/Core/Serialization/Metadata.ts:9</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -44,70 +44,70 @@
 <div class="tsd-comment tsd-typography"><p>Whether the property can be set to <code>undefined</code> via the editor.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Metadata.ts#L17">Source/Core/Serialization/Metadata.ts:17</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Metadata.ts#L17">Source/Core/Serialization/Metadata.ts:17</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="defaultvalue"><code class="tsd-tag">Optional</code><span>default<wbr/>Value</span><a href="#defaultvalue" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">defaultValue</span><span class="tsd-signature-symbol">?:</span> <a href="../types/FudgeCore.CloneableValue.html" class="tsd-signature-type tsd-kind-type-alias">CloneableValue</a></div>
 <div class="tsd-comment tsd-typography"><p>The default value to which the property can be reset to.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Metadata.ts#L26">Source/Core/Serialization/Metadata.ts:26</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Metadata.ts#L26">Source/Core/Serialization/Metadata.ts:26</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="getassignoptions"><code class="tsd-tag">Optional</code><span>get<wbr/>Assign<wbr/>Options</span><a href="#getassignoptions" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">getAssignOptions</span><span class="tsd-signature-symbol">?:</span> <a href="../types/FudgeCore.PropertyAssignOptionsGetter.html" class="tsd-signature-type tsd-kind-type-alias">PropertyAssignOptionsGetter</a></div>
 <div class="tsd-comment tsd-typography"><p>Options for assignment (selectable values/instances). Use the <a href="../functions/FudgeCore.assign.html" class="tsd-kind-function">assign</a> decorator to add assign options.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Metadata.ts#L38">Source/Core/Serialization/Metadata.ts:38</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Metadata.ts#L38">Source/Core/Serialization/Metadata.ts:38</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="getcreateoptions"><code class="tsd-tag">Optional</code><span>get<wbr/>Create<wbr/>Options</span><a href="#getcreateoptions" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">getCreateOptions</span><span class="tsd-signature-symbol">?:</span> <a href="../types/FudgeCore.PropertyCreateOptionsGetter.html" class="tsd-signature-type tsd-kind-type-alias">PropertyCreateOptionsGetter</a></div>
 <div class="tsd-comment tsd-typography"><p>Options for creation (constructors/factory functions). Use the <a href="../functions/FudgeCore.create.html" class="tsd-kind-function">create</a> decorator to add create options.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Metadata.ts#L35">Source/Core/Serialization/Metadata.ts:35</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Metadata.ts#L35">Source/Core/Serialization/Metadata.ts:35</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="keydescriptor"><code class="tsd-tag">Optional</code><span>key<wbr/>Descriptor</span><a href="#keydescriptor" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">keyDescriptor</span><span class="tsd-signature-symbol">?:</span> <a href="" class="tsd-signature-type tsd-kind-interface">MetaPropertyDescriptor</a></div>
 <div class="tsd-comment tsd-typography"><p>Descriptor for a collections key type (only relevant for <code>type</code> Map).</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Metadata.ts#L29">Source/Core/Serialization/Metadata.ts:29</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Metadata.ts#L29">Source/Core/Serialization/Metadata.ts:29</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="kind"><span>kind</span><a href="#kind" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">kind</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;object&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;function&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;primitive&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;collection&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;enum&quot;</span></div>
 <div class="tsd-comment tsd-typography"><p>The kind of the property.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Metadata.ts#L14">Source/Core/Serialization/Metadata.ts:14</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Metadata.ts#L14">Source/Core/Serialization/Metadata.ts:14</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="order"><code class="tsd-tag">Optional</code><span>order</span><a href="#order" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">order</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div>
 <div class="tsd-comment tsd-typography"><p>The order number of the property. See <a href="../functions/FudgeCore.order.html" class="tsd-kind-function">order</a> decorator.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Metadata.ts#L20">Source/Core/Serialization/Metadata.ts:20</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Metadata.ts#L20">Source/Core/Serialization/Metadata.ts:20</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="serializationstrategy"><code class="tsd-tag">Optional</code><span>serialization<wbr/>Strategy</span><a href="#serializationstrategy" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">serializationStrategy</span><span class="tsd-signature-symbol">?:</span> <a href="../types/FudgeCore.PropertySerializationStrategy.html" class="tsd-signature-type tsd-kind-type-alias">PropertySerializationStrategy</a></div>
 <div class="tsd-comment tsd-typography"><p>The strategy used to serialize the property. See <a href="../functions/FudgeCore.serializeDecorations.html" class="tsd-kind-function">serializeDecorations</a> and <a href="../functions/FudgeCore.deserializeDecorations.html" class="tsd-kind-function">deserializeDecorations</a>.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Metadata.ts#L23">Source/Core/Serialization/Metadata.ts:23</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Metadata.ts#L23">Source/Core/Serialization/Metadata.ts:23</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="type"><span>type</span><a href="#type" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">type</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Function</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">Record</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">&gt;</span></div>
 <div class="tsd-comment tsd-typography"><p>The type of the property.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Metadata.ts#L11">Source/Core/Serialization/Metadata.ts:11</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Metadata.ts#L11">Source/Core/Serialization/Metadata.ts:11</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="valuedescriptor"><code class="tsd-tag">Optional</code><span>value<wbr/>Descriptor</span><a href="#valuedescriptor" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">valueDescriptor</span><span class="tsd-signature-symbol">?:</span> <a href="" class="tsd-signature-type tsd-kind-interface">MetaPropertyDescriptor</a></div>
 <div class="tsd-comment tsd-typography"><p>Descriptor for a collections value type (only relevant for <code>type</code> Array, Set or Map).</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/Metadata.ts#L32">Source/Core/Serialization/Metadata.ts:32</a></li></ul></aside></section></section></details></div>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/Metadata.ts#L32">Source/Core/Serialization/Metadata.ts:32</a></li></ul></aside></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

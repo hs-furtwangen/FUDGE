@@ -34,7 +34,7 @@ See <a href="FudgeCore.mutate.html" class="tsd-kind-function">mutate</a> for add
 <h4 class="tsd-anchor-link" id="author">Author<a href="#author" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><p>Jonas Plotzky, HFU, 2025</p>
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/MutateDecorators.ts#L58">Source/Core/Serialization/MutateDecorators.ts:58</a></li></ul></aside></div></li>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/MutateDecorators.ts#L61">Source/Core/Serialization/MutateDecorators.ts:61</a></li></ul></aside></div></li>
 <li class="">
 <div class="tsd-signature tsd-anchor-link" id="mutatefunction-1"><span class="tsd-kind-call-signature">mutateFunction</span><span class="tsd-signature-symbol">&lt;</span><a class="tsd-signature-type tsd-kind-type-parameter" href="#mutatefunctiont-1">T</a> <span class="tsd-signature-keyword">extends</span> <span class="tsd-signature-type">Function</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">(</span><br/>    <span class="tsd-kind-parameter">_collectionType</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">ArrayConstructor</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">_valueType</span><span class="tsd-signature-symbol">:</span> <a class="tsd-signature-type tsd-kind-type-parameter" href="#mutatefunctiont-1">T</a><span class="tsd-signature-symbol">,</span><br/><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-symbol">(</span><br/>    <span class="tsd-kind-parameter">_value</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">_context</span><span class="tsd-signature-symbol">:</span> <a href="../types/FudgeCore.ClassPropertyDecoratorContext.html" class="tsd-signature-type tsd-kind-type-alias">ClassPropertyDecoratorContext</a><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">object</span><span class="tsd-signature-symbol">,</span> <a class="tsd-signature-type tsd-kind-type-parameter" href="#mutatefunctiont-1">T</a><span class="tsd-signature-symbol">[]</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">,</span><br/><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span><a href="#mutatefunction-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
 <div class="tsd-description">
@@ -57,7 +57,25 @@ See <a href="FudgeCore.mutate.html" class="tsd-kind-function">mutate</a> for add
 <h4 class="tsd-anchor-link" id="author-1">Author<a href="#author-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><p>Jonas Plotzky, HFU, 2025</p>
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/8afdc777e609c7a50d7f33dcf59cea1558a27a38/Source/Core/Serialization/MutateDecorators.ts#L59">Source/Core/Serialization/MutateDecorators.ts:59</a></li></ul></aside></div></li></ul></section></div>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/MutateDecorators.ts#L62">Source/Core/Serialization/MutateDecorators.ts:62</a></li></ul></aside></div></li>
+<li class="">
+<div class="tsd-signature tsd-anchor-link" id="mutatefunction-2"><span class="tsd-kind-call-signature">mutateFunction</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">_type</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">ArrayConstructor</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">never</span><a href="#mutatefunction-2" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
+<div class="tsd-description">
+<div class="tsd-comment tsd-typography"><p>Decorator to mark function properties (typeof <code>_type</code>) of a class for mutation.
+See <a href="FudgeCore.mutate.html" class="tsd-kind-function">mutate</a> for additional information.</p>
+<p>Selectable subclasses registered through <a href="FudgeCore.selectable.html" class="tsd-kind-function">selectable</a> are offered as assign options in the editor.</p>
+</div>
+<div class="tsd-parameters">
+<h4 class="tsd-parameters-title">Parameters</h4>
+<ul class="tsd-parameter-list">
+<li><span><span class="tsd-kind-parameter">_type</span>: <span class="tsd-signature-type">ArrayConstructor</span></span></li></ul></div>
+<h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">never</span></h4>
+<div class="tsd-comment tsd-typography">
+<div class="tsd-tag-author">
+<h4 class="tsd-anchor-link" id="author-2">Author<a href="#author-2" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><p>Jonas Plotzky, HFU, 2025</p>
+</div></div><aside class="tsd-sources">
+<ul>
+<li>Defined in <a href="https://github.com/hs-furtwangen/FUDGE/blob/e24848a08197650aa65bd8462e1502a06b22b3b6/Source/Core/Serialization/MutateDecorators.ts#L65">Source/Core/Serialization/MutateDecorators.ts:65</a></li></ul></aside></div></li></ul></section></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

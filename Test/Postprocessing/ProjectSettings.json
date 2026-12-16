@@ -1,6 +1,6 @@
 {
-  "application/name": "Postprocessing",
-  "application/mainGraph": "Graph|2023-11-13T11:42:50.294Z|18191",
+  "project/name": "Postprocessing",
+  "project/mainGraph": "Graph|2023-11-13T11:42:50.294Z|18191",
   "rendering/shadows/shadowTextureSize": 2048,
   "rendering/shadows/shadowFilterQuality": "low"
 }
