@@ -96,8 +96,6 @@ namespace FudgeCore {
       const MAX_LIGHTS_POINT: number = 100;
       const MAX_LIGHTS_SPOT: number = 100;
 
-      RenderWebGLComponentLight.#shadowTextureSize = -1;
-
       let lightsBlockSize: number = (RenderWebGLComponentLight.#LIGHT_HEADER_SIZE + RenderWebGLComponentLight.#VECTOR4_SIZE + (MAX_LIGHTS_DIRECTIONAL + MAX_LIGHTS_POINT + MAX_LIGHTS_SPOT) * RenderWebGLComponentLight.#LIGHT_STRUCT_SIZE) * 4;
       lightsBlockSize = Math.ceil(lightsBlockSize / 16) * 16; // std140 alignment
 
@@ -117,7 +115,6 @@ namespace FudgeCore {
       crc3.bindBufferBase(WebGL2RenderingContext.UNIFORM_BUFFER, UNIFORM_BLOCK.LIGHTS.BINDING, RenderWebGLComponentLight.#bufferLights);
 
       RenderWebGLComponentLight.createShadowBuffer();
-      RenderWebGLComponentLight.createShadowTexture();
 
       RenderWebGLComponentLight.setShadowTextureSize(ProjectSettings.get(PROJECT_SETTING.SHADOW_TEXTURE_SIZE));
       RenderWebGLComponentLight.setShadowFilterQuality(ProjectSettings.get(PROJECT_SETTING.SHADOW_FILTER_QUALITY));
