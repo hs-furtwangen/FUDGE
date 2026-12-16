@@ -15,7 +15,7 @@ namespace Script {
       super();
 
       // Don't start when running in editor
-      if (ƒ.Project.mode == ƒ.MODE.EDITOR)Node.FIND(_component, _path)
+      if (ƒ.Project.mode == ƒ.MODE.EDITOR)
         return;
 
       // Listen to this component being added to or removed from a node
